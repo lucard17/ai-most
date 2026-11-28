@@ -267,13 +267,15 @@ def pass_once() -> None:
     if agents is None:
         log("claude agents --json did not answer")
         return
-    if agents:
+    from . import services
+    if agents or services.served():
         for fn in ("status_sync", "waiting_notify"):
             try:
                 getattr(activity, fn)(agents)
             except Exception:
                 pass
     wl = wake_entries()
+    served = services.served()
     for f in sorted(d.glob("*.jsonl")):
         name = f.stem
         try:
@@ -282,7 +284,7 @@ def pass_once() -> None:
             continue
         verify(box)
         n = box.count()
-        if n <= 0:
+        if n <= 0 or name in served:   # a role served by a service reads its own inbox: nobody to wake
             continue
         _one(box, n, agents, wl.get(name) or {"listed": False, "model": None, "cmd": None})
 

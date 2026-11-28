@@ -12,7 +12,7 @@ from unittest import mock
 from helpers import IsolatedTest
 from itenv import IT, requires_mattermost
 
-from aimost import activity, connections
+from aimost import activity, connections, paths
 from aimost import mattermost as mm
 
 ENV = ("AIMOST_ACTIVITY_SYNC", "AIMOST_PROGRESS_AFTER_S", "AIMOST_PROGRESS_EVERY_S", "AIMOST_ACTIVITY_DIR")
@@ -38,6 +38,24 @@ class Offline(IsolatedTest):
         self.assertEqual([ev["post"] for _, ev in self.calls], ["p2"])
         activity.on_ack("r", [{"role": "peer", "via": "c", "post": "p3"}])
         self.assertEqual(len(self.calls), 1)
+
+    def test_role_served_by_a_service(self):
+        """`<config>/services`: the bot shows the unit's state — active: idle (no status), else "not running"."""
+        import os
+        b = self.tmp / "fakebin"
+        b.mkdir()
+        sc = b / "systemctl"
+        sc.write_text('#!/bin/sh\ncase "$*" in *argus-chat.service*) [ -f "$(dirname "$0")/up" ] && exit 0; exit 3;; esac\nexit 3\n')
+        sc.chmod(0o755)
+        os.environ["AIMOST_SYSTEMCTL"] = str(sc)
+        self.addCleanup(os.environ.pop, "AIMOST_SYSTEMCTL", None)
+        paths.config_dir().mkdir(parents=True, exist_ok=True)
+        (paths.config_dir() / "services").write_text("argus systemd argus-chat.service\nbad line\n")
+        self.assertEqual(activity._states([])[0], {"argus": "off"})
+        self.assertEqual(activity.status_of("argus", "off"), ("black_circle", "not running"))
+        (b / "up").write_text("")
+        self.assertEqual(activity._states([{"name": "argus", "status": None}])[0], {"argus": "idle"})
+        self.assertEqual(activity.status_of("argus", "idle"), ("", ""))
 
     def test_states_waiting_wins(self):
         state, why = activity._states([{"name": "a", "status": "busy"}, {"name": "a", "status": "waiting",

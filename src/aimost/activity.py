@@ -285,7 +285,8 @@ RANK = {"off": 0, "idle": 1, "busy": 2, "waiting": 3}
 
 
 def _states(agents: Iterable[dict]):
-    """name → off | idle | busy | waiting; waiting wins (a background session on a prompt is seen by nobody)."""
+    """name → off | idle | busy | waiting; waiting wins (a background session on a prompt is seen by nobody). A role served
+    by a service (``services``) takes the service's state: idle when active, off when not."""
     state, why = {}, {}
     for a in agents:
         n = a.get("name")
@@ -294,6 +295,11 @@ def _states(agents: Iterable[dict]):
             state[n] = s
             if s == "waiting":
                 why[n] = a.get("waitingFor") or ""
+    try:
+        from . import services
+        state.update(services.states())   # a role served by a unit: its state is the unit's
+    except Exception:
+        pass
     return state, why
 
 

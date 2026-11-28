@@ -184,6 +184,18 @@ class Wake(DispatchTest):
         self.once(AIMOST_WAKE_HINT="`agent open {role}`")
         self.assertRegex(self.posted(), r"ghost .*no session with this name exists.*`agent open ghost`")
 
+    def test_role_served_by_a_service_is_not_woken(self):
+        """A role answered by a unit reads its own inbox: no wake-up, no "nobody to wake" notice to the owner."""
+        (paths.config_dir()).mkdir(parents=True, exist_ok=True)
+        (paths.config_dir() / "services").write_text("# roles served by a unit\nargus systemd argus-chat.service\n")
+        self.wake_list()
+        inbox.set_mode("argus", "chat")
+        inbox.Inbox("argus").put("hi", via="it")
+        self.box.unread(ack=True)
+        self.once()
+        self.assertEqual(self.posted(), "")
+        self.assertEqual(self.n("--resume"), 0)
+
     def test_no_via_no_dm(self):
         self.wake_list()
         inbox.set_mode("steward", "chat")

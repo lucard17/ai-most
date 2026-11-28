@@ -17,6 +17,18 @@ avatar. Progress posts MUST NOT appear in channel threads; turn reactions MUST N
 - **THEN** a progress post with the latest steps, at the end — the outcome
 Test: `tests/test_activity.py`
 
+### Requirement: A role served by a service
+A role may be answered by a background service instead of a Claude Code session: a line `<role> systemd <unit>` or
+`<role> launchd <label>` in `<config>/services` (`AIMOST_SERVICES`). Its bot's status SHALL follow the service — active: no
+status (idle), not active: ⚫ "not running" — and so SHALL the bridge heartbeat. The dispatcher MUST NOT wake such a role nor
+tell the owner "nobody to wake": the service reads the role's inbox itself.
+
+#### Scenario: a chat bot answered by a unit
+- **WHEN** `<config>/services` has `argus systemd argus-chat.service`, the unit is active, and no Claude session is named argus
+- **THEN** the bot @argus has no custom status; an unread event of argus wakes nobody and posts nothing to the owner
+NEW. Test: `tests/test_activity.py` (Offline.test_role_served_by_a_service), `tests/test_dispatch.py`
+(Wake.test_role_served_by_a_service_is_not_woken)
+
 ### Requirement: A session waiting for a permission is visible to the owner
 A session stopped on a permission prompt SHALL be shown as a separate state ✋, and after 120 s — with one direct message
 to the owner (repeated at most every 30 minutes). A waiting session MUST NOT be shown as "not running"; the notice MUST NOT
