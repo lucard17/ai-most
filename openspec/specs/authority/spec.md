@@ -96,11 +96,11 @@ Test: `tests/test_confirm.py` (RealServer)
 ### Requirement: A session with a bot asks the owner in chat
 A session that has a bot SHALL ask the owner where the owner spoke last. With an explicit `chat` label — always with buttons in
 chat (`aimost post --ask`); with an explicit `cli` label — in the terminal. Without a label (`auto`): the terminal dialog
-(AskUserQuestion) SHALL be allowed when the owner typed into the session in the current turn (started it by typing, or typed into
-it mid-turn) and no owner's chat event was handed to the session after that; otherwise it SHALL be refused with a hint to `--ask`
-in the thread of the owner's latest chat event (the DM when there is none). An inbox wake-up, a session's message, a session-lifecycle command a tool
-printed into the pane (`/wake-up`, `/compact`, `/self-compact`) and the owner's typing in an earlier turn MUST NOT count as the
-owner typing. Sessions without a bot and subagents are not affected.
+(AskUserQuestion) SHALL be allowed when the owner typed into the session — in the current turn, or in an earlier turn less than
+`AIMOST_ASK_TERMINAL_S` (1800 s) ago — and no owner's chat event was handed to the session after that; otherwise it SHALL be
+refused with a hint to `--ask` in the thread of the owner's latest chat event (the DM when there is none). An inbox wake-up, a
+session's message and a session-lifecycle command a tool printed into the pane (`/wake-up`, `/compact`, `/self-compact`) MUST NOT
+count as the owner typing.
 
 #### Scenario: a question in the terminal, label chat
 - **WHEN** a session with a bot and the label `chat` calls the terminal question dialog
@@ -125,11 +125,16 @@ NEW. Test: `tests/test_hooks.py` (AskGuardAuto)
 - **THEN** a terminal question is refused with `--thread t2`
 NEW. Test: `tests/test_hooks.py` (AskGuardAuto)
 
-#### Scenario: auto, a turn started by another session
-- **WHEN** the owner typed into the session at 10:05 (that turn ended), at 10:20 another session's message started a new turn, and
-  the session calls the terminal question dialog
+#### Scenario: auto, a turn started by another session soon after the owner typed
+- **WHEN** the owner typed into the session at 18:05 (that turn ended), at 18:18 another session's message started a new turn,
+  and the session calls the terminal question dialog
+- **THEN** the dialog is allowed (l17 28.11, after the live check)
+NEW. Test: `tests/test_hooks.py` (AskGuardAuto.test_recent_typing_counts_in_a_later_turn)
+
+#### Scenario: auto, a turn started by another session long after
+- **WHEN** the owner typed an hour ago, and another session's message started the current turn
 - **THEN** refused with a hint to `--ask` (the owner's latest chat thread, or the DM)
-NEW. Test: `tests/test_hooks.py` (AskGuardAuto)
+NEW. Test: `tests/test_hooks.py` (AskGuardAuto.test_turn_from_another_session_asks_in_chat)
 
 #### Scenario: auto, a restart printed /wake-up
 - **WHEN** the owner's button answer from thread `t3` was handed to the session, then a restart printed `/wake-up` into its pane,

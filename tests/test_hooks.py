@@ -584,8 +584,15 @@ class AskGuardAuto(AskGuard):
         self.assertTrue(self.denied(r))
         self.assertIn("--thread t2", r.stdout)
 
+    def test_recent_typing_counts_in_a_later_turn(self):
+        """l17 28.11: typed into the terminal 13 minutes ago, then a session's message started a new turn — the terminal."""
+        self.owner_event(kind="answer", thread="t0")
+        self.append(self.sid, self.user("human", "do X", offset_s=-5), self.user("peer", "from a session"))
+        (paths.marks_dir() / f"{self.ROLE}.owner-at").write_text(f"{int(time.time()) - 60} it t0\n")
+        self.assertEqual(self.ask(self.sid).stdout, "", "typed after the latest chat word, within the window")
+
     def test_turn_from_another_session_asks_in_chat(self):
-        self.append(self.sid, self.user("human", "do X", offset_s=-600), self.user("peer", "from a session"))
+        self.append(self.sid, self.user("human", "do X", offset_s=-3600), self.user("peer", "from a session"))
         r = self.ask(self.sid)
         self.assertTrue(self.denied(r))
         self.assertIn("--to owner1", r.stdout)

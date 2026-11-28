@@ -128,3 +128,21 @@ class TypedInTurn(SessionTest):
 
     def test_no_transcript(self):
         self.assertEqual(to.typed_in_turn(str(self.tmp / "none.jsonl")), 0)
+
+
+class LastTyped(SessionTest):
+    """The owner's latest typing in any turn (auto mode: the terminal counts for AIMOST_ASK_TERMINAL_S after it)."""
+
+    def at(self, *recs) -> int:
+        sid = self.session("s")
+        self.append(sid, *recs)
+        return to.last_typed(str(self.transcript(sid)))
+
+    def test_typing_of_an_earlier_turn_counts(self):
+        import time
+        q = self.queued("human", -780)
+        self.assertAlmostEqual(self.at(self.user("human", "do X", offset_s=-900), q, self.user("peer", "from a session")),
+                               time.time() - 780, delta=3)
+
+    def test_wake_and_lifecycle_do_not_count(self):
+        self.assertEqual(self.at(self.user("human", "/inbox"), self.user("human", "/wake-up"), self.user("peer")), 0)

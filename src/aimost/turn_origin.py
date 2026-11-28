@@ -140,6 +140,22 @@ def typed_in_turn(path: str) -> int:
     return at
 
 
+def _typed(r: dict) -> int:
+    """The record's time when it is the owner's typing (a ``human`` turn start or mid-turn input), else 0."""
+    if _kind(r) == "human" and classify(r) == "human" and not LIFECYCLE.match(_text(r)):
+        return ts(r)
+    a = r.get("attachment") or {}
+    if r.get("type") == "attachment" and a.get("type") == "queued_command" \
+            and (a.get("origin") or {}).get("kind") == "human" and not LIFECYCLE.match(str(a.get("prompt") or "")):
+        return ts(r)
+    return 0
+
+
+def last_typed(path: str) -> int:
+    """When the owner last typed into the session in any turn within the tail (epoch; 0 — never)."""
+    return max([_typed(r) for r in tail(path)] or [0])
+
+
 def turn_ended(path: str) -> bool:
     """The session's turn is over: the last meaningful record is the end-of-turn system record. ``claude agents`` keeps
     a session "busy" while background work runs after the turn, and that work's queue records keep the transcript

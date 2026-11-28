@@ -217,8 +217,8 @@ def inbox_hook(inp: dict) -> Result:
 # ── ask guard ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 def ask_guard(inp: dict) -> Result:
     """A session with a bot asks the owner where the owner spoke last (authority spec): label ``cli`` — the terminal,
-    label ``chat`` — chat; no label — the terminal when the owner typed into this turn after their latest chat word, else
-    chat in that word's thread."""
+    label ``chat`` — chat; no label — the terminal when the owner typed (this turn, or recently) after their latest chat
+    word, else chat in that word's thread."""
     if not paths.inbox_dir().is_dir() or inp.get("agent_id"):
         return PASS
     name = role_of(inp.get("session_id") or "")
@@ -237,7 +237,7 @@ def ask_guard(inp: dict) -> Result:
             return PASS
         via = v or via
         hm = lambda t: time.strftime("%H:%M", time.localtime(t)) if t else "—"  # noqa: E731
-        why = (f"\nMode auto: the owner's latest word — chat {hm(at)}, typed into this turn {hm(typed)}; the question goes "
+        why = (f"\nMode auto: the owner's latest word — chat {hm(at)}, typed in the terminal {hm(typed)}; the question goes "
                "to chat. Questions always in the terminal — `/session-config mode cli` (or `/agent mode <role> cli`).")
     q = " / ".join(str(x.get("question") or "") for x in (inp.get("tool_input") or {}).get("questions") or []
                    if isinstance(x, dict))[:300]

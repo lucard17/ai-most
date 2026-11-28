@@ -249,9 +249,16 @@ def owner_at(role: str) -> Tuple[int, str, str]:
 
 def ask_place(role: str, transcript: str = "") -> Tuple[str, str, str, int, int]:
     """Where an unlabelled session asks the owner: ("terminal" | "chat", via, thread, typed_at, chat_at). The terminal when
-    the owner typed into this turn after their latest chat word; else chat, in that word's thread (empty — the DM)."""
+    the owner typed into this turn — or into an earlier one less than AIMOST_ASK_TERMINAL_S (1800 s) ago — after their
+    latest chat word; else chat, in that word's thread (empty — the DM)."""
     from . import turn_origin
     typed = turn_origin.typed_in_turn(transcript) if transcript else 0
+    if transcript and not typed:
+        # typing of an earlier turn still counts for a while (l17 28.11: a session's message woke the role 13 minutes
+        # after the owner typed to it — the owner is still at the terminal)
+        last = turn_origin.last_typed(transcript)
+        if last and time.time() - last < float(os.environ.get("AIMOST_ASK_TERMINAL_S", "1800")):
+            typed = last
     at, via, thread = owner_at(role)
     if typed and typed > at:
         return "terminal", "", "", typed, at
