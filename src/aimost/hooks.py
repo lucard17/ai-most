@@ -27,7 +27,6 @@ from typing import Callable, Dict, List, Optional
 
 from . import activity, confirm, connections, inbox, paths, stale_asks, turn_origin
 
-NAME_CACHE_S = 600
 
 
 class Result:
@@ -57,24 +56,35 @@ def deny(inp: dict, reason: str) -> Result:
 
 
 def role_of(sid: str) -> Optional[str]:
-    """Role name of the session. ``/rename`` changes it, and finding the title in transcripts on every tool call is
-    expensive — cached for 10 minutes next to the inboxes."""
+    """Role name of the session: the last custom title of its transcript (``/rename``, ``claude -n``). Reading the whole
+    transcript on every tool call is expensive, so the cache next to the inboxes keeps the name with the transcript's
+    path and the offset read so far; a call reads only what was appended since. A shorter transcript is read again."""
     if os.environ.get("AIMOST_ROLE"):
         return os.environ["AIMOST_ROLE"]
     if not sid or not re.match(r"^[A-Za-z0-9-]{1,80}$", sid):
         return None
     cache = paths.inbox_dir() / ".names" / sid
     try:
-        if time.time() - cache.stat().st_mtime < NAME_CACHE_S:
-            name = cache.read_text().strip()
-            if name:
-                return name
+        c = json.loads(cache.read_text())
+        name, path, off = c["name"], c["path"], int(c["off"])
+    except (OSError, ValueError, KeyError, TypeError):
+        name, path, off = None, inbox.transcript_of(sid), 0
+    if not path:
+        return None
+    try:
+        size = os.path.getsize(path)
     except OSError:
-        pass
-    name = inbox.session_name(sid)
-    if name and paths.inbox_dir().is_dir():
-        cache.parent.mkdir(exist_ok=True)
-        cache.write_text(name)
+        return name
+    if size < off:
+        name, off = None, 0
+    if size > off:
+        title, off = inbox.title_since(path, off)
+        name = title or name
+        if name and paths.inbox_dir().is_dir():
+            cache.parent.mkdir(exist_ok=True)
+            tmp = cache.with_name(cache.name + ".tmp")
+            tmp.write_text(json.dumps({"name": name, "path": path, "off": off}))
+            os.replace(tmp, cache)
     return name
 
 

@@ -364,6 +364,33 @@ def set_mode(role: str, value: str, if_unset: bool = False, directory: Optional[
 
 
 # ── session name ───────────────────────────────────────────────────────────────────────────────────────────────────────
+def transcript_of(session_id: str) -> Optional[str]:
+    """Path of the Claude Code session's transcript, None — not found."""
+    root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    hits = sorted(glob.glob(os.path.join(root, "projects", "*", f"{session_id}.jsonl")))
+    return hits[0] if hits else None
+
+
+def title_since(path: str, off: int) -> Tuple[Optional[str], int]:
+    """The last custom title in the transcript after byte ``off`` → (title or None, offset after the last whole line)."""
+    title = None
+    with open(path, "rb") as f:
+        f.seek(off)
+        for line in f:
+            if not line.endswith(b"\n"):
+                break  # a line being written: read it next time
+            off += len(line)
+            if b'"custom-title"' not in line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("type") == "custom-title" and rec.get("customTitle"):
+                title = rec["customTitle"]
+    return title, off
+
+
 def session_name(session_id: str = "") -> Optional[str]:
     """The role name: ``AIMOST_ROLE`` if set at launch (Codex has no /rename), else the last custom title of the
     Claude Code session's transcript."""

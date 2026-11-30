@@ -55,6 +55,23 @@ class HookTest(SessionTest):
         self.box.unread(ack=True)
 
 
+class RoleName(HookTest):
+    def test_a_rename_is_seen_at_once(self):
+        # workbench 30.11: a session resumed as harness-lead kept reading the inbox of mp-harness for 10 minutes
+        self.assertEqual(hooks.role_of(self.sid), self.ROLE)
+        self.append(self.sid, {"type": "user", "message": "x"})
+        self.assertEqual(hooks.role_of(self.sid), self.ROLE)
+        self.append(self.sid, {"type": "custom-title", "customTitle": "harness-lead", "sessionId": self.sid})
+        self.assertEqual(hooks.role_of(self.sid), "harness-lead")
+        self.append(self.sid, {"type": "user", "message": "y"})
+        self.assertEqual(hooks.role_of(self.sid), "harness-lead")
+
+    def test_a_rewritten_transcript_is_read_again(self):
+        self.assertEqual(hooks.role_of(self.sid), self.ROLE)
+        self.transcript(self.sid).write_text(json.dumps({"type": "custom-title", "customTitle": "z"}) + "\n")
+        self.assertEqual(hooks.role_of(self.sid), "z")
+
+
 # ── peer guard ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 class PeerGuard(HookTest):
     def bash(self, cmd, **kw):
