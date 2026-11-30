@@ -281,6 +281,24 @@ class Hours(IsolatedTest):
         box.put("x", role="person", held=True)
         self.assertEqual(box.count(), 1)
 
+    def test_cli_hours(self):
+        self.conn(f"{hours.DAYS[(datetime.now().weekday() + 1) % 7]} 00-23")
+        r = self.aimost("hours", "alpha")
+        self.assertEqual(r.returncode, 0)
+        self.assertTrue(r.stdout.startswith("alpha: closed until "), r.stdout + r.stderr)
+        self.assertIn("no schedule until", self.aimost("hours", "alpha", "off", "30m").stdout)
+        self.assertIn("no schedule until", self.aimost("hours", "alpha").stdout)
+        self.assertIn("restored", self.aimost("hours", "alpha", "on").stdout)
+        self.assertEqual(self.aimost("hours", "alpha", "off", "tomorrow").returncode, 2, "bad term")
+        self.assertEqual(self.aimost("hours", "beta").returncode, 1, "no connection admits beta")
+
+    def test_setup_check_flags_bad_hours(self):
+        from aimost import cli_setup
+        self.conn("tue- 8")
+        lines = []
+        self.assertEqual(cli_setup.check(lines.append), 1)
+        self.assertTrue(any("HOURS" in line for line in lines), lines)
+
 
 if __name__ == "__main__":
     unittest.main()

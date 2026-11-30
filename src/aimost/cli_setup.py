@@ -3,8 +3,8 @@
   aimost setup                 config and state directories (0700), config templates (never over yours), background
                               services (systemd user units on Linux, launchd agents on macOS) — started once a bot
                               token exists; then the check
-  aimost setup --check         per connection: URL and OWNER set, at least one bot, every bot token answers
-                              (/users/me), OWNER exists on the server; the services are active.
+  aimost setup --check         per connection: URL and OWNER set, HOURS parses, at least one bot, every bot token
+                              answers (/users/me), OWNER exists on the server; the services are active.
                               Exit 0 — all fine, 1 — something to fix (listed)
   --no-services               neither install nor check services (run `aimost link serve` and `aimost dispatch serve`
                               yourself)
@@ -19,7 +19,7 @@ from __future__ import annotations
 import sys
 from typing import List
 
-from . import connections, install, mattermost, paths
+from . import connections, hours, install, mattermost, paths
 
 
 def check(out=print) -> int:
@@ -29,6 +29,9 @@ def check(out=print) -> int:
         out(f"  ✗ no connections: {paths.config_dir() / 'connections'}/<name>.env")
         return 1
     for name, c in conns.items():
+        for err in hours.parse_spec(c.get("HOURS", ""))[1]:
+            out(f"  ✗ {name}: HOURS {err} (the schedule is ignored until fixed)")
+            bad = 1
         if not c.get("URL") or not c.get("OWNER"):
             out(f"  ✗ {name}: URL or OWNER missing")
             bad = 1

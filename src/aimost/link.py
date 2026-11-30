@@ -825,9 +825,36 @@ def _mode(link: "Link", role: str, payload: dict, caller_role: str) -> str:
             "typed into its turn, else chat.")
 
 
+def _hours(link: "Link", role: str, payload: dict, caller_role: str) -> str:
+    """``/agent hours [<role> [on | off [6h|90m|until HH:MM]]]`` — the same as ``aimost hours``; run_command already
+    let only the owner through."""
+    args = [a for a in (payload.get("args") or []) if a]
+    target = role
+    if args and args[0] not in ("on", "off"):
+        target, args = args[0], args[1:]
+    if target != role and not connections.bot_role(link.c, target):
+        return f"role `{target}` is not on your bridge."
+    st = paths.state_dir()
+    if not args:
+        return "\n".join(hours.status_line(link.c.get("HOURS", ""), w, st)
+                         for w in sorted(set(link.bots) - {link.relay})) or "no role bots on this bridge"
+    if args[0] == "off":
+        until = hours.parse_term(args[1:])
+        if until is None:
+            return "a term? `off 6h`, `off 90m`, `off until 09:00` — or plain `off`, until 23:59 today."
+        hours.set_exception(st, target, until, "chat")
+        # the exception reopens the role right away: held events become visible and the dispatcher wakes the session
+        return f"{target}: no schedule until {hours.fmt_when(until)}"
+    if args[0] == "on":
+        return f"{target}: schedule restored" if hours.clear_exception(st, target) \
+            else f"{target}: no exception was in force"
+    return "`/agent hours [<role> [on | off [6h|90m|until HH:MM]]]`."
+
+
 BRIDGE_COMMANDS[("agent", "mode")] = _mode
 BRIDGE_COMMANDS[("agent", "mute")] = _subscribe("mute")
 BRIDGE_COMMANDS[("agent", "follow")] = _subscribe("follow")
+BRIDGE_COMMANDS[("agent", "hours")] = _hours
 
 
 # ── the daemon ─────────────────────────────────────────────────────────────────────────────────────────────────────────

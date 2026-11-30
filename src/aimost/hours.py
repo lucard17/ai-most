@@ -219,3 +219,14 @@ def is_open(conn_hours: str, role: str, state_dir: Path, now: Optional[datetime]
     if until is not None:
         return True, None, errs
     return open_at(windows, now), next_open(windows, now), errs
+
+
+def status_line(conn_hours: str, role: str, state_dir: Path) -> str:
+    """One line of `aimost hours` / `/agent hours`: what governs the role right now."""
+    until = exception_until(state_dir, role)
+    if until is not None:
+        return f"{role}: no schedule until {fmt_when(until)}"
+    open_, nxt, _errs = is_open(conn_hours or "", role, state_dir)
+    if open_:
+        return f"{role}: open now"
+    return f"{role}: closed until {fmt_when(nxt)}" if nxt else f"{role}: closed"
