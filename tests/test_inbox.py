@@ -214,6 +214,12 @@ class SessionMode(IsolatedTest):
         self.assertEqual(inbox.Inbox("mp-harness").count(), 1)
 
 
+    def test_put_without_from_names_the_sending_session(self):
+        # workbench 30.11: a message of chat-steward came with sender «?» — the session gave no --from
+        r = self.aimost("inbox", "put", "mp-harness", "hi", env={"AIMOST_ROLE": "chat-steward"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(inbox.Inbox("mp-harness").unread()[-1][1]["from"], "chat-steward")
+
 class SessionName(IsolatedTest):
     def test_name_from_custom_title(self):
         sid = "aaaaaaaa-1111-2222-3333-444444444444"
