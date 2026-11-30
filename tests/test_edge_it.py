@@ -187,7 +187,7 @@ class RealEdge(unittest.TestCase):
         import tempfile
         from aimost import edge as edgemod, offline
         name = self.call("GET", f"/users/{self.bot_id}", token=self.owner)["username"]
-        self.call("PUT", f"/users/{self.bot_id}/status/custom", {"emoji": "", "text": ""}, token=self.owner)
+        self.call("DELETE", f"/users/{self.bot_id}/status/custom", token=self.owner)
         stale = heartbeat.value("deployer", "idle", now_ms=int((time.time() - 400) * 1000))
         self.call("PUT", f"/users/{self.bot_id}/preferences",
                   [{"user_id": self.bot_id, "category": heartbeat.CATEGORY, "name": heartbeat.NAME, "value": stale}])
@@ -210,7 +210,7 @@ class RealEdge(unittest.TestCase):
             # back: a fresh heartbeat returns the bot to its bridge, and the watcher leaves the status alone
             heartbeat.write(self.conn, self.bot, "deployer", "idle")
             w.run()
-            self.call("PUT", f"/users/{self.bot_id}/status/custom", {"emoji": "", "text": ""}, token=self.owner)
+            self.call("DELETE", f"/users/{self.bot_id}/status/custom", token=self.owner)
 
 
 if __name__ == "__main__":

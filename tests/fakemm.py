@@ -136,6 +136,8 @@ class FakeMM:
                 return {"status": "OK"}
             m = re.fullmatch(r"/users/(\w+)/status/custom", p)
             if m:
+                if not body.get("emoji") and not body.get("text"):
+                    raise _err(path, 400)      # as the real server: an empty status is invalid, clearing is DELETE
                 self.users[m.group(1)].setdefault("props", {})["customStatus"] = json.dumps(body)
                 return {"status": "OK"}
         if method == "POST":
@@ -169,5 +171,9 @@ class FakeMM:
         if method == "DELETE":
             m = re.fullmatch(r"/users/(\w+)/teams/\w+/threads/(\w+)/following", p)
             if m:
+                return {"status": "OK"}
+            m = re.fullmatch(r"/users/(\w+)/status/custom", p)
+            if m:
+                self.users[m.group(1)].get("props", {}).pop("customStatus", None)
                 return {"status": "OK"}
         raise _nf(path)
