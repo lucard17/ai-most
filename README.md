@@ -8,7 +8,9 @@ in the same chat.
   the end of the turn; idle sessions are woken up;
 - the sender's role matters: the owner's words carry authority, another agent's or a colleague's do not — a turn started
   by a peer is read-only;
-- questions with buttons, confirmation ✅/❌ before dangerous actions, several chat servers, GitLab MR events.
+- questions with buttons, confirmation ✅/❌ before dangerous actions, several chat servers, GitLab MR events;
+- working hours: a colleague's post that arrives outside them waits and gets a 🌙 "until 10:00" instead of a receipt,
+  the owner's posts never wait, and an offline bridge says so on its bots even when the owner's machine cannot.
 
 **Status: 0.1.12.** Ported from a version that runs daily in a private setup; every module is tested,
 also against a real disposable Mattermost. Behaviour is specified in [openspec/specs](openspec/specs); why it is built
