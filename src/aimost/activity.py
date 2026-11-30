@@ -12,8 +12,10 @@ A *chat turn* starts when the session reads a person's message (or button answer
   ``PROGRESS_STEPS`` = dm (default) | all | none — where the step lines are shown;
 * reactions on the post that woke the turn: 🔨 begin, ✋ when it stops on a person, ✅ end; they pile up, never removed.
 
-Bot status (custom status) — ``status_sync`` with ``claude agents --json``: 🔨 "working: <start of the request>",
-✋ "waiting for permission", idle — no status, ⚫ "not running"; written only on change.
+Bot status (custom status) — ``status_sync`` with ``claude agents --json``, precedence
+🔨 "working: <start of the request>" > ✋ "waiting for permission" > 🔓 "no schedule until <end>" > 🌙 "until <opening>"
+> ⚫ "not running" > none (bot-hours spec: the hours show when no turn runs); written only on change, and once rewritten
+after the bridge was offline (the edge may have set the status meanwhile).
 ``waiting_notify`` — a session waiting for a person longer than ``AIMOST_WAIT_NOTIFY_AFTER_S`` (120 s) gets one direct
 message to the owner, repeated at most every ``AIMOST_WAIT_NOTIFY_REPEAT_S`` (1800 s); the bot is the session's own,
 else ``WAIT_NOTIFY_AS`` of the connection.
@@ -33,7 +35,7 @@ import time
 from pathlib import Path
 from typing import Iterable, List, Optional
 
-from . import connections, mattermost, paths
+from . import connections, heartbeat, hours, mattermost, paths
 from .names import P
 
 SHOW = 6
@@ -303,24 +305,54 @@ def _states(agents: Iterable[dict]):
     return state, why
 
 
-def status_of(role: str, s: str, waiting_for: str = ""):
-    """(emoji, text) of the bot's custom status; ("", "") — none."""
-    if s == "idle":
-        return "", ""
-    if s == "off":
-        return "black_circle", "not running"
+def hours_field(c: dict, who: str) -> dict:
+    """The bot-hours view of a role for a connection — what the heartbeat writes and the status shows."""
+    st = paths.state_dir()
+    open_, nxt, _errs = hours.is_open(c.get("HOURS", ""), who, st)
+    return {"open": open_, "next_open": nxt, "until": hours.exception_until(st, who)}
+
+
+def status_of(role: str, s: str, waiting_for: str = "", hrs: Optional[dict] = None):
+    """(emoji, text) of the bot's custom status; ("", "") — none. Precedence (bot-hours spec): 🔨 running > ✋ waiting
+    > 🔓 exception > 🌙 closed > ⚫ not running > none — the hours show only when no turn is running."""
     if s == "waiting":
         w = waiting_for
         text = "waiting for permission" if "permission" in w else ("waiting: " + w)[:100] if w else "waiting for a person"
         return "raised_hand", text
-    t = turn(role)
-    if t and t.get("text"):
-        return "hammer", "working: " + " ".join(t["text"].split())[:80]
-    return "hammer", "working"
+    if s == "busy":
+        t = turn(role)
+        if t and t.get("text"):
+            return "hammer", "working: " + " ".join(t["text"].split())[:80]
+        return "hammer", "working"
+    if hrs:
+        if hrs.get("until"):
+            return "unlock", "no schedule until " + hours.fmt_when(hrs["until"])
+        if not hrs.get("open", True) and hrs.get("next_open"):
+            return "crescent_moon", "until " + hours.fmt_when(hrs["next_open"])
+    if s == "idle":
+        return "", ""
+    return "black_circle", "not running"
+
+
+def _was_offline(c: dict, tok: str) -> bool:
+    """Right after a downtime the cached status may be lies — the edge writes ⚫/🌙 over bots whose bridge died
+    (bot-hours spec). Then write the status once, whatever the cache says."""
+    try:
+        me = mattermost.api(c, "GET", "/users/me", token=tok)
+        hb = heartbeat.fetch(lambda m, p: mattermost.api(c, m, p, token=tok), me["id"])
+        if hb and heartbeat.offline(hb):
+            return True
+        cs = (me.get("props") or {}).get("customStatus")
+        cur = json.loads(cs) if cs else None
+        return bool(cur) and ((cur.get("emoji") or "") in ("crescent_moon", "black_circle")
+                              or str(cur.get("text") or "").startswith("bridge offline since "))
+    except Exception:
+        return True     # cannot tell — rewrite once is the safe answer
 
 
 def status_sync(agents: List[dict]) -> None:
     state, why = _states(agents)
+    first = not getattr(status_sync, "_started", False)
     paths.private_dir(activity_dir())
     sp = activity_dir() / "status.json"
     try:
@@ -333,7 +365,8 @@ def status_sync(agents: List[dict]) -> None:
             if not connections.admitted(c, who, cwds.get(who)):
                 continue
             s = state.get(who, "off")
-            emoji, text = status_of(who, s, why.get(who, ""))
+            hrs = hours_field(c, who)
+            emoji, text = status_of(who, s, why.get(who, ""), hrs)
             if s == "waiting":
                 with Locked(who) as L:  # a chat turn stopped on a person — ✋ on its post, once
                     if L.st and not L.st.get("ended") and L.st.get("posts") and not L.st.get("waved"):
@@ -341,7 +374,7 @@ def status_sync(agents: List[dict]) -> None:
                         L.st["waved"] = True
                         L.save()
             key = f"{cname}:{who}"
-            if last.get(key) == [emoji, text]:
+            if not (first and _was_offline(c, tok)) and last.get(key) == [emoji, text]:
                 continue
             try:
                 if emoji:
@@ -352,6 +385,7 @@ def status_sync(agents: List[dict]) -> None:
             except Exception as e:
                 log(f"[{cname}] {who}: status: {e}")
     _write_json(sp, last)
+    status_sync._started = True
 
 
 # ── a session waiting for a person ─────────────────────────────────────────────────────────────────────────────────────

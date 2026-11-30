@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import helpers
 from helpers import IsolatedTest
@@ -59,6 +59,15 @@ class Schedule(unittest.TestCase):
         self.assertEqual(datetime.fromtimestamp(nxt / 1000).strftime("%a %H:%M"), "Tue 10:00")
         self.assertIsNone(hours.next_open(w, MON_10))
         self.assertIsNone(hours.next_open(None, MON_19))
+
+
+    def test_fmt_when(self):
+        def ms(dt):
+            return int(dt.timestamp() * 1000)
+        now = MON_9.timestamp()
+        self.assertEqual(hours.fmt_when(ms(MON_10), now=now), "10:00", "today")
+        self.assertEqual(hours.fmt_when(ms(MON_10 + timedelta(days=1)), now=now), "10:00", "tomorrow needs no day word")
+        self.assertEqual(hours.fmt_when(ms(MON_10 + timedelta(days=3)), now=now), "Thu 10:00", "a named day when later")
 
 
 class Exceptions(IsolatedTest):

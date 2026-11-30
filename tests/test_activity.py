@@ -12,7 +12,7 @@ from unittest import mock
 from helpers import IsolatedTest
 from itenv import IT, requires_mattermost
 
-from aimost import activity, connections, paths
+from aimost import activity, connections, heartbeat, hours, paths
 from aimost import mattermost as mm
 
 ENV = ("AIMOST_ACTIVITY_SYNC", "AIMOST_PROGRESS_AFTER_S", "AIMOST_PROGRESS_EVERY_S", "AIMOST_ACTIVITY_DIR")
@@ -66,6 +66,22 @@ class Offline(IsolatedTest):
         self.assertEqual(activity.status_of("b", "off"), ("black_circle", "not running"))
         self.assertEqual(activity.status_of("c", "idle"), ("", ""))
         self.assertEqual(activity.status_of("d", "busy"), ("hammer", "working"))
+
+    def test_status_of_hours_precedence(self):
+        closed = {"open": False, "next_open": int((time.time() + 3600) * 1000), "until": None}
+        exc = {"open": True, "next_open": None, "until": int((time.time() + 7200) * 1000)}
+        self.assertEqual(activity.status_of("a", "idle", "", closed)[0], "crescent_moon")
+        self.assertTrue(activity.status_of("a", "idle", "", closed)[1].startswith("until "))
+        self.assertEqual(activity.status_of("a", "off", "", closed)[0], "crescent_moon", "🌙 above ⚫")
+        self.assertEqual(activity.status_of("a", "off", "", None)[0], "black_circle", "no hours — the old answer")
+        self.assertEqual(activity.status_of("a", "waiting", "permission", closed)[0], "raised_hand")
+        self.assertEqual(activity.status_of("a", "waiting", "permission", exc)[0], "raised_hand")
+        self.assertEqual(activity.status_of("a", "busy", "", closed), ("hammer", "working"), "🔨 above both")
+        e = activity.status_of("a", "idle", "", exc)
+        self.assertEqual(e[0], "unlock")
+        self.assertTrue(e[1].startswith("no schedule until "), "🔓 shows the exception end")
+        self.assertEqual(activity.status_of("a", "idle", "", {"open": True, "next_open": None, "until": None}),
+                         ("", ""), "open and no exception — as if there were no hours")
 
     def test_render(self):
         st = {"since": time.time() - 75, "n": 3, "steps": ["a", "b"], "show_steps": True}
@@ -216,6 +232,37 @@ class Real(IsolatedTest):
         activity.status_sync([{"name": self.role, "status": "idle"}])
         cs = self.owner("GET", f"/users/{self.bot_id}")["props"].get("customStatus")
         self.assertFalse(cs and json.loads(cs).get("text"))
+
+    def test_status_sync_hours_and_rewrite_after_offline(self):
+        self.env_file.write_text(self.env_file.read_text()
+                                 + f"HOURS={hours.DAYS[(time.localtime().tm_wday + 1) % 7]} 00-23\n")  # opens tomorrow
+        activity.status_sync([])
+        cs = json.loads(self.owner("GET", f"/users/{self.bot_id}")["props"]["customStatus"])
+        self.assertEqual(cs["emoji"], "crescent_moon", "🌙 outside the hours")
+        self.assertTrue(cs["text"].startswith("until "))
+        hours.set_exception(paths.state_dir(), self.role, int((time.time() + 3600) * 1000), "cli")
+        activity.status_sync([])
+        cs = json.loads(self.owner("GET", f"/users/{self.bot_id}")["props"]["customStatus"])
+        self.assertEqual(cs["emoji"], "unlock")
+        self.assertTrue(cs["text"].startswith("no schedule until "))
+        hours.clear_exception(paths.state_dir(), self.role)
+        # the edge had set the status while the bridge was down — after start it is rewritten, whatever the cache says
+        self.bot("PUT", "/users/me/status/custom", {"emoji": "crescent_moon", "text": "until 09:00"})
+        activity.status_sync._started = False
+        activity.status_sync([])
+        cs = json.loads(self.owner("GET", f"/users/{self.bot_id}")["props"]["customStatus"])
+        self.assertEqual(cs["emoji"], "crescent_moon")
+        self.assertNotEqual(cs["text"], "until 09:00", "the edge's marker was overwritten")
+        # a stale heartbeat is the other sign of the same thing
+        self.bot("PUT", f"/users/{self.bot_id}/preferences", [{"user_id": self.bot_id, "category": heartbeat.CATEGORY,
+                                                              "name": heartbeat.NAME,
+                                                              "value": heartbeat.value(self.role, "idle",
+                                                                                       now_ms=int(time.time() * 1000) - 400_000)}])
+        self.bot("PUT", "/users/me/status/custom", {"emoji": "hammer", "text": "by hand"})
+        activity.status_sync._started = False
+        activity.status_sync([])
+        self.assertEqual(json.loads(self.owner("GET", f"/users/{self.bot_id}")["props"]["customStatus"])["emoji"],
+                         "crescent_moon", "a stale heartbeat forces the rewrite too")
 
     def test_waiting_notify_once(self):
         agents = [{"sessionId": "s-" + self.role, "name": self.role, "status": "waiting", "waitingFor": "permission"}]

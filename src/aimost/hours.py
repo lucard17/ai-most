@@ -141,6 +141,15 @@ def tz_minutes(when: Optional[float] = None) -> int:
     return int(datetime.fromtimestamp(ts).astimezone().utcoffset().total_seconds() // 60)
 
 
+def fmt_when(ms: int, now: Optional[float] = None) -> str:
+    """A wall-clock time for statuses and replies: `14:05` for today and tomorrow, `Mon 10:00` later. Both `ms` and
+    `now` in the owner's clock — the edge shifts its own time by the heartbeat's `tz` first."""
+    d = datetime.fromtimestamp(ms / 1000)
+    base = datetime.fromtimestamp(now if now is not None else time.time())
+    hhmm = d.strftime("%H:%M")
+    return hhmm if (d.date() - base.date()).days <= 1 else DAYS[d.weekday()].capitalize() + " " + hhmm
+
+
 # ── exceptions ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 def parse_term(args: List[str], now: Optional[datetime] = None) -> Optional[int]:
     """`off` / `off 6h` / `off 90m` / `off until 09:00` -> until-ms. None — cannot parse."""
