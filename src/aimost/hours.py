@@ -107,7 +107,8 @@ def for_role(spec: str, role: str) -> Tuple[Optional[List], List[str]]:
     parsed, errs = parse_spec(spec)
     if role and role.lower() in parsed:
         return parsed[role.lower()], errs
-    return parsed.get(None, []), errs
+    # no default line (key absent, or every line failed to parse) -> None: the key is ignored, the role is always open
+    return parsed.get(None), errs
 
 
 def open_at(windows: Optional[List], when: Optional[datetime] = None) -> bool:

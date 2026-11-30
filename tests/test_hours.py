@@ -36,8 +36,11 @@ class Schedule(unittest.TestCase):
         w, errs = hours.for_role("nonsense", "x")
         self.assertTrue(len(errs) >= 1)
         w2, _ = hours.for_role("mon-fri 25-26", "x")   # time out of range, whole key has one bad window only
-        self.assertEqual(w2, [])                       # no surviving default: [] = never open is the caller's problem
+        self.assertIsNone(w2)                          # no surviving default: the key is ignored, the role stays open
         self.assertTrue(hours.open_at(None), "None windows mean always open")
+        w3, errs3 = hours.for_role("", "x")            # the key absent at all — the same: always open, no errors
+        self.assertIsNone(w3)
+        self.assertEqual(errs3, [])
 
     def test_boundaries(self):
         w, _ = hours.for_role("mon-fri 10-19", "x")
