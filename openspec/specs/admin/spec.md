@@ -27,16 +27,23 @@ Test: `tests/test_admin.py` (Flow, Requester.test_form_and_send)
 The edge SHALL execute only `posts-delete`, `system-messages-delete`, `sidebar-category`, `channel-member-add`,
 `channel-member-remove`, `bot-create`, `bot-enable` and rollbacks of their results. Anything else, a post in a DM or group
 message, adding someone to a private channel (`channel-member-add`, the channels of `bot-create` — "ask a member of that
-channel"), enabling a bot whose owner is not the edge owner (`EDGE_OWNER`; the owner field of a request does not count),
+channel"), enabling a bot whose owner is neither the person who asks nor — for a person named in the list — the edge owner
+(`EDGE_OWNER`; the owner field of a request does not count), a request whose origin is a bot,
 SHALL end in a refusal with a journal line and no write. A request outside the list of API methods and paths SHALL be
 refused before sending; `permanent=true` only for the two delete actions. Who may ask for what — `EDGE_ADMIN_ORIGINS`
-(`<action>=<origin>|…;…`, `*` for all), by default the edge owner only.
+(`<action>=<origin>|…;…`, `*` for all), by default the edge owner only. An origin `*` SHALL mean any person; asked through
+it, `bot-create` SHALL create a bot only with the asker as its owner, and `bot-enable` SHALL enable only the asker's own bot.
 
 #### Scenario: a request to grant roles
 - **WHEN** a request has `action: role-grant`
 - **THEN** "is not in the list", no buttons, a `refused` journal line
 Test: `tests/test_admin.py` (Refusals.test_closed_list_and_form, Refusals.test_dm_private_channels_and_foreign_bots,
 Refusals.test_api_paths, Refusals.test_origins_setting)
+
+#### Scenario: every person asks for their own bot
+- **WHEN** `EDGE_ADMIN_ORIGINS=*=l17|sam_daniel;bot-create=*;bot-enable=*`, and a request from bob asks for a bot of bob
+- **THEN** the confirmation post comes; a request from bob for a bot of ann, or from bob to delete posts, is refused
+NEW. Test: `tests/test_admin.py` (AnyPerson)
 
 ### Requirement: The confirmer's press on its own post decides
 The confirmation post SHALL show the plan first (channels and people by name, counts, the first targets), then the

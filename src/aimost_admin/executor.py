@@ -8,7 +8,9 @@ Execution — only on a press by a user from ``EDGE_ADMIN_CONFIRMERS`` on THAT e
 button's), within 15 minutes, once, with the same fingerprint on a second dry run. Backups, the journal, rollback data — in
 ``EDGE_ADMIN_STATE`` (``backup/``, ``undo/``, ``journal.jsonl``, ``used/``). No journal line — no execution.
 ``EDGE_ADMIN_CMD_TOKEN`` — the slash command's token Mattermost sends. Who may ask for what — ``EDGE_ADMIN_ORIGINS``
-(``<action>=<origin>|<origin>;…``, ``*`` for every action); by default only the edge owner (``EDGE_OWNER``).
+(``<action>=<origin>|<origin>;…``, ``*`` for every action); by default only the edge owner (``EDGE_OWNER``). An origin ``*``
+— any person; then ``bot-create`` and ``bot-enable`` serve only the asker's own bot (owner = who asks), unless the asker
+is also named in the list.
 
 Posts are deleted permanently: the copy goes into the journal before the first DELETE, attachments' files are not copied
 (said in the post), there is no rollback. Everything else rolls back for 24 h, once; never into a private channel.
@@ -44,6 +46,7 @@ SYSTEM_TYPES = ("system_join_channel", "system_leave_channel", "system_add_to_ch
 ACTIONS = ("posts-delete", "system-messages-delete", "sidebar-category", "channel-member-add", "channel-member-remove",
            "bot-create", "bot-enable")
 IRREVERSIBLE = ("posts-delete", "system-messages-delete")
+ANY = "*"  # in EDGE_ADMIN_ORIGINS: any person; a bot is then created or enabled only for the person who asks
 CLOSED_HINT = "a private channel: people are added to private channels by their members — ask a member of that channel"
 REQ, CONFIRM, RESULT = P("admin"), P("admin_confirm"), P("admin_result")
 
@@ -53,7 +56,7 @@ sidebar-category        target {"team", "name", "channels": [name…], "users": 
 channel-member-add      target {"team", "channel", "user"} — public channels only
 channel-member-remove   target {"team", "channel", "user"} — any channel except DMs
 bot-create              target {"team", "username", "owner", "display_name"?, "description"?, "channels": [public…]?}
-bot-enable              target {"username"} — enable a disabled bot of the edge owner; live tokens are revoked first"""
+bot-enable              target {"username"} — enable a disabled bot of the asker (or, for a person named in the list, of the edge owner); live tokens are revoked first"""
 
 
 class Refused(Exception):
@@ -105,7 +108,7 @@ def validate(req, origins: Optional[Dict[str, Tuple[str, ...]]] = None):
         raise Refused(f"action {code(a, 40)} is not in the list")
     if not isinstance(req.get("origin"), str) or not NAME.fullmatch(req["origin"]):
         raise Refused("origin — who asked first, a login")
-    if origins is not None and req["origin"] not in origins.get(a, ()):
+    if origins is not None and req["origin"] not in origins.get(a, ()) and ANY not in origins.get(a, ()):
         raise Refused(f"{a} is asked only by {', '.join(origins.get(a, ())) or 'nobody'}, not {code(req['origin'], 40)}")
     _line(req.get("why"), "why", MAX_WHY)
     t = req.get("target")
@@ -334,9 +337,13 @@ class Admin:
                      (name and x.get("type") == "custom" and x.get("display_name") == name)), None)
 
     # the dry run
-    def plan(self, action: str, t: dict) -> dict:
+    def _named(self, action: str) -> bool:
+        """The asker is named in EDGE_ADMIN_ORIGINS for the action (not only through ``*``)."""
+        return self.origin in self.origins().get(action, ())
+
+    def plan(self, action: str, t: dict, origin: str = "") -> dict:
         """Read only → {lines, resolved, data}; Refused when it cannot be done."""
-        self.action = action
+        self.action, self.origin = action, origin
         names: Dict[str, str] = {}
         me, log_ch = self.api("GET", "/users/me")["id"], self.log_channel()
         if action == "posts-delete":
@@ -444,6 +451,8 @@ class Admin:
             o = self._user(t["owner"])
             if o.get("is_bot"):
                 raise Refused(f"the owner @{t['owner']} is a bot: a bot's owner is a person")
+            if not self._named(action) and t["owner"] != self.origin:
+                raise Refused(f"{self.origin} asks for a bot of @{t['owner']}: a bot is created only for the person who asks")
             lines = [f"Bot @{t['username']} (name {code(t['display_name'], 64)}), owner @{o['username']}, team {t['team']}",
                      "Channels: " + (", ".join("~" + c["name"] for c in chans) or "—"),
                      f"No token is issued: the owner takes it with `/bot-token {t['username']}`."]
@@ -451,17 +460,20 @@ class Admin:
                     "data": {"team": tid, "owner": o["id"], "channels": [c["id"] for c in chans]}}
         if action == "bot-enable":
             try:
-                own = self.edge.edge_owner_id()
+                edge_own = self.edge.edge_owner_id() if self.edge.owner_login else None
             except Exception:
-                own = None
-            if not own:
-                raise Refused("admin is not set up on the server: no EDGE_OWNER — nobody to check 'own bot' against")
+                edge_own = None
+            asker = self._user(self.origin)
+            if asker.get("is_bot"):
+                raise Refused(f"{self.origin} is a bot: a request comes from a person")
             u = self._user(t["username"])
             if not u.get("is_bot"):
                 raise Refused(f"@{t['username']} is not a bot")
             b = self.api("GET", f"/bots/{u['id']}?include_deleted=true") or {}
-            if b.get("owner_id") != own:
-                raise Refused(f"the owner of @{t['username']} is not the edge owner: not enabling someone else's bot")
+            # the asker's own bot; a person named in the list may also enable a bot of the edge owner
+            if b.get("owner_id") != asker["id"] and not (self._named(action) and edge_own and b.get("owner_id") == edge_own):
+                raise Refused(f"the owner of @{t['username']} is not {self.origin}: not enabling someone else's bot")
+            own = b["owner_id"]
             if not b.get("delete_at"):
                 raise Refused(f"the bot @{t['username']} is already enabled")
             toks = self._bot_tokens(u["id"])
@@ -703,7 +715,7 @@ class Admin:
                     raise Refused("a request — only in the admin log channel")
                 req = (post.get("props") or {}).get(REQ)
                 action, target = validate(req, self.origins())
-                plan = self.plan(action, target)
+                plan = self.plan(action, target, req["origin"])
             fp = self.fp(action, target, plan["resolved"])
             ctx = {"kind": "admin", "post": pid, "rb": rollback, "fp": fp, "at": int(time.time()),
                    "nonce": secrets.token_hex(8)}
@@ -767,7 +779,7 @@ class Admin:
             else:
                 req = (post.get("props") or {}).get(REQ)
                 action, target = validate(req, self.origins())
-                plan = self.plan(action, target)
+                plan = self.plan(action, target, req["origin"])
             fp = self.fp(action, target, plan["resolved"])
             if not hmac.compare_digest(fp, str(ctx.get("fp"))):
                 raise Refused("the fingerprint does not match — the targets changed, none is touched")

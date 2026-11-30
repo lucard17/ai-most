@@ -168,6 +168,42 @@ class Flow(World):
         self.assertEqual(self.journal()[-1]["result"], "error")
 
 
+class AnyPerson(World):
+    """EDGE_ADMIN_ORIGINS with ``*`` (l17 30.11): any person asks for their own bot; the rest — the named admins."""
+    def setUp(self):
+        super().setUp()
+        self.make_edge(EDGE_OWNER="", EDGE_ADMIN_ORIGINS="*=ann;bot-create=*;bot-enable=*")
+
+    def test_a_person_creates_and_enables_own_bot(self):
+        self.ask("bot-create", {"team": "t", "username": "bob-dev", "owner": "bob"}, origin="bob")
+        self.press()
+        bot = next(b for b in self.c.bots.values() if b["username"] == "bob-dev")
+        self.assertEqual(bot["owner_id"], self.bob)
+        self.c.user("bob-old", bot=True, owner=self.bob, deleted=True)
+        self.ask("bot-enable", {"username": "bob-old"}, origin="bob")
+        self.assertIn("Enable the bot @bob-old, owner @bob", self.confirm_post()["message"])
+
+    def test_not_for_someone_else_and_not_the_rest(self):
+        self.assertIn("only for the person who asks",
+                      self.ask("bot-create", {"team": "t", "username": "ann-x", "owner": "ann"}, origin="bob")[1])
+        self.c.user("ann-old", bot=True, owner=self.ann, deleted=True)
+        self.assertIn("not enabling someone else's bot", self.ask("bot-enable", {"username": "ann-old"}, origin="bob")[1])
+        self.assertIn("is asked only by ann", self.ask("posts-delete", {"post_ids": ["a" * 26]}, origin="bob")[1])
+        self.assertIn("a request comes from a person",
+                      self.ask("bot-enable", {"username": "ann-old"}, origin="ann-admin")[1])
+
+    def test_a_named_admin_creates_for_another_person(self):
+        self.make_edge(EDGE_OWNER="", EDGE_ADMIN_ORIGINS="*=ann;bot-create=*|ann;bot-enable=*")
+        self.ask("bot-create", {"team": "t", "username": "bob-y", "owner": "bob"}, origin="ann")
+        self.assertIn("owner @bob", self.confirm_post()["message"])
+
+    def test_without_edge_owner_enable_works_for_own_bot(self):
+        self.make_edge(EDGE_OWNER="", EDGE_ADMIN_ORIGINS="*=ann")
+        self.c.user("ann-old", bot=True, owner=self.ann, deleted=True)
+        self.ask("bot-enable", {"username": "ann-old"})
+        self.assertIn("Enable the bot @ann-old", self.confirm_post()["message"])
+
+
 class Refusals(World):
     def refused(self, out):
         self.assertIn("refused", out)
