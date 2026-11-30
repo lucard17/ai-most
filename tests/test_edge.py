@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 
 from fakemm import FakeMM
 from helpers import IsolatedTest
 
-from aimost import commands, confirm, questions, edge as edgemod
+from aimost import commands, confirm, questions, heartbeat, hours, offline, edge as edgemod
 
 SPEC2 = {"context": "c", "parts": [{"title": "p1", "text": "", "options": ["yes", "no"]},
                                    {"title": "p2", "text": "", "options": ["yes", "no"]}]}
@@ -402,6 +403,76 @@ class Reload(IsolatedTest):
         text = (self.tmp / "edge.log").read_text()
         self.assertEqual(text.count("does not compile"), 1, text)
         self.assertEqual(text.count("re-executing"), 2, text)
+
+
+class Offline(World):
+    """The offline watcher (status + bot-hours specs): stale heartbeat → ⚫/🌙 on the bot and one line to every
+    person who addressed it."""
+
+    def setUp(self):
+        super().setUp()
+        self.mm.teams = {"BA": [{"id": "T"}]}
+        self.mm.channels_of = {"BA": [{"id": "C1", "type": "D"}, {"id": "C2", "type": "O"}]}
+        self.e = self.edge(EDGE_DATA=str(self.tmp / "data"))
+        self.w = offline.Watcher(self.e, every_s=9999)
+
+    def beat(self, uid, age_s, hrs=None, tz=None):
+        self.mm.prefs[(uid, heartbeat.CATEGORY)] = {heartbeat.NAME: heartbeat.value(
+            "deployer", "idle", now_ms=int((time.time() - age_s) * 1000), hours=hrs,
+            tz=hours.tz_minutes() if tz is None else tz)}
+
+    def test_status_text(self):
+        now = time.time()
+        hb = heartbeat.parse(heartbeat.value("d", "idle", now_ms=int((now - 400) * 1000), tz=hours.tz_minutes()))
+        e, t, when = offline.offline_status(hb, now=now)
+        self.assertEqual(e, "black_circle")
+        self.assertTrue(t.startswith("bridge offline since "))
+        nxt = int((now + 3600) * 1000)
+        hb = heartbeat.parse(heartbeat.value("d", "idle", now_ms=int((now - 400) * 1000), hours={"open": False,
+                         "next_open": nxt, "until": None}, tz=hours.tz_minutes()))
+        e, t, _ = offline.offline_status(hb, now=now)
+        self.assertEqual((e, t.split()[0]), ("crescent_moon", "until"))
+        hb = heartbeat.parse(heartbeat.value("d", "idle", now_ms=int((now - 400) * 1000),
+                                             hours={"open": False, "next_open": int((now - 60) * 1000), "until": None},
+                                             tz=hours.tz_minutes()))
+        self.assertEqual(offline.offline_status(hb, now=now)[0], "black_circle",
+                         "the opening time has passed — offline explains it better than a stale schedule")
+
+    def test_round_marks_bot_and_answers_people(self):
+        now = time.time()
+        self.beat("BA", 400)
+        ms = lambda s: int((now - s) * 1000)
+        self.mm.post("P1", "UH", channel="C1", message="hello?", created_at=ms(100))            # direct
+        self.mm.post("P2", "UH", channel="C2", message="not to me", created_at=ms(100))          # nobody addressed
+        self.mm.post("P3", "BA", channel="C1", message="my own post", created_at=ms(50))         # the bot's own
+        self.mm.post("P4", "UH", channel="C2", message="@alice-deployer look", created_at=ms(50))
+        self.mm.post("P5", "UH", channel="C2", message="@alice-deployer long ago", created_at=ms(100000))
+        self.mm.post("P6", "UH", channel="C2", message="in your thread", root="PA", created_at=ms(50))
+        self.w.run(now=now)
+        cs = json.loads(self.mm.users["BA"]["props"]["customStatus"])
+        self.assertEqual(cs["emoji"], "black_circle")
+        self.assertEqual(len(self.mm.ephemeral), 3, "direct, mention and a thread reply — not the rest")
+        self.assertEqual({b["user_id"] for b in self.mm.ephemeral}, {"UH"})
+        self.assertTrue(all("alice's bridge is offline since" in b["post"]["message"] for b in self.mm.ephemeral))
+        self.assertTrue(all("root_id" in b["post"] for b in self.mm.ephemeral))
+        self.w.run(now=now + 10)
+        self.assertEqual(len(self.mm.ephemeral), 3, "nobody is answered twice")
+        self.assertTrue((self.tmp / "data" / "offline-replied.json").exists())
+        # the bridge is back: the watcher hands the status over to it (the bridge rewrites it once)
+        self.beat("BA", 5)
+        self.mm.users["BA"]["props"].pop("customStatus")
+        self.mm.ephemeral.clear()
+        self.w.run(now=now + 20)
+        self.assertNotIn("customStatus", self.mm.users["BA"]["props"])
+        self.assertEqual(self.mm.ephemeral, [])
+
+    def test_closed_hours_say_until(self):
+        now = time.time()
+        self.beat("BA", 400, hrs={"open": False, "next_open": int((now + 3600) * 1000), "until": None})
+        self.mm.post("P1", "UH", channel="C1", message="evening", created_at=int((now - 100) * 1000))
+        self.w.run(now=now)
+        self.assertEqual(json.loads(self.mm.users["BA"]["props"]["customStatus"])["emoji"], "crescent_moon")
+        self.assertIn("outside working hours — the role answers from", self.mm.ephemeral[0]["post"]["message"])
 
 
 if __name__ == "__main__":

@@ -183,6 +183,35 @@ class RealEdge(unittest.TestCase):
         self.assertTrue(commands.verify(c, self.secret), "signed with the owner's (shared) key")
         self.assertEqual(c["root_id"], root["id"], "the thread the command was called in")
 
+    def test_offline_watcher_marks_bot_and_answers(self):
+        import tempfile
+        from aimost import edge as edgemod, offline
+        name = self.call("GET", f"/users/{self.bot_id}", token=self.owner)["username"]
+        self.call("PUT", f"/users/{self.bot_id}/status/custom", {"emoji": "", "text": ""}, token=self.owner)
+        stale = heartbeat.value("deployer", "idle", now_ms=int((time.time() - 400) * 1000))
+        self.call("PUT", f"/users/{self.bot_id}/preferences",
+                  [{"user_id": self.bot_id, "category": heartbeat.CATEGORY, "name": heartbeat.NAME, "value": stale}])
+        p = self.call("POST", "/posts", {"channel_id": self.channel, "message": f"@{name} are you there"},
+                      token=self.colleague)
+        ignored = self.call("POST", "/posts", {"channel_id": self.channel, "message": "unaddressed chat"},
+                            token=self.colleague)
+        with tempfile.TemporaryDirectory() as td:
+            e = edgemod.Edge(env={"EDGE_MM_URL": IT["AIMOST_IT_URL"], "EDGE_BOT_TOKEN": self.owner, "EDGE_DATA": td})
+            w = offline.Watcher(e, every_s=9999)
+            w.run()
+            status = json.loads(self.call("GET", f"/users/{self.bot_id}", token=self.owner)["props"]["customStatus"])
+            self.assertEqual(status["emoji"], "black_circle")
+            self.assertTrue(status["text"].startswith("bridge offline since "), status["text"])
+            answered = w._load(time.time())
+            self.assertIn(p["id"], answered, "the person who mentioned the bot was told once")
+            self.assertNotIn(ignored["id"], answered, "a post that did not address the bot is not answered")
+            w.run()
+            self.assertEqual(w._load(time.time()), answered, "the second round answers nobody twice")
+            # back: a fresh heartbeat returns the bot to its bridge, and the watcher leaves the status alone
+            heartbeat.write(self.conn, self.bot, "deployer", "idle")
+            w.run()
+            self.call("PUT", f"/users/{self.bot_id}/status/custom", {"emoji": "", "text": ""}, token=self.owner)
+
 
 if __name__ == "__main__":
     unittest.main()

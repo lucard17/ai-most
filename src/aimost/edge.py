@@ -23,6 +23,7 @@ Environment:
     EDGE_UNFOLLOW_EVERY_S  period of the /unfollow sweep (900; 0 — no sweep thread)
     EDGE_LOOP            ``off`` — no loop arbiter; EDGE_LOOP_EVERY_S (20), EDGE_LOOP_LIMIT (6), EDGE_LOOP_RENEW_S (6 h),
                          EDGE_LOOP_FREE_CHANNELS, EDGE_CHANNEL_OWNERS (``<channel>:<bot login>``) — see ``looparb``
+    EDGE_OFFLINE_EVERY_S  period of the offline watcher (60; 0 — off; see ``offline``)
     AIMOST_PROPS_PREFIX  prefix of the names in post props (``aimost``) — the same as the bridges of this server use
                          (``names``); ``GET /version`` reports it
 """
@@ -601,9 +602,13 @@ def make_server(edge: Edge, reload_s: Optional[float] = None, argv: Optional[Lis
 def serve(edge: Edge) -> None:
     from . import edgecmds
     from . import looparb
+    from . import offline
     every = float(edge.env.get("EDGE_UNFOLLOW_EVERY_S", "900"))
     if every > 0:
         threading.Thread(target=edgecmds.unfollow_loop, args=(edge, every), daemon=True).start()
+    off = float(edge.env.get("EDGE_OFFLINE_EVERY_S", "60"))
+    if off > 0 and edge.token:
+        offline.start(edge, off)     # reading every heartbeat and writing statuses needs the admin token
     looparb.start(edge)
     edge.log(f"listening on {edge.listen}, Mattermost {edge.mm_url}, buttons call {edge.public}, version {__version__}")
     make_server(edge).serve_forever()

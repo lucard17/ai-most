@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import urllib.error
 from typing import Dict, List, Optional
@@ -29,6 +30,9 @@ class FakeMM:
         self.threads: Dict[str, List[dict]] = {}           # uid → threads
         self.tokens: Dict[str, List[str]] = {}             # bot id → token ids
         self.channels: Dict[str, str] = {}
+        self.teams: Dict[str, List[dict]] = {}             # uid → its teams (GET /users/<uid>/teams)
+        self.channels_of: Dict[str, List[dict]] = {}       # uid → channels of the bot (GET /users/<uid>/teams/<t>/channels)
+        self.ephemeral: List[dict] = []                    # bodies of POST /posts/ephemeral
         self.log: List[tuple] = []
         self.fail: Dict[str, int] = {}                     # path regex → HTTP code to raise
         self.me = "uEDGE"
@@ -42,8 +46,10 @@ class FakeMM:
             self.bots[uid] = owner
         return u
 
-    def post(self, pid: str, uid: str, props: dict = None, message: str = "") -> dict:
-        p = {"id": pid, "user_id": uid, "channel_id": "C", "message": message, "props": dict(props or {})}
+    def post(self, pid: str, uid: str, props: dict = None, message: str = "", channel: str = "C",
+             created_at: int = 0, root: str = "") -> dict:
+        p = {"id": pid, "user_id": uid, "channel_id": channel, "message": message, "props": dict(props or {}),
+             "created_at": created_at, "root_id": root}
         self.posts[pid] = p
         return p
 
@@ -75,6 +81,16 @@ class FakeMM:
             m = re.fullmatch(r"/users/(\w+)/teams/\w+/threads", p)
             if m:
                 return {"threads": self.threads.get(m.group(1), [])}
+            m = re.fullmatch(r"/users/(\w+)/teams", p)
+            if m:
+                return self.teams.get(m.group(1), [])
+            m = re.fullmatch(r"/users/(\w+)/teams/\w+/channels", p)
+            if m:
+                return self.channels_of.get(m.group(1), [])
+            m = re.fullmatch(r"/channels/(\w+)/posts", p)
+            if m:
+                rows = {k: v for k, v in self.posts.items() if v.get("channel_id") == m.group(1)}
+                return {"posts": rows, "order": sorted(rows, key=lambda k: rows[k].get("created_at", 0), reverse=True)}
             m = re.fullmatch(r"/users/(\w+)/tokens", p)
             if m:
                 ids = self.tokens.get(m.group(1), [])
@@ -118,6 +134,10 @@ class FakeMM:
                 for x in body:
                     self.prefs.setdefault((x["user_id"], x["category"]), {})[x["name"]] = x["value"]
                 return {"status": "OK"}
+            m = re.fullmatch(r"/users/(\w+)/status/custom", p)
+            if m:
+                self.users[m.group(1)].setdefault("props", {})["customStatus"] = json.dumps(body)
+                return {"status": "OK"}
         if method == "POST":
             m = re.fullmatch(r"/users/(\w+)/preferences/delete", p)
             if m:
@@ -141,6 +161,9 @@ class FakeMM:
                 pid = f"new{self._n}"
                 self.posts[pid] = dict(body, id=pid, user_id=self.me)
                 return self.posts[pid]
+            if p == "/posts/ephemeral":
+                self.ephemeral.append(body)
+                return {"status": "OK"}
             if p == "/actions/dialogs/open":
                 return {}
         if method == "DELETE":
