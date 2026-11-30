@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import os
 import types
 import threading
 import time
 import unittest
 import uuid
+from datetime import datetime
 
 from helpers import IsolatedTest
 from itenv import IT, requires_mattermost
 
-from aimost import askstore, commands, heartbeat, inbox, link, paths
+from aimost import askstore, commands, heartbeat, hours, inbox, link, paths
 from aimost import mattermost as mm
 
 
@@ -409,8 +411,42 @@ class Real(IsolatedTest):
         x.heartbeat(force=True)
         hb = heartbeat.fetch(lambda m, p: owner_api(m, p), self.uid["alpha"])
         self.assertEqual((hb["role"], hb["state"], hb["unread"]), ("alpha", "idle", 1))
+        self.assertEqual(hb["hours"], {"open": True, "next_open": None, "until": None}, "no HOURS — always open")
+        self.assertIsInstance(hb["tz"], int, "the owner's UTC offset travels with the beat")
         self.assertLess(heartbeat.age_s(hb), 30)
         self.assertIsNone(heartbeat.fetch(lambda m, p: owner_api(m, p), self.uid["rly"]), "the relay is not a role")
+
+    def test_heartbeat_hours(self):
+        x = self.start()
+        x.c["HOURS"] = hours.DAYS[(datetime.now().weekday() + 1) % 7] + " 00-23"   # opens only tomorrow
+        x.heartbeat(force=True)
+        hb = heartbeat.fetch(lambda m, p: owner_api(m, p), self.uid["alpha"])
+        self.assertFalse(hb["hours"]["open"])
+        self.assertGreater(hb["hours"]["next_open"], int(time.time() * 1000), "the edge says until when")
+        self.assertIsNone(hb["hours"]["until"])
+        hours.set_exception(paths.state_dir(), "alpha", int(time.time() * 1000) + 3600_000, "cli")
+        x.heartbeat(force=True)
+        hb = heartbeat.fetch(lambda m, p: owner_api(m, p), self.uid["alpha"])
+        self.assertTrue(hb["hours"]["open"], "an exception opens the role")
+        self.assertIsNotNone(hb["hours"]["until"], "and says until when")
+        x.c["HOURS"] = "nonsense 8"        # a key that cannot be parsed fails open, the exception still counts
+        x.heartbeat(force=True)
+        self.assertTrue(heartbeat.fetch(lambda m, p: owner_api(m, p), self.uid["alpha"])["hours"]["open"])
+        hours.clear_exception(paths.state_dir(), "alpha")
+
+    def test_held_events_wait_for_the_hours(self):
+        self.write_env(f"HOURS={hours.DAYS[(datetime.now().weekday() + 1) % 7]} 00-23\n")   # opens tomorrow
+        x = self.start()
+        p = self.post(self.dm("alpha"), "the owner reaches at once")
+        m = self.post(self.ch, f"@{self.handle['alpha']} outside hours", token=IT["AIMOST_IT_TOKEN_COLLEAGUE"])
+        x.once()
+        self.assertEqual([e["role"] for e in self.events("alpha")], ["owner"],
+                         "outside the hours a colleague's post waits, the owner's goes")
+        queued = [json.loads(l) for l in inbox.Inbox("alpha")._lines()]
+        self.assertTrue(any(e.get("held") for e in queued), "the colleague's event is held, not dropped")
+        self.write_env("HOURS=*\n")                                                        # the hours open
+        self.assertEqual([(e["role"], e["post"]) for _, e in inbox.Inbox("alpha").unread(ack=True)],
+                         [("owner", p["id"]), ("person", m["id"])], "in order, nothing lost")
 
     # ── answers and command posts need the edge of the test world ──────────────────────────────────────────────────
     def need_edge(self):

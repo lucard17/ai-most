@@ -52,7 +52,8 @@ import urllib.error
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
-from . import activity, askstore, commands, connections, heartbeat, inbox, linkctx, mattermost, paths, waiting, ws, looparb
+from . import (activity, askstore, commands, connections, heartbeat, hours, inbox, linkctx, mattermost, paths,
+               waiting, ws, looparb)
 from .names import P
 
 Connection = connections.Connection
@@ -227,6 +228,7 @@ class Link:
         self.commands = jload(self.commands_path, {"done": [], "asked": {}})
         self.full_end = 0.0
         self.beat_at = 0.0
+        self.hours_warned: set = set()        # bad HOURS lines are logged once per run, not every beat
         self.watchers: List[ws.Watcher] = []
 
     # ── basics ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -240,6 +242,11 @@ class Link:
         return self.users[uid]
 
     def put(self, to: str, text: str, **kw) -> None:
+        # outside the hours a post from anyone but the owner (and its co-owners) waits for the opening (bot-hours spec)
+        if kw.get("role") != "owner" and self.c.get("HOURS"):
+            open_, _, _ = hours.is_open(self.c["HOURS"], to, paths.state_dir())
+            if not open_:
+                kw["held"] = True
         inbox.Inbox(to).put(text, via=self.name, **kw)
 
     def owner_ids(self, who: Optional[str]) -> Set[str]:
@@ -762,15 +769,24 @@ class Link:
             return
         self.beat_at = time.time()
         shown = jload(activity.activity_dir() / "status.json", {})
+        spec = self.c.get("HOURS", "")
+        tz = hours.tz_minutes()
         for who, tok in self.bots.items():
             if who == self.relay:
                 continue
             emoji = (shown.get(f"{self.name}:{who}") or [""])[0]
             state = {"hammer": "running", "raised_hand": "waiting", "black_circle": "not running"}.get(emoji, "idle")
             t = activity.turn(who)
+            st = paths.state_dir()
+            open_, nxt, errs = hours.is_open(spec, who, st)
+            for e in errs:
+                if e not in self.hours_warned:
+                    self.hours_warned.add(e)
+                    log(f"[{self.name}] HOURS: {e} — the line is ignored, the role stays open")
             try:
                 heartbeat.write(self.c, tok, who, state, inbox.Inbox(who).count(),
-                                int(t["since"] * 1000) if t and t.get("since") else None)
+                                int(t["since"] * 1000) if t and t.get("since") else None,
+                                hours={"open": open_, "next_open": nxt, "until": hours.exception_until(st, who)}, tz=tz)
             except Exception as e:
                 log(f"[{self.name}] {who}: heartbeat: {e}")
 

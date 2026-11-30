@@ -7,11 +7,12 @@ import json
 import os
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 from helpers import IsolatedTest
 
-from aimost import inbox, paths
+from aimost import hours, inbox, paths
 
 
 class InboxBasics(IsolatedTest):
@@ -236,6 +237,49 @@ class SessionName(IsolatedTest):
 
     def test_unknown_session_exit_1(self):
         self.assertEqual(self.aimost("inbox", "name", "nope").returncode, 1)
+
+
+class Hours(IsolatedTest):
+    """bot-hours spec, the queue side: outside the hours a held event waits, the owner's go at once, the opening hands
+    the deferred ones first, in order."""
+
+    def conn(self, hours_value: str) -> None:
+        d = paths.config_dir() / "connections"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "one.env").write_text(f"URL=http://127.0.0.1:1\nTEAM=t\nOWNER=o\nSESSIONS=alpha\nHOURS={hours_value}\n")
+
+    def test_held_waits_and_the_opening_hands_it(self):
+        tomorrow = hours.DAYS[(datetime.now().weekday() + 1) % 7]
+        self.conn(f"{tomorrow} 00-23")                    # opens tomorrow: closed now
+        box = inbox.Inbox("alpha")
+        box.put("owner words", role="owner")              # the link never marks the owner's events held
+        self.assertEqual([i for i, _ in box.unread(ack=True)], [1])
+        box.put("late colleague", role="person", held=True)
+        box.put("another owner word", role="owner")
+        self.assertEqual(box.count(), 1)
+        self.assertEqual([i for i, _ in box.unread(ack=True)], [3],
+                         "the owner's event goes at once even past a held one")
+        self.assertEqual(box._held_lines(), [2], "the passed held line waits in <role>.held")
+        box.put("one more late one", role="person", held=True)
+        self.assertEqual(box.count(), 0, "held ones do not ask to wake the role")
+        self.assertEqual(box.unread(), [])
+        self.conn("*")                                    # the hours open
+        self.assertEqual(box.count(), 2)
+        self.assertEqual([i for i, _ in box.unread(ack=True)], [2, 4], "the deferred one first, in order")
+        self.assertEqual(box._held_lines(), [], "the held set drains on the opening")
+
+    def test_no_key_never_holds(self):
+        self.conn("")                                     # no schedule — always open, held flags are moot
+        box = inbox.Inbox("alpha")
+        box.put("even a held one", role="person", held=True)
+        self.assertEqual(box.count(), 1)
+        self.assertEqual([i for i, _ in box.unread(ack=True)], [1])
+
+    def test_bad_key_fails_open(self):
+        self.conn("tue- 8")                               # unparseable — ignored, delivery never stalls
+        box = inbox.Inbox("alpha")
+        box.put("x", role="person", held=True)
+        self.assertEqual(box.count(), 1)
 
 
 if __name__ == "__main__":

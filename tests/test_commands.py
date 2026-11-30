@@ -195,7 +195,8 @@ class StatusWho(Base):
 class Heartbeat(IsolatedTest):
     def test_value_parse_age(self):
         hb = heartbeat.parse(heartbeat.value("deployer", "waiting", 3, 1000, now_ms=5000))
-        self.assertEqual(hb, {"seen": 5000, "role": "deployer", "state": "waiting", "unread": 3, "last_turn": 1000})
+        self.assertEqual(hb, {"seen": 5000, "role": "deployer", "state": "waiting", "unread": 3, "last_turn": 1000,
+                              "hours": None, "tz": None})
         self.assertEqual(heartbeat.age_s(hb, now=15), 10)
         self.assertFalse(heartbeat.offline(hb, now=5 + heartbeat.STALE_S))
         self.assertTrue(heartbeat.offline(hb, now=6 + heartbeat.STALE_S))
@@ -205,6 +206,17 @@ class Heartbeat(IsolatedTest):
         self.assertEqual(heartbeat.parse('{"seen": 1}')["state"], "?")
         with self.assertRaises(ValueError):
             heartbeat.value("r", "sleeping")
+
+    def test_hours_and_tz_round_trip(self):
+        h = {"open": False, "next_open": 900000, "until": None}
+        hb = heartbeat.parse(heartbeat.value("r", "idle", now_ms=5, hours=h, tz=180))
+        self.assertEqual(hb["hours"], h)
+        self.assertEqual(hb["tz"], 180, "the owner's UTC offset in minutes")
+        # an older bridge writes neither — parse reads that as always open, offset unknown
+        old = heartbeat.parse('{"seen": 5, "role": "r", "state": "idle"}')
+        self.assertIsNone(old["hours"])
+        self.assertIsNone(old["tz"])
+        self.assertIsNone(heartbeat.parse('{"seen": 5, "hours": 7, "tz": "x"}')["hours"], "a wrong shape is absent")
 
     def test_fetch(self):
         mm = FakeMM()

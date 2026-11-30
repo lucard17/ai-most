@@ -3,8 +3,9 @@ offline, without reaching that machine.
 
 Where. A bot may not patch its own user (props), but it may write its own preferences, and the edge's bot (system admin)
 may read anyone's: the heartbeat is the preference ``aimost_heartbeat/state`` of each role bot, a JSON value
-{"seen" (ms), "role", "state": running | idle | waiting | not running, "unread", "last_turn" (ms)}. Other people cannot
-read it. A missing heartbeat changes nothing visible by itself: only its age is interpreted.
+{"seen" (ms), "role", "state": running | idle | waiting | not running, "unread", "last_turn" (ms), "hours"
+({"open", "next_open" (ms), "until" (ms)} — bot-hours spec; absent — always open), "tz" (owner's UTC offset in minutes)}.
+Other people cannot read it. A missing heartbeat changes nothing visible by itself: only its age is interpreted.
 """
 
 from __future__ import annotations
@@ -23,23 +24,31 @@ STALE_S = 180          # older than 3 minutes — the bridge is offline
 STATES = ("running", "idle", "waiting", "not running")
 
 
-def value(role: str, state: str, unread: int = 0, last_turn: Optional[int] = None, now_ms: Optional[int] = None) -> str:
+def value(role: str, state: str, unread: int = 0, last_turn: Optional[int] = None, now_ms: Optional[int] = None,
+          hours: Optional[dict] = None, tz: Optional[int] = None) -> str:
     if state not in STATES:
         raise ValueError(f"state must be one of {STATES}")
-    return json.dumps({"seen": int(time.time() * 1000) if now_ms is None else int(now_ms), "role": role, "state": state,
-                       "unread": int(unread), "last_turn": last_turn}, separators=(",", ":"))
+    d = {"seen": int(time.time() * 1000) if now_ms is None else int(now_ms), "role": role, "state": state,
+         "unread": int(unread), "last_turn": last_turn}
+    if hours is not None:
+        d["hours"] = hours
+    if tz is not None:
+        d["tz"] = int(tz)
+    return json.dumps(d, separators=(",", ":"))
 
 
-def write(conn: Connection, token: str, role: str, state: str, unread: int = 0, last_turn: Optional[int] = None) -> None:
+def write(conn: Connection, token: str, role: str, state: str, unread: int = 0, last_turn: Optional[int] = None,
+          hours: Optional[dict] = None, tz: Optional[int] = None) -> None:
     """Write the heartbeat of one role with its own bot token."""
     uid = mattermost.api(conn, "GET", "/users/me", token=token)["id"]
     mattermost.api(conn, "PUT", f"/users/{uid}/preferences",
                    [{"user_id": uid, "category": CATEGORY, "name": NAME,
-                     "value": value(role, state, unread, last_turn)}], token=token)
+                     "value": value(role, state, unread, last_turn, hours=hours, tz=tz)}], token=token)
 
 
 def parse(raw: Optional[str]) -> Optional[dict]:
-    """{seen, role, state, unread, last_turn} or None — nothing usable."""
+    """{seen, role, state, unread, last_turn, hours, tz} or None — nothing usable. Absent `hours`/`tz` (an older
+    bridge) — None, which the edge reads as "always open, offset unknown"."""
     try:
         d = json.loads(raw or "")
         seen = int(d["seen"])
@@ -47,8 +56,13 @@ def parse(raw: Optional[str]) -> Optional[dict]:
         return None
     if not isinstance(d, dict):
         return None
+    try:
+        tz: Optional[int] = int(d["tz"])
+    except (KeyError, TypeError, ValueError):
+        tz = None
+    h = d.get("hours")
     return {"seen": seen, "role": d.get("role"), "state": d.get("state") or "?", "unread": d.get("unread") or 0,
-            "last_turn": d.get("last_turn")}
+            "last_turn": d.get("last_turn"), "hours": h if isinstance(h, dict) else None, "tz": tz}
 
 
 def fetch(call: Callable[..., object], uid: str) -> Optional[dict]:

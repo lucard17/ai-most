@@ -9,9 +9,11 @@ session. Storage, all under ``paths.inbox_dir()`` (mode 0700, the trust boundary
     <role>.mode     "chat|cli <epoch>" — explicit session mode label
     <role>.mute     thread ids that do not wake the role (a mention still does)
     <role>.follow   foreign thread ids the role gets in full
+    <role>.held     line numbers of held events the cursor passed while the hours were closed (bot-hours spec)
 
 An event: ``{"at", "from", "kind", "text"}`` plus optional ``thread``, ``channel``, ``via`` (connection), ``role``
-(sender role: owner / peer / person), ``post`` (chat post id). Specs: delivery, authority.
+(sender role: owner / peer / person), ``post`` (chat post id), ``held`` (put outside the hours by a non-owner — waits
+for the opening). Specs: delivery, authority, bot-hours.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from . import paths
+from . import connections, hours, paths
 
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 THREAD_RE = re.compile(r"^[a-z0-9]{20,32}$")
@@ -102,6 +104,33 @@ class Inbox:
         tmp.write_text(f"{n}\n")
         os.replace(tmp, self._f(".cursor"))
 
+    def _held_lines(self) -> List[int]:
+        """Line numbers of held events the cursor passed while the hours were closed — they wait for the opening."""
+        try:
+            return sorted({int(x) for x in self._f(".held").read_text().split()})
+        except (FileNotFoundError, ValueError):
+            return []
+
+    def _set_held_lines(self, lines: List[int]) -> None:
+        if not lines:
+            self._f(".held").unlink(missing_ok=True)
+            return
+        tmp = self._f(".held.tmp")
+        tmp.write_text("".join(f"{i}\n" for i in lines))
+        os.replace(tmp, self._f(".held"))
+
+    def hours_open(self) -> bool:
+        """Whether the role's schedule lets delivery run now (bot-hours spec). No connection, no HOURS key, a bad
+        key, any error — open: hours must never silently cut delivery (fail open)."""
+        try:
+            c = connections.own_connection(self.name)
+            if not c:
+                return True
+            open_, _, _ = hours.is_open(c.get("HOURS", ""), self.name, paths.state_dir())
+            return open_
+        except Exception:
+            return True
+
     def _events(self, start: int, end: int) -> List[Tuple[int, Event]]:
         """Events with 1-based line numbers (the number ``show`` takes)."""
         out = []
@@ -114,13 +143,15 @@ class Inbox:
 
     # ── writing ────────────────────────────────────────────────────────────────────────────────────────────────────
     def put(self, text: str, *, sender: str = "", kind: str = "message", via: str = "", role: str = "",
-            channel: str = "", thread: str = "", post: str = "") -> Event:
+            channel: str = "", thread: str = "", post: str = "", held: bool = False) -> Event:
         if not text:
             raise InboxError("empty text")
         e: Event = {"at": now_iso(), "from": sender, "kind": kind or "message", "text": text}
         for k, v in (("thread", thread), ("channel", channel), ("via", via), ("role", role), ("post", post)):
             if v:
                 e[k] = v
+        if held:
+            e["held"] = True
         with self._locked():
             with open(self._f(".jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
@@ -128,17 +159,33 @@ class Inbox:
         return e
 
     # ── reading ────────────────────────────────────────────────────────────────────────────────────────────────────
+    def _deferred_events(self, deferred: List[int]) -> List[Tuple[int, Event]]:
+        return [p for i in deferred for p in self._events(i - 1, i)]
+
+    def _visible(self) -> List[Tuple[int, Event]]:
+        """Unread events delivery can hand out now (bot-hours spec): while the hours are closed a held event waits and
+        the deferred ones are not visible either; once open, the deferred ones come first, in order."""
+        c, n = self.cursor(), len(self._lines())
+        deferred, rest = self._held_lines(), self._events(c, n)
+        if not self.hours_open():
+            return [(i, e) for i, e in rest if not e.get("held")]
+        return self._deferred_events(deferred) + rest
+
     def count(self) -> int:
-        return max(len(self._lines()) - self.cursor(), 0)
+        """Unread the role could be woken for now — outside the hours this excludes held events."""
+        return len(self._visible())
 
     def unread(self, ack: bool = False, before_peer: bool = False) -> List[Tuple[int, Event]]:
         """Unread events; ``ack`` moves the cursor past them. ``before_peer`` stops at the first peer post: the cursor is
-        linear, so a peer post and everything after it wait for the end of the owner's turn."""
+        linear, so a peer post and everything after it wait for the end of the owner's turn. Held events (bot-hours
+        spec): while the hours are closed they are skipped, and a later non-held event is still handed at once — the
+        passed held lines wait in ``<role>.held`` and go out, in order, as soon as the hours open."""
         with self._locked():
             c, n = self.cursor(), len(self._lines())
-            if n <= c:
-                return []
-            events = self._events(c, n)
+            deferred = self._held_lines()
+            rest = self._events(c, n)
+            events = (self._deferred_events(deferred) + rest) if self.hours_open() \
+                else [(i, e) for i, e in rest if not e.get("held")]
             if before_peer:
                 k = next((j for j, (_, e) in enumerate(events) if is_peer(e)), -1)
                 if k >= 0:
@@ -146,7 +193,11 @@ class Inbox:
                 if not events:
                     return []
             if ack:
-                self._set_cursor(c + len(events))
+                new_c = max(c, events[-1][0]) if events else c
+                done = {i for i, _ in events}
+                passed = {i for i, e in rest if e.get("held") and c < i <= new_c} - done
+                self._set_held_lines(sorted((set(deferred) - done) | passed))
+                self._set_cursor(new_c)
         if ack:
             acked = [e for _, e in events]
             write_turn_marks(self.name, acked)
@@ -159,12 +210,10 @@ class Inbox:
 
     def urgent(self, kinds: Optional[Sequence[str]] = None) -> bool:
         kinds = list(kinds) if kinds is not None else os.environ.get("AIMOST_URGENT_KINDS", DEFAULT_URGENT).split()
-        c = self.cursor()
-        return any((e.get("kind") or "message") in kinds for _, e in self._events(c, len(self._lines())))
+        return any((e.get("kind") or "message") in kinds for _, e in self._visible())
 
     def peer_pending(self) -> Optional[Tuple[int, List[str]]]:
-        c = self.cursor()
-        peers = [e for _, e in self._events(c, len(self._lines())) if is_peer(e)]
+        peers = [e for _, e in self._visible() if is_peer(e)]
         if not peers:
             return None
         return len(peers), sorted({str(e.get("from") or "") for e in peers})
