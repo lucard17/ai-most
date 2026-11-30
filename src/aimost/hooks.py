@@ -448,7 +448,7 @@ def quote_guard(inp: dict) -> Result:
 
 
 # ── peer guard ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-READ = {"cat", "head", "tail", "less", "grep", "egrep", "fgrep", "rg", "awk", "jq", "yq", "wc", "ls", "tree", "stat", "file",
+READ = {"read", "cat", "head", "tail", "less", "grep", "egrep", "fgrep", "rg", "awk", "jq", "yq", "wc", "ls", "tree", "stat", "file",
         "du", "df", "diff", "cmp", "sort", "uniq", "cut", "tr", "column", "echo", "printf", "date", "pwd", "basename",
         "dirname", "realpath", "readlink", "true", "false", "test", "[", "cd", "which", "type", "command", "env", "nl",
         "fold", "comm", "join", "paste", "xxd", "od", "md5sum", "sha256sum", "uptime", "free", "ps", "pgrep", "id",
@@ -636,6 +636,7 @@ def in_scratch(target: str, cwd: Optional[str]) -> bool:
     return any(p.startswith(r.rstrip("/") + "/") for r in writable_roots())
 
 
+SHELL_WORDS = ("do", "done", "then", "else", "elif", "fi", "while", "until", "if", "{", "}", "!")
 HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
 REDIRECTS = (">", ">>", ">|", "&>", "&>>", "2>", "2>>")
 
@@ -656,8 +657,9 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     not, in a few words."""
     # A heredoc body is data, not a command: cut it out before parsing; the command itself is checked as usual.
     cmd = HEREDOC.sub(r"\3", cmd)
-    # Substitutions $(…) and `…` are commands too: they become segments.
-    text = cmd.replace("$(", " ; ").replace("`", " ; ")
+    # A line break ends a command like «;» (a backslash-newline joins lines); substitutions $(…) and `…` are commands
+    # too: they become segments.
+    text = cmd.replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
     try:
         lx = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>")
         lx.whitespace_split = True
@@ -695,6 +697,14 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             return f"writes the file {tgt}"
     read = READ | _extra_read()
     for w in segs:
+        # Shell grammar is not a command: the list of a for/select loop is words (substitutions in it are their own
+        # segments); after do/then/else/while/if/{/! comes the command that is checked.
+        if w and w[0] in ("for", "select"):
+            if len(w) < 2 or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", w[1]):
+                return w[0] + " (not a plain word list)"
+            continue
+        while w and w[0] in SHELL_WORDS:
+            w = w[1:]
         while w and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0]):
             w = w[1:]
         # xargs <flags> <command> — the command it calls is checked; an unknown flag or an abbreviated long one is

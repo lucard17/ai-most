@@ -32,6 +32,17 @@ owner confirmation (`AIMOST_CONFIRM=<id>`).
 - **THEN** refused with a hint to `aimost confirm`
 Test: `tests/test_hooks.py` (PeerGuard); oracle `chat-peer-guard.test.sh`
 
+#### Scenario: a loop or a branch of reading commands
+- **WHEN** in a peer turn the session runs `for b in 1 2; do git log -1 $b; done` (or `while`/`until`/`if`/`{ … }`/`!`)
+- **THEN** it goes through: shell grammar words are not commands, the commands inside are checked as usual; a writing
+  command inside the loop is refused
+Test: `tests/test_hooks.py` (PeerGuard: shell loops and branches)
+
+#### Scenario: a line break is a command separator
+- **WHEN** in a peer turn the command is `git log` and `rm -rf x` on two lines
+- **THEN** refused: a line break ends a command like `;`; a backslash-newline joins lines into one command
+Test: `tests/test_hooks.py` (PeerGuard: shell loops and branches)
+
 ### Requirement: The owner's words in the terminal clear the peer mark
 A message the owner types into the session's terminal in the middle of a peer turn SHALL clear the mark: the rest of the
 turn is the owner's. Messages from other sessions MUST NOT clear it.

@@ -215,6 +215,21 @@ class PeerGuard(HookTest):
                   "echo f | xargs --max-l 1 cat"]:
             self.assertDenied(c)
 
+    def test_shell_loops_and_branches(self):
+        # mp-harness 28.11: a read-only for loop was refused as «for»; the body is what counts
+        self.peer_post()
+        for c in ["for b in 517 520; do git log -1 $b; done", "for f in a b\ndo\n  cat $f\ndone",
+                  "while read x; do cat $x; done < list", "until git diff --quiet; do git status; done",
+                  "if git diff --quiet; then echo ok; elif ls; then echo y; else echo no; fi",
+                  "{ git log -1; git status; }", "! git diff --quiet", "for b in 1 2; do git log -1 $b; done | head",
+                  "git log \\\n  --oneline -1"]:
+            self.assertPasses(c)
+        for c in ["for b in 1 2; do rm $b; done", "while git diff --quiet; do git push; done",
+                  "if ls; then rm x; fi", "if ls; then echo; else git push; fi", "git log\nrm -rf x",
+                  "for x in $(rm y); do echo; done", "{ ls; rm x; }", "! rm x",
+                  "for b in 1 2; do echo $b > out; done", "for ((i=0; i<3; i++)); do rm $i; done"]:
+            self.assertDenied(c)
+
     def test_codex_refusal_is_exit_2(self):
         self.peer_post()
         r = self.bash("git push", turn_id="t1")
