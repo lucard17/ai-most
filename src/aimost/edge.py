@@ -48,6 +48,9 @@ from . import names
 from .names import P
 
 Reply = Tuple[int, dict]
+# plugin startup checks (``plugins.Registrar.startup``): fn(edge) -> an error line that stops the edge
+STARTUP_CHECKS: List[Callable] = []
+
 # path → handler(edge, body) -> Reply: plugin button endpoints with their own keys (``plugins.Registrar.edge_route``)
 POST_ROUTES: Dict[str, Callable[["Edge", dict], Reply]] = {}
 
@@ -159,6 +162,13 @@ class Edge:
                 self.edge_owner_id()
             except Exception as x:
                 return f"EDGE_OWNER={self.owner_login} not found in Mattermost ({type(x).__name__}) — check the login"
+        for fn in STARTUP_CHECKS:
+            try:
+                why = fn(self)
+            except Exception as x:
+                return f"a plugin's startup check raised {type(x).__name__} — the edge does not start"
+            if why:
+                return why
         return None
 
     # ── owner keys (edge spec: buttons are signed with the bot owner's key)

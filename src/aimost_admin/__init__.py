@@ -24,3 +24,4 @@ def register(reg) -> None:
     reg.command(Command(executor.command_name(), "", "edge", "admin actions: a dry run and a confirmation post",
                         args="<request post id> | rollback <result post id>", who=ROLES, handler=executor.handler))
     reg.edge_route(executor.BUTTON_PATH, executor.route)
+    reg.startup(executor.startup_check)

@@ -175,7 +175,10 @@ PATHS = [
     ("POST", rf"/users/{_I}/teams/{_I}/channels/categories", (), _CAT),
     ("PUT", rf"/users/{_I}/teams/{_I}/channels/categories/{_I}", (), _CAT),
     ("DELETE", rf"/users/{_I}/teams/{_I}/channels/categories/{_I}", (), _CAT),
-    ("POST", r"/bots", (), _BOT), ("GET", rf"/bots/{_I}", (), None), ("POST", rf"/bots/{_I}/assign/{_I}", (), _BOT),
+    ("POST", r"/users", (), _BOT), ("POST", rf"/users/{_I}/convert_to_bot", (), _BOT),
+    ("DELETE", rf"/users/{_I}", (), _BOT), ("GET", r"/config", (), _BOT),
+    ("PUT", rf"/posts/{_I}/patch", (), None),
+    ("GET", rf"/bots/{_I}", (), None), ("PUT", rf"/bots/{_I}", (), _BOT), ("POST", rf"/bots/{_I}/assign/{_I}", (), _BOT),
     ("POST", rf"/bots/{_I}/disable", (), _BOT + ("rollback:bot-enable",)), ("POST", rf"/teams/{_I}/members", (), _BOT),
     ("GET", rf"/bots/{_I}", ("include_deleted",), _ENA + ("rollback:bot-enable",)),
     ("POST", rf"/bots/{_I}/enable", (), _ENA),
@@ -453,11 +456,13 @@ class Admin:
                 raise Refused(f"the owner @{t['owner']} is a bot: a bot's owner is a person")
             if not self._named(action) and t["owner"] != self.origin:
                 raise Refused(f"{self.origin} asks for a bot of @{t['owner']}: a bot is created only for the person who asks")
+            mail = f"{t['username']}@{self._bot_email_host()}"
             lines = [f"Bot @{t['username']} (name {code(t['display_name'], 64)}), owner @{o['username']}, team {t['team']}",
                      "Channels: " + (", ".join("~" + c["name"] for c in chans) or "—"),
+                     f"Mail: {code(mail, 96)} — a placeholder: the login is made as an account and converted to a bot",
                      f"No token is issued: the owner takes it with `/bot-token {t['username']}`."]
-            return {"lines": lines, "resolved": [tid, o["id"], sorted(c["id"] for c in chans)],
-                    "data": {"team": tid, "owner": o["id"], "channels": [c["id"] for c in chans]}}
+            return {"lines": lines, "resolved": [tid, o["id"], sorted(c["id"] for c in chans), mail],
+                    "data": {"team": tid, "owner": o["id"], "channels": [c["id"] for c in chans], "email": mail}}
         if action == "bot-enable":
             try:
                 edge_own = self.edge.edge_owner_id() if self.edge.owner_login else None
@@ -514,6 +519,12 @@ class Admin:
             line = (f"Remove @{who} from ~{c['name']}" if action == "channel-member-add"
                     else f"Put @{who} back into ~{c['name']} (public)")
             return {"lines": [f"Rollback: {line}"], "resolved": [d["channel"], d["user"]], "data": d, "of": action}
+        if action == "bot-create" and undo.get("user") and not undo.get("bot"):
+            uid = undo["user"]
+            if not ID.fullmatch(uid):
+                raise Refused("the rollback data has no user id")
+            return {"lines": [f"Rollback: remove the half-made account @{self._uname(uid, names)} (never became a bot)"],
+                    "resolved": [uid], "data": {"user": uid}, "of": action}
         if action in ("bot-create", "bot-enable"):
             bid = undo.get("bot")
             if not bid or not ID.fullmatch(bid):
@@ -521,6 +532,17 @@ class Admin:
             return {"lines": [f"Rollback: disable the bot @{self._uname(bid, names)}"], "resolved": [bid],
                     "data": {"bot": bid}, "of": action}
         raise Refused(f"no rollback for {action}")
+
+    def _bot_email_host(self) -> str:
+        """The host for a bot's placeholder mail: SiteURL as the server itself knows it."""
+        try:
+            site = ((self.api("GET", "/config") or {}).get("ServiceSettings") or {}).get("SiteURL") or ""
+            host = urllib.parse.urlsplit(site if "//" in site else "//" + site).hostname
+            if host:
+                return "bots." + host.lower()
+        except Exception:
+            pass
+        return "bots.invalid"
 
     # backups and undo data
     @staticmethod
@@ -600,10 +622,20 @@ class Admin:
             self.api("DELETE", f"/channels/{d['channel']}/members/{d['user']}")
             return (1 if self.gone("GET", f"/channels/{d['channel']}/members/{d['user']}") else 0), 1
         if action == "bot-create":
+            # Mattermost 12.1: POST /bots refuses a bot session whatever the roles — the edge is one. Two steps instead:
+            # an ordinary account (a throwaway password, no welcome mail), seconds later converted into a bot.
             t = plan["target"]
-            b = self.api("POST", "/bots", {"username": t["username"], "display_name": t["display_name"],
-                                           "description": t["description"]})
+            u = self.api("POST", "/users", {"username": t["username"], "email": plan["data"]["email"],
+                                            "password": secrets.token_urlsafe(24) + "!Aa1",
+                                            "disable_welcome_email": True})
+            undo["user"] = uid = u["id"]
+            b = self.api("POST", f"/users/{uid}/convert_to_bot")
+            undo.pop("user")
             undo["bot"] = bid = b["user_id"]
+            patch = {"display_name": t["display_name"]}
+            if t["description"]:
+                patch["description"] = t["description"]
+            self.api("PUT", f"/bots/{bid}", patch)
             self.api("POST", f"/bots/{bid}/assign/{d['owner']}")
             self.api("POST", f"/teams/{d['team']}/members", {"team_id": d["team"], "user_id": bid})
             for c in d["channels"]:
@@ -644,6 +676,9 @@ class Admin:
         if of == "channel-member-remove":
             self.api("POST", f"/channels/{d['channel']}/members", {"user_id": d["user"]})
             return (0 if self.gone("GET", f"/channels/{d['channel']}/members/{d['user']}") else 1), 1
+        if of == "bot-create" and d.get("user"):     # the account was made, the conversion was not
+            self.api("DELETE", f"/users/{d['user']}")
+            return (1 if self.gone("GET", f"/users/{d['user']}") else 0), 1
         if of in ("bot-create", "bot-enable"):
             self.api("POST", f"/bots/{d['bot']}/disable")
             return 1, 1
@@ -732,6 +767,21 @@ class Admin:
             self.journal(action=(args[0] if args else None), requester=uid, result="refused", why=str(e))
             return f"admin: refused — {e}"
 
+    def expire_confirm(self, body) -> None:
+        """A press after the window leaves a mark in the thread: the buttons come off, the post says the deadline passed."""
+        pid = body.get("post_id") or ""
+        if not ID.fullmatch(pid):
+            return
+        try:
+            own = self.api("GET", f"/posts/{pid}")
+            if own.get("user_id") == self.api("GET", "/users/me")["id"] and (own.get("props") or {}).get(CONFIRM):
+                self.api("PUT", f"/posts/{pid}/patch",
+                         {"message": (own.get("message") or "") + "\n\n⌛ the deadline has passed — the buttons are off, "
+                                                 "ask again",
+                          "props": {k: v for k, v in (own.get("props") or {}).items() if k != "attachments"}})
+        except Exception as e:
+            self.edge.log(f"admin: expiry mark: {type(e).__name__}")
+
     def own_confirm(self, body, ctx) -> dict:
         """A press counts only on the edge's confirmation post whose fingerprint and nonce equal the button's."""
         pid = body.get("post_id") or ""
@@ -756,6 +806,7 @@ class Admin:
             if user not in self.confirmers():
                 raise Refused("only a confirmer presses this — the press does not count")
             if time.time() - float(ctx.get("at") or 0) > TTL_S:
+                self.expire_confirm(body)
                 raise Refused("15 minutes passed — ask again")
             if not re.fullmatch(r"[0-9a-f]{16}", str(ctx.get("nonce"))):
                 raise Refused("the button signature does not match")
@@ -863,6 +914,18 @@ def admin(edge) -> Admin:
 def handler(call) -> str:
     """The slash command (an edge command): the core already resolved the caller; the executor checks the rest."""
     return admin(call.edge).command(call.form, call.args)
+
+
+def startup_check(edge):
+    """The bot token must manage the system: Mattermost refuses POST /bots to a bot session, and every admin action
+    needs manage_system anyway. Better to learn it at start than on the first confirmed press (``GET /config``)."""
+    try:
+        edge.api("GET", "/config")
+    except Exception as x:
+        why = getattr(x, "code", None) or type(x).__name__
+        return (f"EDGE_BOT_TOKEN has no rights to manage the system (Mattermost said {why}) — "
+                "admin actions would fail after a confirmation")
+    return None
 
 
 def route(edge, body: dict):

@@ -64,6 +64,10 @@ class Chat:
         qs = urllib.parse.parse_qs(q)
         m = lambda rx: re.fullmatch(rx, p)  # noqa: E731
         I = r"([a-z0-9]{26})"
+        for rx in list(getattr(self, "fail_once", [])):        # a scripted one-off server error (a flaky step)
+            if re.fullmatch(rx, f"{method} {p}"):
+                self.fail_once.remove(rx)
+                raise err(path, 500)
         if method == "GET" and p == "/users/me":
             return self.users[self.me]
         if method == "GET" and m(rf"/users/{I}"):
@@ -87,8 +91,59 @@ class Chat:
                 raise err(path, 404)
             return b
         if method == "POST" and p == "/bots":
+            if self.users[self.me]["is_bot"]:      # Mattermost 12.1: createBot refuses a bot session, whatever the roles
+                raise err(path, 403)
             uid = self.user(body["username"], bot=True)
             return self.bots[uid]
+        if method == "POST" and p == "/users":     # an ordinary account, as an admin creates it
+            for k in ("username", "email", "password"):
+                if not (body or {}).get(k):
+                    raise err(path, 400)
+            if any(u["username"] == body["username"] for u in self.users.values()):
+                raise err(path, 400)
+            uid = self.user(body["username"])
+            self.users[uid]["email"] = body["email"]
+            return self.users[uid]
+        if method == "POST" and m(rf"/users/{I}/convert_to_bot"):
+            uid = m(rf"/users/{I}/convert_to_bot").group(1)
+            u = self.users.get(uid)
+            if not u or u["is_bot"]:
+                raise err(path, 400)
+            u["is_bot"] = True
+            self.bots[uid] = {"user_id": uid, "username": u["username"], "owner_id": uid, "delete_at": 0,
+                              "display_name": "", "description": ""}
+            return self.bots[uid]
+        if method == "PUT" and m(rf"/bots/{I}"):
+            b = self.bots.get(m(rf"/bots/{I}").group(1))
+            if not b:
+                raise err(path, 404)
+            for k in ("display_name", "description"):
+                if body and k in body:
+                    b[k] = body[k]
+            return b
+        if method == "DELETE" and m(rf"/users/{I}"):
+            uid = m(rf"/users/{I}").group(1)
+            if uid not in self.users:
+                raise err(path, 404)
+            del self.users[uid]
+            self.bots.pop(uid, None)
+            for ms in self.members.values():
+                ms.discard(uid)
+            return {}
+        if method == "GET" and p == "/config":
+            if getattr(self, "config_forbidden", False):
+                raise err(path, 403)
+            return {"ServiceSettings": {"SiteURL": "https://chat.test"}}
+        if method == "PUT" and m(rf"/posts/{I}/patch"):
+            pid = m(rf"/posts/{I}/patch").group(1)
+            po = self.posts.get(pid)
+            if not po:
+                raise err(path, 404)
+            if "message" in (body or {}):
+                po["message"] = body["message"]
+            if "props" in (body or {}):
+                po["props"] = body["props"]
+            return po
         if method == "POST" and m(rf"/bots/{I}/assign/{I}"):
             r = m(rf"/bots/{I}/assign/{I}")
             self.bots[r.group(1)]["owner_id"] = r.group(2)

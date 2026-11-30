@@ -183,6 +183,11 @@ class Registrar:
         from . import edge
         self._pending.append(lambda: enabled_anywhere(self.plugin.name) and edge.POST_ROUTES.__setitem__(path, fn))
 
+    def startup(self, fn: Callable) -> None:
+        """fn(edge) -> a configuration error line or None: run before the edge listens (``edge.STARTUP_CHECKS``)."""
+        from . import edge
+        self._pending.append(lambda: enabled_anywhere(self.plugin.name) and edge.STARTUP_CHECKS.append(fn))
+
     def service(self, name: str, template: str) -> None:
         """A background unit for ``aimost setup``: ``*.service``/``*.timer`` (systemd) or ``*.plist`` (launchd), with the
         ``@PYTHON@``/``@PATH@``/``@PYTHONPATH@``/``@LOG@`` placeholders of ``install``."""

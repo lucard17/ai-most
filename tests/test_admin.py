@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import unittest
 from unittest import mock
 
@@ -33,7 +34,7 @@ class World(IsolatedTest):
         self.pub = c.channel(self.team, "town", "O", {self.ann, self.bob})
         self.priv = c.channel(self.team, "secret", "P", {self.ann, self.bob})
         self.dm = c.channel(self.team, "a__b", "D", {self.ann, self.bob})
-        self.env = {"EDGE_SECRET": SEC[:-1] + "x", "EDGE_ADMIN_SECRET": ADM, "EDGE_ADMIN_CONFIRMERS": self.ann,
+        self.env = {"EDGE_BOT_TOKEN": "t" * 26, "EDGE_SECRET": SEC[:-1] + "x", "EDGE_ADMIN_SECRET": ADM, "EDGE_ADMIN_CONFIRMERS": self.ann,
                     "EDGE_ADMIN_CMD_TOKEN": TOK, "EDGE_ADMIN_LOG_CHANNEL": self.log, "EDGE_ADMIN_REQUESTER": self.req_bot,
                     "EDGE_ADMIN_STATE": str(self.tmp / "state"), "EDGE_OWNER": "ann", "EDGE_PUBLIC": "edge:1"}
         self.lines = []
@@ -385,6 +386,70 @@ class Switch(IsolatedTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TwoStep(World):
+    """Mattermost 12.1 refuses POST /bots from a bot session (admin spec): the login is made as an account and
+    converted; a half-made account rolls back; a press after the window says so in the thread."""
+
+    def test_create_is_two_step(self):
+        self.ask("bot-create", {"team": "t", "username": "ann-probe", "owner": "ann", "channels": ["town"],
+                                "description": "probe"})
+        self.assertIn("ann-probe@bots.chat.test", self.confirm_post()["message"])
+        r = self.press()
+        self.assertIn("done 1 of 1", r["update"]["message"])
+        uid = next(u for u, v in self.c.users.items() if v["username"] == "ann-probe")
+        self.assertTrue(self.c.users[uid]["is_bot"])
+        b = self.c.bots[uid]
+        self.assertEqual((b["owner_id"], b["display_name"], b["description"]), (self.ann, "ann-probe", "probe"))
+        self.assertIn(uid, self.c.team_members[self.team])
+        self.assertIn(uid, self.c.members[self.pub])
+        paths = [(m_, p_) for m_, p_ in self.c.calls]
+        self.assertNotIn(("POST", "/bots"), paths)
+        self.assertIn(("POST", "/users"), paths)
+        self.assertTrue(any(p_.endswith("/convert_to_bot") for _, p_ in paths))
+
+    def test_half_made_account_rolls_back(self):
+        self.c.fail_once = ["POST /users/[a-z0-9]{26}/convert_to_bot"]
+        self.ask("bot-create", {"team": "t", "username": "ann-half", "owner": "ann"})
+        r = self.press()
+        self.assertIn("failure midway", r["update"]["message"])
+        res = self.confirm_post()
+        uid = json.loads((self.tmp / "state" / "undo" / res["props"][P("admin_result")]["backup"]).read_text())["user"]
+        self.assertIn(uid, self.c.users)
+        self.assertNotIn(uid, self.c.bots)
+        self.adm.command({"user_id": self.req_bot, "token": TOK}, ["rollback", res["id"]])
+        self.assertIn("half-made account", self.confirm_post()["message"])
+        self.press()
+        self.assertNotIn(uid, self.c.users)
+        self.assertEqual(self.journal()[-1]["result"], "done")
+
+    def test_press_after_the_window_marks_the_post(self):
+        self.ask("bot-create", {"team": "t", "username": "ann-late", "owner": "ann"})
+        post = self.confirm_post()
+        acts = post["props"]["attachments"][0]["actions"]
+        ctx = dict(next(a["integration"]["context"] for a in acts if a["integration"]["context"]["answer"] == "yes"),
+                   at=int(time.time()) - executor.TTL_S - 60)
+        ctx["sig"] = self.adm.sig(ctx)
+        r = self.press(ctx=ctx)
+        self.assertIn("15 minutes passed", r["ephemeral_text"])
+        fresh = self.c.posts[post["id"]]
+        self.assertIn("deadline has passed", fresh["message"])
+        self.assertNotIn("attachments", fresh["props"])
+        self.assertIn((P("admin_confirm") in fresh["props"]), (True,))
+        self.assertEqual(self.journal()[-1]["result"], "refused")
+
+    def test_startup_check_proves_manage_system(self):
+        self.c.config_forbidden = True
+        self.assertIn("no rights to manage the system", executor.startup_check(self.e))
+        edgemod.STARTUP_CHECKS.append(executor.startup_check)
+        try:
+            self.assertIn("no rights", self.e.check())
+        finally:
+            edgemod.STARTUP_CHECKS.remove(executor.startup_check)
+        self.c.config_forbidden = False
+        self.assertIsNone(executor.startup_check(self.e))
+        self.assertIsNone(self.e.check())
 
 
 class ButtonPath(unittest.TestCase):
