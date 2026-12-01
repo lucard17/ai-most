@@ -1,4 +1,5 @@
-"""Creating role bots (status spec, "One bot per role"; "Bots for other people are created by a chat admin").
+"""Creating and retiring role bots (status spec, "One bot per role"; "Bots for other people are created by a chat
+admin"; "The owner retires a role's bot").
 
 Works over REST with a token of a user allowed to create bots (a system admin, or a user granted bot creation):
 ``AIMOST_ADMIN_TOKEN`` or the file ``<config>/admin/<connection>`` (0600). Nothing runs on the chat server itself.
@@ -106,6 +107,22 @@ def admit_session(conn_file: Path, role: str) -> bool:
     return True
 
 
+def unadmit_session(conn_file: Path, role: str) -> bool:
+    """Remove the role from SESSIONS of a connection file; False when it was not there."""
+    lines = conn_file.read_text(encoding="utf-8").splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith("SESSIONS="):
+            cur = [x.strip() for x in line.split("=", 1)[1].split(",") if x.strip()]
+            if role not in cur:
+                return False
+            lines[i] = "SESSIONS=" + ",".join(x for x in cur if x != role)
+            break
+    else:
+        return False
+    conn_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return True
+
+
 def restart_bridge() -> None:
     """The bridge rereads bots on start. A missing unit is fine (try-restart)."""
     if os.environ.get("AIMOST_NO_RESTART"):
@@ -171,6 +188,70 @@ def add(conn: Connection, api: Api, role: str, desc: str, shared: bool = False, 
     admit_session(paths.config_dir() / "connections" / f"{conn['NAME']}.env", role)
     restart_bridge()
     return f"{role} → @{name} (connection {conn['NAME']}, token {token_path(conn, role)})"
+
+
+def _live_tokens(api: Api, uid: str) -> List[str]:
+    """The bot's live tokens: the server does not revoke them when the bot is disabled."""
+    out, page = [], 0
+    while page < 20:
+        chunk = api("GET", f"/users/{uid}/tokens?page={page}&per_page=200") or []
+        if not chunk:
+            break
+        out += [t["id"] for t in chunk if t.get("is_active", True)]
+        page += 1
+    return out
+
+
+def forget(conn: Connection, role: str):
+    """Local half of retiring a bot: the token file gone, the role out of SESSIONS, the bridge restarted.
+    Safe twice. Returns (the token file was removed, the role left SESSIONS)."""
+    tok = token_path(conn, role)
+    removed = tok.is_file()
+    if removed:
+        tok.unlink()
+    unadmitted = unadmit_session(paths.config_dir() / "connections" / f"{conn['NAME']}.env", role)
+    restart_bridge()
+    return removed, unadmitted
+
+
+def rm(conn: Connection, api: Api, role: str, shared: bool = False, prefix: str = "") -> str:
+    """Retire the role's own bot: revoke its live tokens, disable the bot (Mattermost 12 has no delete over REST —
+    disable is the server's delete; the account and its posts stay), clean the local state. Raises Refused."""
+    name = bot_name(conn, role, shared, "", prefix)
+    owner_login = conn.get("OWNER", "")
+    if not owner_login:
+        raise Refused(2, f"connection {conn['NAME']} has no OWNER — cannot tell whose bot @{name} is")
+    u = _get(api, f"/users/username/{name}")
+    if not u:
+        # the chat does not list this name — nothing to retire; the local state is still cleaned
+        removed, unadmitted = forget(conn, role)
+        return (f"{role} → @{name}: the bot is not in the chat (retired or never was), " +
+                ("token file removed" if removed else "no token file") + ", " +
+                ("left SESSIONS" if unadmitted else "not in SESSIONS"))
+    if not u.get("is_bot"):
+        raise Refused(4, f"@{name} is a person's account — a person is never retired here")
+    me = api("GET", "/users/me") or {}
+    ou = _get(api, f"/users/username/{owner_login}")
+    allowed = {me.get("id")} | ({ou["id"]} if ou else set())
+    b = api("GET", f"/bots/{u['id']}?include_deleted=true")
+    if b.get("owner_id") not in allowed:
+        raise Refused(7, f"@{name}'s owner is neither {owner_login} nor the holder of the admin token — "
+                         "not retiring someone else's bot")
+    retired = bool(b.get("delete_at"))
+    toks = _live_tokens(api, u["id"])
+    for tid in toks:
+        api("POST", "/users/tokens/revoke", {"token_id": tid})
+    if _live_tokens(api, u["id"]):
+        raise Refused(3, "the chat did not revoke the bot's tokens — the bot is not retired")
+    if not retired:
+        api("POST", f"/bots/{u['id']}/disable")
+        if not (api("GET", f"/bots/{u['id']}?include_deleted=true") or {}).get("delete_at"):
+            raise Refused(3, "the chat did not disable the bot")
+    removed, unadmitted = forget(conn, role)
+    return (f"{role} → @{name}: " + ("already retired" if retired else "retired") +
+            f" ({len(toks)} token(s) revoked; the account and its posts stay), " +
+            ("token file removed" if removed else "no token file") + ", " +
+            ("left SESSIONS" if unadmitted else "not in SESSIONS"))
 
 
 def _reason(e: HTTPError) -> str:

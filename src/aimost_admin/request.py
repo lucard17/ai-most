@@ -52,12 +52,16 @@ def send(conn: dict, req: dict, channel: str = "", thread: str = "") -> str:
     return f"admin: request {post['id']} in ~{name}; edge: {r.get('text') or 'no answer — see the request thread'}"
 
 
-def bot_request(conn: dict, role_bot: str, owner: str, desc: str, channels, enable: bool,
+def bot_request(conn: dict, role_bot: str, owner: str, desc: str, channels, enable: bool, delete: bool = False,
                 origin: Optional[str] = None) -> dict:
-    """The request ``aimost bot add`` sends without an admin token: create a role's bot, or enable a disabled one."""
+    """The request ``aimost bot add``/``rm`` sends without an admin token: create a role's bot, enable a disabled one,
+    or retire one."""
     who = origin or conn.get("OWNER") or owner
     if enable:
         return {"action": "bot-enable", "origin": who, "why": f"enable the role bot {role_bot}",
+                "target": {"username": role_bot}}
+    if delete:
+        return {"action": "bot-delete", "origin": who, "why": f"retire the role bot {role_bot}",
                 "target": {"username": role_bot}}
     return {"action": "bot-create", "origin": who, "why": f"role bot {role_bot}",
             "target": {"team": conn.get("TEAM", ""), "username": role_bot, "display_name": role_bot, "description": desc,

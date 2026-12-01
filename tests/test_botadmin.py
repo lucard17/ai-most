@@ -79,7 +79,10 @@ class Real(IsolatedTest):
 
     def tearDown(self):
         for n in self.made:
-            u = self.owner("GET", f"/users/username/{n}")
+            try:
+                u = self.owner("GET", f"/users/username/{n}")
+            except mm.HTTPError:
+                continue  # the account is gone — the test retired it
             if u.get("is_bot"):
                 self.owner("POST", f"/bots/{u['id']}/disable")
         super().tearDown()
@@ -148,3 +151,122 @@ class Real(IsolatedTest):
         r = self.aimost("bot", "add", "scout", "--desc", "x", "--via", "it")
         self.assertEqual(r.returncode, 2)
         self.assertIn("no bot of the admin role", r.stderr, "no admin token — the bot is asked for through the edge")
+
+    def rm(self, *args):
+        return self.aimost("bot", "rm", *args, "--via", "it",
+                           env={"AIMOST_ADMIN_TOKEN": IT["AIMOST_IT_TOKEN_OWNER"], "AIMOST_NO_RESTART": "1"})
+
+    def test_retire_with_an_admin_token(self):
+        name = f"{self.pre}-gone"
+        r = self.add("gone", "--desc", "leaves")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.made.append(name)  # before reading: the token file and the SESSIONS line exist
+        tp = self.tmp / "config" / "bots" / "it" / "gone"
+        tok = tp.read_text().strip()
+        u = self.owner("GET", f"/users/username/{name}")
+
+        r = self.rm("gone")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("gone → @", r.stdout)
+        self.assertTrue(self.owner("GET", f"/bots/{u['id']}?include_deleted=true")["delete_at"], "the server's delete")
+        self.assertFalse(tp.exists(), "the token file is gone")
+        self.assertNotIn("gone", self.env_file.read_text().split("SESSIONS=")[1].split("\n")[0].split(","))
+        with self.assertRaises(mm.HTTPError) as e:
+            mm.api({"NAME": "it", "URL": IT["AIMOST_IT_URL"]}, "GET", "/users/me", token=tok)
+        self.assertIn(e.exception.code, (401, 403), "the bot's token is dead")
+        self.made.remove(name)  # the account is deleted; nothing left to clean in tearDown
+
+        r = self.rm("gone")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("already retired", r.stdout, "the second run is a no-op")
+
+
+class Rm(IsolatedTest):
+    """``aimost bot rm`` on a fake chat (status spec: "The owner retires a role's bot")."""
+
+    UID = "bot" + "0" * 23
+
+    def setUp(self):
+        super().setUp()
+        os.environ["AIMOST_NO_RESTART"] = "1"
+        self.addCleanup(os.environ.pop, "AIMOST_NO_RESTART", None)
+        self.conn = {"NAME": "probe", "OWNER": "probe", "TEAM": "t"}
+        cfg = self.tmp / "config" / "connections"
+        cfg.mkdir(parents=True, exist_ok=True)
+        self.env_file = cfg / "probe.env"
+        self.env_file.write_text("URL=u\nTEAM=t\nOWNER=probe\nSESSIONS=x,deploy\n")
+        self.tok = botadmin.token_path(self.conn, "deploy")
+        botadmin.write_secret(self.tok, "secret-token")
+
+    def chat(self, bot_owner_id="ownid", exists=True, is_bot=True, tokens=("tk1", "tk2")):
+        state = {"revoked": [], "disabled": False}
+        self.state = state
+
+        def api(method, path, body=None):
+            if path.startswith("/users/username/probe-deploy"):
+                if not exists:
+                    raise mm.HTTPError(path, 404, "nf", {}, io.BytesIO(b"{}"))
+                return {"id": self.UID, "is_bot": is_bot}
+            if path == "/users/me":
+                return {"id": "adminid"}
+            if path.startswith("/users/username/probe"):
+                return {"id": "ownid"}
+            if path.startswith("/bots/"):
+                if method == "POST" and path.endswith("/disable"):
+                    state["disabled"] = True
+                    return {}
+                return {"user_id": self.UID, "owner_id": bot_owner_id, "delete_at": 1 if state["disabled"] else 0}
+            if path == "/users/tokens/revoke":
+                state["revoked"].append(body["token_id"])
+                return {}
+            if path.startswith(f"/users/{self.UID}/tokens"):
+                if "page=0" not in path:
+                    return []
+                return [{"id": t, "is_active": t not in state["revoked"]} for t in tokens]
+            raise AssertionError(path)
+        return api
+
+    def test_retire_then_noop(self):
+        api = self.chat()
+        out = botadmin.rm(self.conn, api, "deploy")
+        self.assertIn("deploy → @probe-deploy: retired", out)
+        self.assertEqual(sorted(self.state["revoked"]), ["tk1", "tk2"], "the tokens die with the bot")
+        self.assertTrue(self.state["disabled"])
+        self.assertFalse(self.tok.exists(), "the token file is gone")
+        self.assertEqual(self.env_file.read_text().splitlines()[3], "SESSIONS=x")
+        out = botadmin.rm(self.conn, api, "deploy")
+        self.assertIn("already retired", out)
+        self.assertEqual(self.env_file.read_text().splitlines()[3], "SESSIONS=x", "the second run changes nothing")
+
+    def test_missing_bot_is_a_noop(self):
+        out = botadmin.rm(self.conn, self.chat(exists=False), "deploy")
+        self.assertIn("not in the chat (retired or never was)", out)
+        self.assertFalse(self.tok.exists(), "local state is cleaned anyway")
+
+    def test_refusals(self):
+        with self.assertRaises(botadmin.Refused) as e:
+            botadmin.rm(self.conn, self.chat(is_bot=False), "deploy")
+        self.assertEqual(e.exception.code, 4)
+        with self.assertRaises(botadmin.Refused) as e:
+            botadmin.rm(self.conn, self.chat(bot_owner_id="eveid"), "deploy")
+        self.assertEqual(e.exception.code, 7, "not silently retiring someone else's bot")
+        self.assertFalse(self.state["disabled"])
+        self.assertTrue(self.tok.exists(), "local state untouched on refusal")
+        with self.assertRaises(botadmin.Refused) as e:
+            botadmin.rm({"NAME": "probe", "TEAM": "t"}, self.chat(), "deploy", shared=True)
+        self.assertEqual(e.exception.code, 2, "a shared bot without OWNER — whose is it?")
+
+    def test_forget_is_local_only_and_safe_twice(self):
+        self.assertEqual(botadmin.forget(self.conn, "deploy"), (True, True))
+        self.assertFalse(self.tok.exists())
+        self.assertEqual(botadmin.forget(self.conn, "deploy"), (False, False))
+        self.assertEqual(self.env_file.read_text().splitlines()[3], "SESSIONS=x")
+
+    def test_unadmit_session(self):
+        p = self.tmp / "c.env"
+        p.write_text("SESSIONS=a,b\n")
+        self.assertTrue(botadmin.unadmit_session(p, "b"))
+        self.assertEqual(p.read_text(), "SESSIONS=a\n")
+        self.assertFalse(botadmin.unadmit_session(p, "b"))
+        self.assertTrue(botadmin.unadmit_session(p, "a"))
+        self.assertEqual(p.read_text(), "SESSIONS=\n")

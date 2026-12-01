@@ -56,7 +56,9 @@ Needs Python ≥ 3.8 (no dependencies), a Mattermost server, and a bot per agent
    checkout.
 2. **Connect.** Copy `src/aimost/data/config/connection.env.example` to `~/.config/aimost/connections/<name>.env`
    (mode 0600) and fill it in. Put each role's bot token into `~/.config/aimost/bots/<name>/<role>` (0600) — take it
-   with `/bot-token <bot>` in the chat, or let a chat admin run `aimost bot add <role> --desc "…"`.
+   with `/bot-token <bot>` in the chat, or let a chat admin run `aimost bot add <role> --desc "…"`. To retire a bot,
+   run `aimost bot rm <role>`: its tokens are revoked and the bot is disabled — the server's delete, the account and its
+   posts stay; the role keeps its inbox.
 3. **Set up.** `/ai-most:setup` in Claude Code, or `aimost setup`: directories, config templates, and the two background
    services — `aimost link` (chat → inboxes) and `aimost dispatch` (wakes idle sessions) — as systemd user units on Linux
    or launchd agents on macOS (`--no-services` to run them yourself). `aimost setup --check` tells what is missing.

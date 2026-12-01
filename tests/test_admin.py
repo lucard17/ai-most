@@ -254,11 +254,56 @@ class DeletionRefusal(World):
         self.assertNotIn("html", msg)
 
 
+class BotDelete(World):
+    """``bot-delete``: the tokens die first, the server's delete is disable, the rollback re-enables without the tokens
+    (admin spec, "Retiring a bot revokes its tokens first")."""
+
+    def setUp(self):
+        super().setUp()
+        self.bot_user = self.c.user("ann-old", bot=True, owner=self.ann)
+        self.t1, self.t2 = self.c.token(self.bot_user), self.c.token(self.bot_user)
+        self.post_of_bot = self.c.post(self.pub, self.bot_user, "old work")
+
+    def test_retire_and_rollback(self):
+        _, out = self.ask("bot-delete", {"username": "ann-old"})
+        self.assertIn("dry run ready", out)
+        msg = self.confirm_post()["message"]
+        self.assertIn("Retire the bot @ann-old, owner @ann", msg)
+        self.assertIn("**Live tokens: 2 — revoked first; a rollback brings the bot back without them**", msg)
+        r = self.press()
+        self.assertIn("✅ done 1 of 1", r["update"]["message"])
+        self.assertTrue(self.c.bots[self.bot_user]["delete_at"], "the server's delete: delete_at set")
+        self.assertFalse(self.c.tokens[self.t1]["is_active"] or self.c.tokens[self.t2]["is_active"], "tokens die first")
+        self.assertIn(self.post_of_bot, self.c.posts, "the bot's posts stay")
+        out = self.adm.command({"user_id": self.req_bot, "token": TOK}, ["rollback", self.confirm_post()["id"]])
+        self.assertIn("dry run ready", out)
+        self.assertIn("its tokens were revoked and stay revoked", self.confirm_post()["message"])
+        r = self.press()
+        self.assertIn("✅ done 1 of 1", r["update"]["message"])
+        self.assertEqual(self.c.bots[self.bot_user]["delete_at"], 0, "enabled again")
+        self.assertFalse(self.c.tokens[self.t1]["is_active"], "a rollback does not revive tokens")
+
+    def test_already_retired(self):
+        self.c.bots[self.bot_user]["delete_at"] = 1
+        self.assertIn("already retired", self.ask("bot-delete", {"username": "ann-old"})[1])
+
+    def test_not_someone_elses_bot(self):
+        self.c.user("bob-bot", bot=True, owner=self.bob)
+        self.assertIn("not retiring someone else's bot", self.ask("bot-delete", {"username": "bob-bot"})[1])
+
+    def test_only_the_owner_presses(self):
+        self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
+        self.ask("bot-delete", {"username": "ann-old"})
+        r = self.press(user=self.bob)
+        self.assertIn("only its owner retires their own bot", r["ephemeral_text"])
+        self.assertTrue(self.c.bots[self.bot_user]["delete_at"] == 0, "nothing was touched")
+
+
 class AnyPerson(World):
     """EDGE_ADMIN_ORIGINS with ``*`` (l17 30.11): any person asks for their own bot; the rest — the named admins."""
     def setUp(self):
         super().setUp()
-        self.make_edge(EDGE_OWNER="", EDGE_ADMIN_ORIGINS="*=ann;bot-create=*;bot-enable=*")
+        self.make_edge(EDGE_OWNER="", EDGE_ADMIN_ORIGINS="*=ann;bot-create=*;bot-enable=*;bot-delete=*")
 
     def test_a_person_creates_and_enables_own_bot(self):
         self.ask("bot-create", {"team": "t", "username": "bob-dev", "owner": "bob"}, origin="bob")
@@ -277,6 +322,18 @@ class AnyPerson(World):
         self.assertIn("is asked only by ann", self.ask("posts-delete", {"post_ids": ["a" * 26]}, origin="bob")[1])
         self.assertIn("a request comes from a person",
                       self.ask("bot-enable", {"username": "ann-old"}, origin="ann-admin")[1])
+
+    def test_retire_own_and_foreign(self):
+        self.make_edge(EDGE_OWNER="", EDGE_ADMIN_ORIGINS="*=ann;bot-create=*;bot-enable=*;bot-delete=*",
+                       EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
+        self.c.user("bob-old", bot=True, owner=self.bob)
+        self.ask("bot-delete", {"username": "bob-old"}, origin="bob")
+        self.assertIn("Retire the bot @bob-old, owner @bob", self.confirm_post()["message"])
+        self.press(user=self.bob)
+        self.assertEqual(self.journal()[-1]["result"], "done")
+        self.c.user("ann-old", bot=True, owner=self.ann)
+        self.assertIn("not retiring someone else's bot",
+                      self.ask("bot-delete", {"username": "ann-old"}, origin="bob")[1])
 
     def test_a_named_admin_creates_for_another_person(self):
         self.make_edge(EDGE_OWNER="", EDGE_ADMIN_ORIGINS="*=ann;bot-create=*|ann;bot-enable=*")
@@ -434,8 +491,10 @@ class Requester(IsolatedTest):
             self.assertEqual(cli_bot.main(["add", "dev", "--desc", "builds", "--via", "c"]), 0)
             self.assertEqual(cli_bot.main(["add", "dev", "--enable", "--via", "c"]), 0)
             self.assertEqual(cli_bot.main(["add", "dev", "--enable", "--owner", "bob", "--via", "c"]), 2)
+            self.assertEqual(cli_bot.main(["rm", "dev", "--via", "c"]), 0)
         self.assertEqual([(r["action"], r["target"]["username"]) for r in sent], [("bot-create", "ann-dev"),
-                                                                                  ("bot-enable", "ann-dev")])
+                                                                                  ("bot-enable", "ann-dev"),
+                                                                                  ("bot-delete", "ann-dev")])
         self.assertEqual(sent[0]["target"]["owner"], "ann")
         os.environ["AIMOST_NO_RESTART"] = "1"
         self.addCleanup(os.environ.pop, "AIMOST_NO_RESTART", None)
@@ -446,6 +505,9 @@ class Requester(IsolatedTest):
         os.chmod(tok, 0o644)
         self.assertEqual(cli_bot.main(["add", "dev", "--admit", "--via", "c"]), 3, "readable by others")
         self.assertNotIn("SESSIONS", (cfg / "c.env").read_text(), "not admitted")
+        self.assertEqual(cli_bot.main(["rm", "dev", "--forget", "--via", "c"]), 0)
+        self.assertFalse(tok.exists(), "--forget takes the token file")
+        self.assertEqual(cli_bot.main(["rm", "dev", "--forget", "--via", "c"]), 0, "safe twice")
 
 
 class Switch(IsolatedTest):

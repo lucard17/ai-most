@@ -1,15 +1,20 @@
-"""``aimost bot add`` — create a role's bot and admit its session to the connection.
+"""``aimost bot add``/``rm`` — create or retire a role's bot and keep the connection in step.
 
   aimost bot add <role> --desc "<what it does>" [--shared | --owner <login>] [--prefix <p>] [--channel <c>]… [--via C]
   aimost bot add <role> --enable [--prefix <p>] [--shared] [--via C]   the role's bot is disabled — enable it
   aimost bot add <role> --admit [--via C]      the token is in <config>/bots/<conn>/<role> (0600): admit the session
+  aimost bot rm <role> [--shared] [--prefix <p>] [--via C]   retire the bot: revoke its tokens and disable it
+  aimost bot rm <role> --forget [--shared] [--prefix <p>] [--via C]   local cleanup only: token file gone, out of SESSIONS
 
-With an admin token (``AIMOST_ADMIN_TOKEN`` or ``<config>/admin/<connection>``) the bot is created here. Without one the
-bot is ASKED for: a ``bot-create`` / ``bot-enable`` request of the ``admin`` plugin (``aimost admin``), executed by the edge
-after the confirmer's press; the owner then takes the token with ``/bot-token <bot>``, puts it into the token file and runs
-``--admit``. ``--enable`` enables only a bot of the edge owner. A retry is safe.
-Exit codes: 1 the role already has a bot, 2 usage, 3 no token received, 4 the name is a person's account,
-5 the team refused the bot, 6 ``--owner`` is not a person, 7 the name is a bot owned by someone else.
+With an admin token (``AIMOST_ADMIN_TOKEN`` or ``<config>/admin/<connection>``) the bot is created, retired and cleaned
+here. Without one the bot is ASKED for: a ``bot-create`` / ``bot-enable`` / ``bot-delete`` request of the ``admin`` plugin
+(``aimost admin``), executed by the edge after the confirmer's press; the owner then takes the token with
+``/bot-token <bot>``, puts it into the token file and runs ``--admit`` — or after a retire runs ``rm --forget``.
+``--enable`` enables only a bot of the edge owner. A retry is safe. A retired bot is disabled — the server's delete
+(Mattermost 12 has no delete over REST): the account and its posts stay. A retired role keeps its inbox and its threads.
+Exit codes: 1 the role already has a bot, 2 usage, 3 no token received / the chat refused the write,
+4 the name is a person's account, 5 the team refused the bot, 6 ``--owner`` is not a person,
+7 the name is a bot owned by someone else.
 """
 
 from __future__ import annotations
@@ -26,6 +31,8 @@ def _err(msg: str, code: int) -> int:
 
 
 def main(argv: List[str]) -> int:
+    if argv and argv[0] == "rm":
+        return _rm(argv)
     if len(argv) < 2 or argv[0] != "add" or any(a in ("-h", "--help") for a in argv):
         print(__doc__)
         return 2
@@ -93,6 +100,72 @@ def _admit(conn, role: str) -> int:
     except mattermost.HTTPError as e:
         return _err(f"admitted, but the token does not answer: {e}", 3)
     print(f"aimost bot: {role} → @{me} (connection {conn['NAME']}, token {tok})")
+    return 0
+
+
+def _rm(argv: List[str]) -> int:
+    if len(argv) < 2 or any(a in ("-h", "--help") for a in argv):
+        print(__doc__)
+        return 2
+    role, rest = argv[1], argv[2:]
+    o = {"prefix": "", "via": connections.default_name() or ""}
+    shared, forget_only = False, False
+    while rest:
+        a = rest[0]
+        if a == "--shared":
+            shared, rest = True, rest[1:]
+        elif a == "--forget":
+            forget_only, rest = True, rest[1:]
+        elif a in ("--prefix", "--via") and len(rest) >= 2:
+            o[a[2:]] = rest[1]
+            rest = rest[2:]
+        else:
+            return _err(f"unknown argument {a!r}", 2)
+    conn = connections.connections().get(o["via"])
+    if not conn:
+        return _err(f"no connection {o['via']!r}", 2)
+    if forget_only:
+        removed, unadmitted = botadmin.forget(conn, role)
+        print(f"aimost bot: {role} — " + ("token file removed" if removed else "no token file") + ", " +
+              ("left SESSIONS" if unadmitted else "not in SESSIONS"))
+        return 0
+    admin = botadmin.admin_token(conn)
+    if not admin:
+        return _ask_rm(conn, role, shared, o["prefix"])
+
+    def api(method: str, path: str, body: object = None) -> object:
+        return mattermost.api(conn, method, path, body, token=admin)
+
+    try:
+        out = botadmin.rm(conn, api, role, shared, o["prefix"])
+    except botadmin.Refused as e:
+        return _err(str(e), e.code)
+    except mattermost.HTTPError as e:
+        return _err(f"chat refused: {e}", 3)
+    print("aimost bot: " + out)
+    return 0
+
+
+def _ask_rm(conn, role: str, shared: bool, prefix: str) -> int:
+    """No admin token: ask the edge to retire the bot; the local cleanup — ``--forget`` after the press."""
+    try:
+        from aimost_admin import request
+    except ImportError:
+        return _err("no admin token and no admin plugin", 2)
+    owner = conn.get("OWNER", "")
+    if not owner:
+        return _err(f"no OWNER in connection {conn['NAME']} — cannot tell whose bot this is", 2)
+    try:
+        name = botadmin.bot_name(conn, role, shared, "", prefix)
+    except botadmin.Refused as e:
+        return _err(str(e), e.code)
+    req = request.bot_request(conn, name, owner, "", (), False, delete=True)
+    try:
+        out = request.send(conn, req)
+    except request.RequestError as e:
+        return _err(str(e), e.code)
+    then = f"`aimost bot rm {role}" + (" --shared" if shared else "") + (f" --prefix {prefix}" if prefix else "")
+    print(f"aimost bot: asked — {out}\nafter the press: {then} --forget` — the token file gone, the role out of SESSIONS")
     return 0
 
 

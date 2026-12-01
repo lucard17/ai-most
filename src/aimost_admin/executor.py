@@ -9,8 +9,8 @@ button's), within 15 minutes, once, with the same fingerprint on a second dry ru
 ``EDGE_ADMIN_STATE`` (``backup/``, ``undo/``, ``journal.jsonl``, ``used/``). No journal line — no execution.
 ``EDGE_ADMIN_CMD_TOKEN`` — the slash command's token Mattermost sends. Who may ask for what — ``EDGE_ADMIN_ORIGINS``
 (``<action>=<origin>|<origin>;…``, ``*`` for every action); by default only the edge owner (``EDGE_OWNER``). An origin ``*``
-— any person; then ``bot-create`` and ``bot-enable`` serve only the asker's own bot (owner = who asks), unless the asker
-is also named in the list.
+— any person; then ``bot-create``, ``bot-enable`` and ``bot-delete`` serve only the asker's own bot (owner = who asks),
+unless the asker is also named in the list.
 
 Posts are deleted permanently: the copy goes into the journal before the first DELETE, attachments' files are not copied
 (said in the post), there is no rollback. Everything else rolls back for 24 h, once; never into a private channel.
@@ -44,9 +44,9 @@ SYSTEM_TYPES = ("system_join_channel", "system_leave_channel", "system_add_to_ch
                 "system_join_team", "system_leave_team", "system_add_to_team", "system_remove_from_team",
                 "system_header_change", "system_displayname_change", "system_purpose_change")
 ACTIONS = ("posts-delete", "system-messages-delete", "sidebar-category", "channel-member-add", "channel-member-remove",
-           "bot-create", "bot-enable")
+           "bot-create", "bot-enable", "bot-delete")
 IRREVERSIBLE = ("posts-delete", "system-messages-delete")
-ANY = "*"  # in EDGE_ADMIN_ORIGINS: any person; a bot is then created or enabled only for the person who asks
+ANY = "*"  # in EDGE_ADMIN_ORIGINS: any person; a bot is then created, enabled or retired only for the person who asks
 CLOSED_HINT = "a private channel: people are added to private channels by their members — ask a member of that channel"
 REQ, CONFIRM, RESULT = P("admin"), P("admin_confirm"), P("admin_result")
 
@@ -56,7 +56,8 @@ sidebar-category        target {"team", "name", "channels": [name…], "users": 
 channel-member-add      target {"team", "channel", "user"} — public channels only
 channel-member-remove   target {"team", "channel", "user"} — any channel except DMs
 bot-create              target {"team", "username", "owner", "display_name"?, "description"?, "channels": [public…]?}
-bot-enable              target {"username"} — enable a disabled bot of the asker (or, for a person named in the list, of the edge owner); live tokens are revoked first"""
+bot-enable              target {"username"} — enable a disabled bot of the asker (or, for a person named in the list, of the edge owner); live tokens are revoked first
+bot-delete              target {"username"} — retire the asker's own bot (or, for a person named in the list, of the edge owner): live tokens are revoked first, then the bot is disabled — the server's delete; a rollback re-enables it without the tokens"""
 
 
 class Refused(Exception):
@@ -150,7 +151,7 @@ def validate(req, origins: Optional[Dict[str, Tuple[str, ...]]] = None):
         ch = _names(t["channels"], "channels") if t.get("channels") else []
         return a, {"team": one("team"), "username": u, "display_name": _line(t.get("display_name") or u, "display_name", 64),
                    "description": d, "owner": one("owner"), "channels": ch}
-    # bot-enable: the owner is never taken from the request — "own" means a bot of the edge owner
+    # bot-enable and bot-delete: the owner is never taken from the request — "own" is checked against the server
     return a, {"username": one("username")}
 
 
@@ -179,10 +180,12 @@ PATHS = [
     ("DELETE", rf"/users/{_I}", (), _BOT), ("GET", r"/config", (), _BOT + IRREVERSIBLE),
     ("PUT", rf"/posts/{_I}/patch", (), None),
     ("GET", rf"/bots/{_I}", (), None), ("PUT", rf"/bots/{_I}", (), _BOT), ("POST", rf"/bots/{_I}/assign/{_I}", (), _BOT),
-    ("POST", rf"/bots/{_I}/disable", (), _BOT + ("rollback:bot-enable",)), ("POST", rf"/teams/{_I}/members", (), _BOT),
-    ("GET", rf"/bots/{_I}", ("include_deleted",), _ENA + ("rollback:bot-enable",)),
-    ("POST", rf"/bots/{_I}/enable", (), _ENA),
-    ("GET", rf"/users/{_I}/tokens", ("page", "per_page"), _ENA), ("POST", r"/users/tokens/revoke", (), _ENA),
+    ("POST", rf"/bots/{_I}/disable", (), _BOT + ("rollback:bot-enable", "bot-delete")),
+    ("POST", rf"/teams/{_I}/members", (), _BOT),
+    ("GET", rf"/bots/{_I}", ("include_deleted",), _ENA + ("rollback:bot-enable", "bot-delete", "rollback:bot-delete")),
+    ("POST", rf"/bots/{_I}/enable", (), _ENA + ("rollback:bot-delete",)),
+    ("GET", rf"/users/{_I}/tokens", ("page", "per_page"), _ENA + ("bot-delete",)),
+    ("POST", r"/users/tokens/revoke", (), _ENA + ("bot-delete",)),
 ]
 
 
@@ -494,7 +497,7 @@ class Admin:
                      f"No token is issued: the owner takes it with `/bot-token {t['username']}`."]
             return {"lines": lines, "resolved": [tid, o["id"], sorted(c["id"] for c in chans), mail],
                     "data": {"team": tid, "owner": o["id"], "channels": [c["id"] for c in chans], "email": mail}}
-        if action == "bot-enable":
+        if action in ("bot-enable", "bot-delete"):
             try:
                 edge_own = self.edge.edge_owner_id() if self.edge.owner_login else None
             except Exception:
@@ -506,17 +509,27 @@ class Admin:
             if not u.get("is_bot"):
                 raise Refused(f"@{t['username']} is not a bot")
             b = self.api("GET", f"/bots/{u['id']}?include_deleted=true") or {}
-            # the asker's own bot; a person named in the list may also enable a bot of the edge owner
+            # the asker's own bot; a person named in the list may also enable or retire a bot of the edge owner
             if b.get("owner_id") != asker["id"] and not (self._named(action) and edge_own and b.get("owner_id") == edge_own):
-                raise Refused(f"the owner of @{t['username']} is not {self.origin}: not enabling someone else's bot")
+                raise Refused(f"the owner of @{t['username']} is not {self.origin}: not "
+                              + ("enabling" if action == "bot-enable" else "retiring") + " someone else's bot")
             own = b["owner_id"]
-            if not b.get("delete_at"):
-                raise Refused(f"the bot @{t['username']} is already enabled")
             toks = self._bot_tokens(u["id"])
-            lines = [f"Enable the bot @{t['username']}, owner @{self._uname(own, names)}",
-                     f"**Live tokens: {len(toks)} — revoked before enabling**, otherwise they would come back with the bot"
-                     if toks else "No live tokens",
-                     f"The owner takes a new token with `/bot-token {t['username']}`."]
+            if action == "bot-enable":
+                if not b.get("delete_at"):
+                    raise Refused(f"the bot @{t['username']} is already enabled")
+                lines = [f"Enable the bot @{t['username']}, owner @{self._uname(own, names)}",
+                         f"**Live tokens: {len(toks)} — revoked before enabling**, otherwise they would come back with the bot"
+                         if toks else "No live tokens",
+                         f"The owner takes a new token with `/bot-token {t['username']}`."]
+            else:
+                if b.get("delete_at"):
+                    raise Refused(f"the bot @{t['username']} is already retired")
+                lines = [f"Retire the bot @{t['username']}, owner @{self._uname(own, names)} — the server deletes bots by "
+                         f"disabling them: the account and its posts stay",
+                         f"**Live tokens: {len(toks)} — revoked first; a rollback brings the bot back without them**"
+                         if toks else "No live tokens",
+                         f"After a rollback the owner takes a new token with `/bot-token {t['username']}`."]
             return {"lines": lines, "resolved": [u["id"], own, sorted(toks)], "data": {"bot": u["id"], "owner": own,
                                                                                        "tokens": sorted(toks)}}
         raise Refused(f"action {code(action, 40)} is not in the list")
@@ -556,6 +569,13 @@ class Admin:
                 raise Refused("the rollback data has no user id")
             return {"lines": [f"Rollback: remove the half-made account @{self._uname(uid, names)} (never became a bot)"],
                     "resolved": [uid], "data": {"user": uid}, "of": action}
+        if action == "bot-delete":
+            bid = undo.get("bot")
+            if not bid or not ID.fullmatch(bid):
+                raise Refused("the rollback data has no bot id")
+            return {"lines": [f"Rollback: enable the bot @{self._uname(bid, names)} again — its tokens were revoked and "
+                              f"stay revoked: the owner takes a new one with `/bot-token`"],
+                    "resolved": [bid], "data": {"bot": bid}, "of": action}
         if action in ("bot-create", "bot-enable"):
             bid = undo.get("bot")
             if not bid or not ID.fullmatch(bid):
@@ -684,6 +704,15 @@ class Admin:
             undo["bot"] = d["bot"]
             b = self.api("GET", f"/bots/{d['bot']}?include_deleted=true") or {}
             return (1 if not b.get("delete_at") and b.get("owner_id") == d["owner"] else 0), 1
+        if action == "bot-delete":
+            for tid in d["tokens"]:       # before disabling: a disabled bot's tokens are not revoked by the server
+                self.api("POST", "/users/tokens/revoke", {"token_id": tid})
+            if self._bot_tokens(d["bot"]):
+                raise Refused("the tokens were not revoked — the bot is not retired")
+            self.api("POST", f"/bots/{d['bot']}/disable")
+            undo["bot"] = d["bot"]
+            b = self.api("GET", f"/bots/{d['bot']}?include_deleted=true") or {}
+            return (1 if b.get("delete_at") and b.get("owner_id") == d["owner"] else 0), 1
         raise Refused(f"action {action} is not in the list")
 
     def execute_rollback(self, plan):
@@ -713,6 +742,10 @@ class Admin:
         if of == "bot-create" and d.get("user"):     # the account was made, the conversion was not
             self.api("DELETE", f"/users/{d['user']}")
             return (1 if self.gone("GET", f"/users/{d['user']}") else 0), 1
+        if of == "bot-delete":
+            self.api("POST", f"/bots/{d['bot']}/enable")
+            b = self.api("GET", f"/bots/{d['bot']}?include_deleted=true") or {}
+            return (1 if not b.get("delete_at") else 0), 1
         if of in ("bot-create", "bot-enable"):
             self.api("POST", f"/bots/{d['bot']}/disable")
             return 1, 1
@@ -868,8 +901,8 @@ class Admin:
             fp = self.fp(action, target, plan["resolved"])
             if not hmac.compare_digest(fp, str(ctx.get("fp"))):
                 raise Refused("the fingerprint does not match — the targets changed, none is touched")
-            if action == "bot-enable" and plan["data"]["owner"] != user:
-                raise Refused("only its owner enables their own bot")
+            if action in ("bot-enable", "bot-delete") and plan["data"]["owner"] != user:
+                raise Refused("only its owner " + ("enables" if action == "bot-enable" else "retires") + " their own bot")
             try:
                 bk = self.backup_write(action, req, plan)
             except OSError as e:
