@@ -6,7 +6,8 @@ props ``<prefix>_admin`` {action, target, why, origin} and calls ``/<command> <p
 fingerprint and who asks; the buttons are signed with ``EDGE_ADMIN_SECRET``, which exists only in the edge's environment.
 Execution — only on a press by a user from ``EDGE_ADMIN_CONFIRMERS`` on THAT edge post (its fingerprint and nonce equal the
 button's), within 15 minutes, once, with the same fingerprint on a second dry run. Backups, the journal, rollback data — in
-``EDGE_ADMIN_STATE`` (``backup/``, ``undo/``, ``journal.jsonl``, ``used/``). No journal line — no execution.
+``EDGE_ADMIN_STATE`` (``backup/``, ``undo/``, ``journal.jsonl``, ``used/``, ``held/``). No journal line — no execution.
+After a confirmed self-create the new bot's token is held once for the requester (``/admin claim``, ``EDGE_ADMIN_HOLD_S``).
 ``EDGE_ADMIN_CMD_TOKEN`` — the slash command's token Mattermost sends. Who may ask for what — ``EDGE_ADMIN_ORIGINS``
 (``<action>=<origin>|<origin>;…``, ``*`` for every action); by default only the edge owner (``EDGE_OWNER``). An origin ``*``
 — any person; then ``bot-create``, ``bot-enable`` and ``bot-delete`` serve only the asker's own bot (owner = who asks),
@@ -35,6 +36,7 @@ from aimost.names import P
 
 TTL_S = 900
 ROLLBACK_TTL_S = 24 * 3600
+HELD = "held"
 MAX_POSTS = 100
 MAX_PEOPLE = 500
 MAX_WHY = 200
@@ -185,7 +187,8 @@ PATHS = [
     ("GET", rf"/bots/{_I}", ("include_deleted",), _ENA + ("rollback:bot-enable", "bot-delete", "rollback:bot-delete")),
     ("POST", rf"/bots/{_I}/enable", (), _ENA + ("rollback:bot-delete",)),
     ("GET", rf"/users/{_I}/tokens", ("page", "per_page"), _ENA + ("bot-delete",)),
-    ("POST", r"/users/tokens/revoke", (), _ENA + ("bot-delete",)),
+    ("POST", r"/users/tokens/revoke", (), _ENA + ("bot-delete", "bot-claim")),
+    ("POST", rf"/users/{_I}/tokens", (), ("bot-create",)),
 ]
 
 
@@ -694,7 +697,11 @@ class Admin:
             self.api("POST", f"/teams/{d['team']}/members", {"team_id": d["team"], "user_id": bid})
             for c in d["channels"]:
                 self.api("POST", f"/channels/{c}/members", {"user_id": bid})
-            return (1 if (self.api("GET", f"/bots/{bid}") or {}).get("owner_id") == d["owner"] else 0), 1
+            made = (self.api("GET", f"/bots/{bid}") or {}).get("owner_id") == d["owner"]
+            # a self-create: the token is held for the requester once (never a post, never the journal's value)
+            if made and plan["target"].get("owner") == self.origin:
+                self.hold(bid, plan["target"]["username"])
+            return (1 if made else 0), 1
         if action == "bot-enable":
             for tid in d["tokens"]:       # before enabling: no window where an old token works
                 self.api("POST", "/users/tokens/revoke", {"token_id": tid})
@@ -714,6 +721,72 @@ class Admin:
             b = self.api("GET", f"/bots/{d['bot']}?include_deleted=true") or {}
             return (1 if b.get("delete_at") and b.get("owner_id") == d["owner"] else 0), 1
         raise Refused(f"action {action} is not in the list")
+
+    # ── the token held for the requester (admin spec: "A confirmed self-create holds its token for the requester once") ──
+    def hold(self, bid: str, bot_username: str) -> None:
+        """Issue the new bot's token and hold it for one claim by the requester. The value goes nowhere else: no journal
+        line, no post. A failure here does not undo the bot — the person's ``/bot-token`` still works."""
+        self.held: Optional[dict] = None
+        try:
+            tok = self.api("POST", f"/users/{bid}/tokens", {"description": "aimost new-bot"}).get("token")
+            if not tok:
+                raise ValueError("no token received")
+        except Exception as e:
+            self.journal(action=self.action, target=getattr(self, "request", None), result="held: error",
+                         why=f"{type(e).__name__}")
+            self.held_note = "the token could not be held — the owner takes it with `/bot-token`"
+            return
+        self.held = {"bot": bot_username, "bid": bid, "token": tok, "at": int(time.time())}
+        self.held_note = "token held for the requester, once"
+
+    def claim(self, form: Dict[str, str], args: List[str]) -> str:
+        """``/admin claim <request post id>`` — the held token to the requester's bot, once, within the window. The
+        response reaches only the caller (a command response, never a post); refusals name the request, never a value."""
+        uid = form.get("user_id", "")
+        want = self.env.get("EDGE_ADMIN_CMD_TOKEN", "")
+        if not want or not hmac.compare_digest(str(form.get("token", "")).encode(), want.encode()):
+            self.journal(action="bot-claim", result="refused", why="command token", requester=uid)
+            return "admin: the command token does not match — refused."
+        try:
+            self.secret()
+            caller = self.caller(uid)
+            if len(args) < 2 or not ID.fullmatch(args[1]):
+                raise Refused("the request post id is needed")
+            pid = args[1]
+            f = os.path.join(self.state, HELD, pid + ".json")
+            if not os.path.exists(f):
+                raise Refused("nothing is held for that request")
+            post = self.api("GET", f"/posts/{pid}")
+            if post.get("user_id") != uid:
+                raise Refused("only the requester's bot that sent that request may claim")
+            move = f + ".claimed"
+            try:                                    # the move is the single use: a second claim finds no file
+                os.replace(f, move)
+            except OSError:
+                raise Refused("nothing is held for that request")
+            try:
+                with open(move, encoding="utf-8") as fh:
+                    held = json.load(fh)
+            except ValueError:
+                os.remove(move)
+                raise Refused("the hold was unreadable — `/bot-token` is the way now")
+            self.action = "bot-claim"
+            if time.time() - float(held.get("at") or 0) > float(self.env.get("EDGE_ADMIN_HOLD_S", TTL_S)):
+                try:
+                    self.api("POST", "/users/tokens/revoke", {"token": held["token"]})
+                except Exception as e:
+                    self.edge.log(f"admin: claim expiry: token not revoked ({type(e).__name__})")
+                os.remove(move)
+                raise Refused("expired — `/bot-token` is the way now")
+            os.remove(move)
+            self.journal(action="bot-claim", target=pid, requester=caller.get("username"), result="claimed",
+                         bot=held.get("bot"))
+            return (f"held for @{code(held.get('bot'), 64)} — one time. The file goes in 0600, the value stays yours:\n"
+                    f"```\n{held['token']}\n```")
+        except Refused as e:
+            self.journal(action="bot-claim", target=(args[1] if len(args) > 1 else None), requester=uid,
+                         result="refused", why=str(e))
+            return f"admin: refused — {e}"
 
     def execute_rollback(self, plan):
         of, d = plan["of"], plan["data"]
@@ -785,6 +858,8 @@ class Admin:
         return caller
 
     def command(self, form: Dict[str, str], args: List[str]) -> str:
+        if args and args[0] == "claim":
+            return self.claim(form, args)
         uid = form.get("user_id", "")
         want = self.env.get("EDGE_ADMIN_CMD_TOKEN", "")
         if not want or not hmac.compare_digest(str(form.get("token", "")).encode(), want.encode()):
@@ -903,6 +978,7 @@ class Admin:
                 raise Refused("the fingerprint does not match — the targets changed, none is touched")
             if action in ("bot-enable", "bot-delete") and plan["data"]["owner"] != user:
                 raise Refused("only its owner " + ("enables" if action == "bot-enable" else "retires") + " their own bot")
+            self.request, self.held, self.held_note = ctx["post"], None, None
             try:
                 bk = self.backup_write(action, req, plan)
             except OSError as e:
@@ -936,6 +1012,31 @@ class Admin:
             line = (f"❌ failure midway ({err}) — see the copy" if err else
                     f"✅ done {done} of {total}" if result == "done" else
                     f"⚠️ partial {done} of {total}" + (f" — first error: {self.first_error}" if self.first_error else ""))
+            if self.held:
+                # the hold is written BEFORE the result is visible: a done request must always be claimable
+                try:
+                    os.makedirs(os.path.join(self.state, HELD), exist_ok=True)
+                    d = os.open(os.path.join(self.state, HELD, ctx["post"] + ".json"),
+                                os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                    with os.fdopen(d, "w", encoding="utf-8") as fh:
+                        json.dump(self.held, fh, ensure_ascii=False)
+                    self.journal(action=action, target=ctx["post"], origin=req.get("origin"), result="held",
+                                 bot=self.held["bot"])
+                    line += f" · {self.held_note}: `/admin claim {ctx['post']}`"
+                except OSError as e:
+                    try:                    # the bot exists; the orphan token is revoked, the person's way still works
+                        old, self.action = self.action, "bot-claim"
+                        try:
+                            self.api("POST", "/users/tokens/revoke", {"token": self.held["token"]})
+                        finally:
+                            self.action = old
+                    except Exception:
+                        pass
+                    self.journal(action=action, target=ctx["post"], result="held: error", why=type(e).__name__)
+                    line += " · the token could not be held — the owner takes it with `/bot-token`"
+                self.held = None
+            elif self.held_note:            # hold() itself failed to issue: the bot stands, the person's way is open
+                line += f" · {self.held_note}"
             msg = (own.get("message") or "") + f"\n\n{line} · pressed by @{by} · copy {bk}"
             props = {"attachments": [], CONFIRM: (own.get("props") or {}).get(CONFIRM),
                      RESULT: {"action": action, "request": req, "result": result, "done": done, "total": total,
@@ -966,7 +1067,9 @@ def command_name() -> str:
 def HELP() -> str:
     n = command_name()
     return (f"`/{n} <request post id>` — a dry run and a post with buttons for the confirmer · "
-            f"`/{n} rollback <result post id>` — a rollback. The request is made by `aimost admin request`.")
+            f"`/{n} rollback <result post id>` — a rollback · "
+            f"`/{n} claim <request post id>` — the token of a confirmed self-create, once, to the requester's bot. "
+            "The request is made by `aimost admin request` or `aimost bot add`.")
 
 
 _ADMINS: Dict[int, Admin] = {}

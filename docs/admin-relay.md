@@ -59,6 +59,8 @@ Environment (full list in the `edge.py` module docstring); the admin part:
     EDGE_ADMIN_LOG_CHANNEL id of the private log channel (ids, not names — the edge does not resolve names there)
     EDGE_ADMIN_STATE     volume mounted at a path (default /chat-admin-state): copies, journal, undo data — keep it on
                          a volume, the nonce journal is what makes a press single-use
+    EDGE_ADMIN_HOLD_S    seconds a held token of a confirmed self-create stays claimable (default 900 — the
+                         confirmation window); after it the token is revoked and /bot-token is the way
 
 ## Part 3 — wiring the connection
 
@@ -86,6 +88,36 @@ aimost bot add <role> --admit --via <conn>        # admits the session to the co
 
 aimost bot rm <role>                              # same relay in reverse: revoke tokens → disable → clean local state
 ```
+
+### Self-service: one command from the requester's machine
+
+For a bot of **your own** (no `--owner`), `--wait` folds the manual tail in — the agent asks, waits for the ✅, and takes
+the token itself; the value never appears in a chat post:
+
+```
+aimost bot add <role> --desc "…" --wait           # posts the card, waits for the press, then claims and self-configures
+```
+
+```mermaid
+sequenceDiagram
+    participant A as requester's agent (aimost CLI)
+    participant E as edge
+    participant M as admins' chat (card + ✅)
+    A->>E: bot-create request (admin plugin, same as above)
+    E->>M: dry-run card in the thread
+    Note over M: any confirmer presses ✅ (one action, 15 min)
+    E->>E: create the bot, issue the token, hold once for the requester (held/<post id>.json, 0600)
+    A->>E: /admin claim <request post id>
+    E-->>A: the token (command response only; never a post; one time)
+    A->>A: write bots/<conn>/<role> (0600), add SESSIONS, restart the bridge
+    A->>M: report "the bot is live" in the thread
+```
+
+The hold lives in `EDGE_ADMIN_STATE/held/` for `EDGE_ADMIN_HOLD_S` seconds (default = the confirmation window, 900):
+a claim answers once, to the bot that posted that request, and to nobody else — a second claim, a foreign caller or a
+late one is refused and journalled (the value never is); after the window the token is revoked. `--wait` exits 1 on a
+decline or a failed execution and 2 when the window passes — nothing is half-written, and `/bot-token` stays the person's
+way for everything the agent does not (a `--owner` bot, a hold that could not be issued).
 
 The confirmation post is single-use (nonce + fingerprint in `EDGE_ADMIN_STATE`), expires in 15 minutes, and a press
 executes exactly that dry run. A failure mid-execution journals a copy (`backup/…json`) — `/admin rollback <id of the

@@ -44,6 +44,11 @@ class Manifest(IsolatedTest):
         self.assertTrue(text.startswith("---\ndescription: "))
         self.assertIn("aimost setup $ARGUMENTS", text)
 
+    def test_new_bot_command(self):
+        text = (ROOT / "commands" / "new-bot.md").read_text()
+        self.assertTrue(text.startswith("---\ndescription: "))
+        self.assertIn("aimost bot add <role> --desc \"<what the agent does>\" --wait", text)
+
 
 class Wrapper(IsolatedTest):
     """The wrapper with a recording fake python: proves when Python is (not) started at all."""

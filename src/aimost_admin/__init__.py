@@ -8,6 +8,7 @@ Off unless enabled: ``AIMOST_PLUGINS=admin`` where the edge runs and where ``aim
 
     /admin <request post id>           a dry run and a confirmation post (called by the admin role's bot only)
     /admin rollback <result post id>   a rollback, the same way
+    /admin claim <request post id>     the token of a confirmed self-create, once, to the requester's bot
     aimost admin request --spec <file>|-   ask (on the owner's machine) · aimost admin actions — the list
 """
 
@@ -22,6 +23,7 @@ def register(reg) -> None:
     from aimost.commands import ROLES, Command
     from . import executor
     reg.command(Command(executor.command_name(), "", "edge", "admin actions: a dry run and a confirmation post",
-                        args="<request post id> | rollback <result post id>", who=ROLES, handler=executor.handler))
+                        args="<request post id> | rollback <result post id> | claim <request post id>",
+                        who=ROLES, handler=executor.handler))
     reg.edge_route(executor.BUTTON_PATH, executor.route)
     reg.startup(executor.startup_check)

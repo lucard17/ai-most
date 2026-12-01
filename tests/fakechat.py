@@ -267,8 +267,19 @@ class Chat:
             uid = m(rf"/users/{I}/tokens").group(1)
             page = int((qs.get("page") or ["0"])[0])
             return [t for t in self.tokens.values() if t["user_id"] == uid and t["is_active"]][page * 200:(page + 1) * 200]
+        if method == "POST" and m(rf"/users/{I}/tokens"):
+            uid = m(rf"/users/{I}/tokens").group(1)
+            tid = self.token(uid)
+            val = secrets.token_hex(13)
+            self.tokens[tid]["value"] = val
+            return {"id": tid, "token": val}
         if method == "POST" and p == "/users/tokens/revoke":
-            self.tokens[body["token_id"]]["is_active"] = False
+            if "token_id" in (body or {}):
+                self.tokens[body["token_id"]]["is_active"] = False
+            else:                                   # revocation by value (an expired hold)
+                for t in self.tokens.values():
+                    if t.get("value") == (body or {}).get("token"):
+                        t["is_active"] = False
             return {}
         raise err(path, 501)
 

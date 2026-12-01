@@ -3,6 +3,10 @@
   aimost bot add <role> --desc "<what it does>" [--shared | --owner <login>] [--prefix <p>] [--channel <c>]… [--via C]
   aimost bot add <role> --enable [--prefix <p>] [--shared] [--via C]   the role's bot is disabled — enable it
   aimost bot add <role> --admit [--via C]      the token is in <config>/bots/<conn>/<role> (0600): admit the session
+  aimost bot add <role> --desc "…" --wait [--timeout <s>] [--shared] [--channel <c>]… [--via C]
+      ask and wait in one breath: the request card goes to the admins, and on their ✅ the edge holds the new bot's
+      token for this machine once — this command claims it, writes the token file (0600, the value never printed) and
+      admits the role itself. Without a press within the window: exit 2, nothing written, ``/bot-token`` still works.
   aimost bot rm <role> [--shared] [--prefix <p>] [--via C]   retire the bot: revoke its tokens and disable it
   aimost bot rm <role> --forget [--shared] [--prefix <p>] [--via C]   local cleanup only: token file gone, out of SESSIONS
 
@@ -14,15 +18,20 @@ here. Without one the bot is ASKED for: a ``bot-create`` / ``bot-enable`` / ``bo
 (Mattermost 12 has no delete over REST): the account and its posts stay. A retired role keeps its inbox and its threads.
 Exit codes: 1 the role already has a bot, 2 usage, 3 no token received / the chat refused the write,
 4 the name is a person's account, 5 the team refused the bot, 6 ``--owner`` is not a person,
-7 the name is a bot owned by someone else.
+7 the name is a bot owned by someone else. With ``--wait``: 1 the admins declined or the edge did not finish,
+2 the window passed (nothing written — the person's ``/bot-token`` still works).
 """
 
 from __future__ import annotations
 
+import re
 import sys
+import time
 from typing import List
 
-from . import botadmin, connections, mattermost
+from . import botadmin, confirm, connections, mattermost
+
+POLL_S = 3       # how often --wait looks at the confirmation post
 
 
 def _err(msg: str, code: int) -> int:
@@ -37,8 +46,8 @@ def main(argv: List[str]) -> int:
         print(__doc__)
         return 2
     role, rest = argv[1], argv[2:]
-    o = {"desc": "", "owner": "", "prefix": "", "via": connections.default_name() or ""}
-    shared, chans, enable, admit = False, [], False, False
+    o = {"desc": "", "owner": "", "prefix": "", "via": connections.default_name() or "", "timeout": ""}
+    shared, chans, enable, admit, wait = False, [], False, False, False
     while rest:
         a = rest[0]
         if a == "--shared":
@@ -47,6 +56,11 @@ def main(argv: List[str]) -> int:
             enable, rest = True, rest[1:]
         elif a == "--admit":
             admit, rest = True, rest[1:]
+        elif a == "--wait":
+            wait, rest = True, rest[1:]
+        elif a == "--timeout" and len(rest) >= 2:
+            o["timeout"] = rest[1]
+            rest = rest[2:]
         elif a == "--channel" and len(rest) >= 2:
             chans.append(rest[1])
             rest = rest[2:]
@@ -58,13 +72,26 @@ def main(argv: List[str]) -> int:
     conn = connections.connections().get(o["via"])
     if not conn:
         return _err(f"no connection {o['via']!r}", 2)
+    timeout = 0
+    if o["timeout"]:
+        if not wait:
+            return _err("--timeout needs --wait", 2)
+        try:
+            timeout = int(o["timeout"])
+        except ValueError:
+            return _err("--timeout — seconds, a whole number", 2)
+        if timeout <= 0:
+            return _err("--timeout — more than 0", 2)
+    if wait and (enable or o["owner"]):
+        return _err("--wait is for a bot of your own: not used with --enable or --owner", 2)
     if admit:
         return _admit(conn, role)
     if enable and o["owner"]:
         return _err("--enable --owner: only bots of the edge owner are enabled", 2)
     admin = botadmin.admin_token(conn)
     if not admin or enable:
-        return _ask(conn, role, o, shared, chans, enable)
+        # --wait only matters when this side asks; with an admin token the token file is written on the spot anyway
+        return _ask(conn, role, o, shared, chans, enable, wait, timeout)
 
     def api(method: str, path: str, body: object = None) -> object:
         return mattermost.api(conn, method, path, body, token=admin)
@@ -169,8 +196,8 @@ def _ask_rm(conn, role: str, shared: bool, prefix: str) -> int:
     return 0
 
 
-def _ask(conn, role: str, o: dict, shared: bool, chans, enable: bool) -> int:
-    """No admin token: ask the edge (the admin plugin's request)."""
+def _ask(conn, role: str, o: dict, shared: bool, chans, enable: bool, wait: bool = False, timeout: int = 0) -> int:
+    """No admin token: ask the edge (the admin plugin's request). With ``wait`` — also take what the press leaves."""
     try:
         from aimost_admin import request
     except ImportError:
@@ -182,12 +209,66 @@ def _ask(conn, role: str, o: dict, shared: bool, chans, enable: bool) -> int:
         return _err(f"no OWNER in connection {conn['NAME']} — nobody to own the bot", 2)
     name = botadmin.bot_name(conn, role, shared, o["owner"], o["prefix"])
     req = request.bot_request(conn, name, owner, o["desc"], chans, enable)
+    if not wait:
+        try:
+            out = request.send(conn, req)
+        except request.RequestError as e:
+            return _err(str(e), e.code)
+        tok = botadmin.token_path(conn, role)
+        then = (f"after the press the owner takes the token: /bot-token {name}" if o["owner"] else
+                f"after the press: /bot-token {name}, the token into {tok} (chmod 600), "
+                f"then `aimost bot add {role} --admit`")
+        print(f"aimost bot: asked — {out}\n{then}")
+        return 0
     try:
-        out = request.send(conn, req)
+        out, ids = request.send(conn, req, ids=True)
     except request.RequestError as e:
         return _err(str(e), e.code)
-    tok = botadmin.token_path(conn, role)
-    then = (f"after the press the owner takes the token: /bot-token {name}" if o["owner"] else
-            f"after the press: /bot-token {name}, the token into {tok} (chmod 600), then `aimost bot add {role} --admit`")
-    print(f"aimost bot: asked — {out}\n{then}")
-    return 0
+    print(f"aimost bot: asked — {out}", flush=True)
+    return _wait(conn, role, name, ids, timeout or confirm.TTL_S)
+
+
+def _wait(conn, role: str, name: str, ids: dict, timeout: int) -> int:
+    """--wait: watch the confirmation post until the edge answers, claim the held token once, configure this side.
+    The value goes straight into the token file (0600) — never to the output."""
+    from aimost_admin import executor, request
+    if not ids.get("confirm"):
+        return _err("the edge did not name a confirmation post — see the request thread", 3)
+    tok = connections.bot(conn, conn.get("ADMIN_BOT") or "admin")
+    if not tok:
+        return _err(f"no bot of the admin role on connection {conn['NAME']}", 3)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            post = mattermost.api(conn, "GET", f"/posts/{ids['confirm']}", token=tok)
+        except mattermost.HTTPError as e:
+            return _err(f"the chat answered {e.code} — the request stands", 3)
+        except OSError as e:
+            return _err(f"the chat is unreachable ({type(e).__name__}) — the request stands", 3)
+        res = (post.get("props") or {}).get(executor.RESULT)
+        msg = post.get("message") or ""
+        if isinstance(res, dict):
+            if res.get("result") == "done":
+                break
+            return _err(f"the edge did not finish ({res.get('result')}) — nothing is claimed", 1)
+        if "declined" in msg:
+            return _err("the admins declined the request — nothing was created", 1)
+        if "deadline has passed" in msg:
+            return _err("the confirmation window passed — ask again", 2)
+        if time.monotonic() >= deadline:
+            return _err(f"nothing was pressed within {timeout} s — the request stands; after a press the owner "
+                        f"takes the token with /bot-token {name}", 2)
+        time.sleep(POLL_S)
+    try:
+        text = request.claim(conn, ids["request"])
+    except request.RequestError as e:
+        return _err(str(e), e.code)
+    m = re.search(r"```\n([^`\n]+)\n```", text)
+    if not m:
+        if "expired" in text:
+            return _err(f"the hold expired — the owner takes the token with /bot-token {name}", 2)
+        return _err(f"no token from the edge — {text.strip()[:120] or 'the edge did not answer'}", 3)
+    path = botadmin.token_path(conn, role)
+    botadmin.write_secret(path, m.group(1).strip())
+    print(f"aimost bot: {name} — token claimed, the file is {path} (0600)")
+    return _admit(conn, role)

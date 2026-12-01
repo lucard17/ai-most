@@ -8,6 +8,7 @@ is checked there), posted by the admin role's bot (connection ``ADMIN_BOT``, def
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 from typing import Optional
 
@@ -30,7 +31,9 @@ def normalize(req) -> dict:
     return {"action": action, "target": target, "why": req["why"].strip(), "origin": req["origin"]}
 
 
-def send(conn: dict, req: dict, channel: str = "", thread: str = "") -> str:
+def send(conn: dict, req: dict, channel: str = "", thread: str = "", ids: bool = False):
+    """Post the request and call the command. → a line for the operator, or with ``ids`` that line plus
+    ``{"request": post id, "confirm": the confirmation post id the edge named, else ""}``."""
     req = normalize(req)
     bot = conn.get("ADMIN_BOT") or "admin"
     tok = connections.bot(conn, bot)
@@ -49,7 +52,32 @@ def send(conn: dict, req: dict, channel: str = "", thread: str = "") -> str:
         raise RequestError(f"the chat answered {e.code}", 3)
     except OSError as e:
         raise RequestError(f"the chat is unreachable ({type(e).__name__})", 3)
-    return f"admin: request {post['id']} in ~{name}; edge: {r.get('text') or 'no answer — see the request thread'}"
+    text = r.get("text") or "no answer — see the request thread"
+    line = f"admin: request {post['id']} in ~{name}; edge: {text}"
+    if not ids:
+        return line
+    conf = re.search(r"confirmation post ([a-z0-9]{26})", text)
+    return line, {"request": post["id"], "confirm": conf.group(1) if conf else ""}
+
+
+def claim(conn: dict, request_id: str) -> str:
+    """``/admin claim`` from the requester's side: the response text reaches only this caller (admin spec: the held
+    token of a confirmed self-create, once). Empty text — the edge did not answer."""
+    bot = conn.get("ADMIN_BOT") or "admin"
+    tok = connections.bot(conn, bot)
+    if not tok:
+        raise RequestError(f"no bot of the admin role ({bot}) on connection {conn['NAME']}")
+    name = conn.get("ADMIN_CHANNEL") or "admin-log"
+    try:
+        team = mattermost.api(conn, "GET", f"/teams/name/{urllib.parse.quote(conn['TEAM'])}", token=tok)["id"]
+        cid = mattermost.api(conn, "GET", f"/teams/{team}/channels/name/{urllib.parse.quote(name)}", token=tok)["id"]
+        r = mattermost.api(conn, "POST", "/commands/execute", {
+            "channel_id": cid, "command": f"/{executor.command_name()} claim {request_id}"}, token=tok) or {}
+    except mattermost.HTTPError as e:
+        raise RequestError(f"the chat answered {e.code}", 3)
+    except OSError as e:
+        raise RequestError(f"the chat is unreachable ({type(e).__name__})", 3)
+    return r.get("text") or ""
 
 
 def bot_request(conn: dict, role_bot: str, owner: str, desc: str, channels, enable: bool, delete: bool = False,

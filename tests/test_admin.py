@@ -509,6 +509,85 @@ class Requester(IsolatedTest):
         self.assertFalse(tok.exists(), "--forget takes the token file")
         self.assertEqual(cli_bot.main(["rm", "dev", "--forget", "--via", "c"]), 0, "safe twice")
 
+    def _wait_env(self):
+        cfg = self.tmp / "config" / "connections"
+        cfg.mkdir(parents=True)
+        (cfg / "c.env").write_text("URL=http://x\nTEAM=t\nOWNER=ann\n")
+        os.environ["AIMOST_NO_RESTART"] = "1"
+        self.addCleanup(os.environ.pop, "AIMOST_NO_RESTART", None)
+        from aimost import cli_bot
+        return cfg, cli_bot
+
+    def test_wait_claims_and_self_configures(self):
+        cfg, cli_bot = self._wait_env()
+        rid, cid, secret = "r" * 26, "c" * 26, "t" * 26
+        polls = {"n": 0}
+
+        def api(conn, method, path, body=None, token=None):
+            if path == f"/posts/{cid}":
+                polls["n"] += 1
+                if polls["n"] == 1:
+                    return {"id": cid, "message": "🛠 waiting for a press", "props": {}}
+                return {"id": cid, "message": "✅ done 1 of 1",
+                        "props": {P("admin_result"): {"result": "done"}}}
+            if path == "/users/me":
+                return {"username": "ann-dev"}
+            return {"id": "i" * 26}
+
+        claims = []
+
+        def claim(conn, request_id):
+            claims.append(request_id)
+            return f"held — one time. The file goes in 0600:\n```\n{secret}\n```"
+        with mock.patch.object(request, "send", lambda conn, req, ids=False:
+                               ("asked", {"request": rid, "confirm": cid}) if ids else "asked"), \
+                mock.patch.object(request, "claim", claim), \
+                mock.patch.object(cli_bot.mattermost, "api", api), \
+                mock.patch.object(cli_bot.connections, "bot", return_value="T"), \
+                mock.patch.object(cli_bot.time, "sleep", lambda s: None):
+            self.assertEqual(cli_bot.main(["add", "dev", "--desc", "builds", "--via", "c", "--wait",
+                                           "--timeout", "60"]), 0)
+        self.assertEqual(claims, [rid], "claimed by the request post id")
+        tokf = self.tmp / "config" / "bots" / "c" / "dev"
+        self.assertEqual(tokf.read_text(), secret, "the token went straight into the file")
+        self.assertEqual(oct(tokf.stat().st_mode)[-3:], "600")
+        self.assertIn("dev", (cfg / "c.env").read_text(), "the role is admitted into SESSIONS")
+
+    def test_wait_expired_writes_nothing(self):
+        cfg, cli_bot = self._wait_env()
+        rid, cid = "r" * 26, "c" * 26
+        claims = []
+        sent = []
+
+        def api(post):
+            def call(conn, method, path, body=None, token=None):
+                return post if path == f"/posts/{cid}" else {"id": "i" * 26}
+            return call
+
+        def run(post, timeout="30"):
+            def claim(conn, request_id):
+                claims.append(request_id)
+                return "no"
+            with mock.patch.object(request, "send", lambda conn, req, ids=False:
+                                   sent.append(req) or ("asked", {"request": rid, "confirm": cid})), \
+                    mock.patch.object(request, "claim", claim), \
+                    mock.patch.object(cli_bot.mattermost, "api", api(post)), \
+                    mock.patch.object(cli_bot.connections, "bot", return_value="T"):
+                return cli_bot.main(["add", "dev", "--desc", "builds", "--via", "c", "--wait",
+                                     "--timeout", timeout])
+        rc = run({"id": cid, "message": "⌛ the deadline has passed — the buttons are off, ask again", "props": {}})
+        self.assertEqual(rc, 2, "the window on the server passed")
+        rc = run({"id": cid, "message": "❌ declined by @ann", "props": {}})
+        self.assertEqual(rc, 1, "a decline is not an expiry")
+        clock = {"t": 0.0}
+        with mock.patch.object(cli_bot.time, "monotonic", lambda: clock["t"]), \
+                mock.patch.object(cli_bot.time, "sleep", lambda s: clock.update(t=clock["t"] + s)):
+            rc = run({"id": cid, "message": "🛠 waiting for a press", "props": {}}, timeout="9")
+        self.assertEqual(rc, 2, "our own deadline")
+        self.assertEqual(claims, [], "nothing was claimed — there was nothing to claim")
+        self.assertFalse((self.tmp / "config" / "bots" / "c" / "dev").exists(), "nothing half-written")
+        self.assertNotIn("dev", (cfg / "c.env").read_text(), "not admitted")
+
 
 class Switch(IsolatedTest):
     def test_off_unless_listed(self):
@@ -597,6 +676,64 @@ class TwoStep(World):
         self.c.config_forbidden = False
         self.assertIsNone(executor.startup_check(self.e))
         self.assertIsNone(self.e.check())
+
+
+class Claim(World):
+    """A confirmed self-create holds the new bot's token for the requester once (admin spec): the claim answers once,
+    only to the bot that posted the request, only inside the window; the value stays out of posts and of the journal."""
+
+    def hold_a_bot(self, username):
+        pid, _ = self.ask("bot-create", {"team": "t", "username": username, "owner": "ann"})
+        r = self.press()
+        self.assertIn(f"token held for the requester, once: `/admin claim {pid}`", r["update"]["message"])
+        bot = next(b for b in self.c.bots.values() if b["username"] == username)
+        tok = next(t for t in self.c.tokens.values() if t["user_id"] == bot["user_id"])
+        return pid, bot, tok
+
+    def test_held_once_for_the_requester(self):
+        pid, bot, tok = self.hold_a_bot("ann-held")
+        self.assertTrue(tok["is_active"], "issued, not revoked")
+        f = self.tmp / "state" / "held" / f"{pid}.json"
+        self.assertEqual(json.loads(f.read_text())["token"], tok["value"])
+        self.assertEqual(oct(os.stat(f).st_mode)[-3:], "600", "the hold is a secret file")
+        blob = "\n".join(p["message"] for p in self.c.posts.values()) + \
+            "\n".join(json.dumps(j) for j in self.journal())
+        self.assertNotIn(tok["value"], blob, "the value is in no post and no journal line")
+        self.assertIn("held", [j["result"] for j in self.journal()])
+
+    def test_claim_once_and_author(self):
+        pid, bot, tok = self.hold_a_bot("ann-own")
+        out = self.adm.command({"user_id": self.req_bot, "token": TOK}, ["claim", pid])
+        self.assertIn(tok["value"], out, "the value answers to the requester's bot only")
+        self.assertFalse((self.tmp / "state" / "held" / f"{pid}.json").exists(), "gone before the answer")
+        self.assertEqual(self.journal()[-1]["result"], "claimed")
+        self.assertNotIn(tok["value"], json.dumps(self.journal()[-1]), "the journal names the bot, never the value")
+        out = self.adm.command({"user_id": self.req_bot, "token": TOK}, ["claim", pid])
+        self.assertIn("nothing is held", out, "once")
+        out = self.adm.command({"user_id": self.ann, "token": TOK}, ["claim", pid])
+        self.assertIn("only by the admin role's bot", out, "a person typing the command is just another caller")
+
+    def test_only_the_bot_that_posted_the_request(self):
+        pid, bot, tok = self.hold_a_bot("ann-other")
+        other = self.c.user("bob-admin", bot=True, owner=self.bob)
+        self.make_edge(EDGE_ADMIN_REQUESTER=other)      # another machine's admin bot calls
+        out = self.adm.command({"user_id": other, "token": TOK}, ["claim", pid])
+        self.assertIn("only the requester's bot", out)
+        self.assertTrue(tok["is_active"], "a refusal does not burn the hold")
+        self.make_edge()                                # back to this machine's admin bot
+        out = self.adm.command({"user_id": self.req_bot, "token": TOK}, ["claim", pid])
+        self.assertIn(tok["value"], out, "and the real requester can still claim")
+
+    def test_late_claim_revokes(self):
+        pid, bot, tok = self.hold_a_bot("ann-waited")
+        f = self.tmp / "state" / "held" / f"{pid}.json"
+        d = json.loads(f.read_text())
+        d["at"] = 1                                     # older than the window
+        f.write_text(json.dumps(d))
+        out = self.adm.command({"user_id": self.req_bot, "token": TOK}, ["claim", pid])
+        self.assertIn("expired", out)
+        self.assertFalse(tok["is_active"], "the held token is revoked once the window passed")
+        self.assertFalse(f.exists())
 
 
 class ButtonPath(unittest.TestCase):
