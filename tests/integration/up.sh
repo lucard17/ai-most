@@ -30,6 +30,24 @@ tok() { mm token generate "$1" it --json | sed -nE 's/.*"token": *"([^"]+)".*/\1
     echo "AIMOST_IT_BOT_ID_$(echo $b | tr a-z A-Z)=$bid"
     bots="${bots:-} $bid"
   done
+  # admin relay world: the admin role's bot (a bot is the requester; the edge account itself is made human by
+  # edge-up.sh) and its private log channel. Safe on re-runs: reuse what exists.
+  aid=$(rest "$url/users/username/itadmin" 2>/dev/null \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' 2>/dev/null || true)
+  if [ -z "$aid" ]; then
+    aid=$(rest -X POST "$url/bots" -d '{"username":"itadmin","display_name":"it admin","description":"admin relay test"}' \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin)["user_id"])')
+    rest -X POST "$url/teams/$team_id/members" -d "{\"team_id\":\"$team_id\",\"user_id\":\"$aid\"}" >/dev/null
+  fi
+  atok=$(rest -X POST "$url/users/$aid/tokens" -d '{"description":"it-admin"}' \
+         | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+  echo "AIMOST_IT_ADMIN_BOT_ID=$aid"
+  echo "AIMOST_IT_ADMIN_BOT_TOKEN=$atok"
+  log=$(rest -X POST "$url/channels" -d "{\"team_id\":\"$team_id\",\"name\":\"admin-log\",\"display_name\":\"admin log\",\"type\":\"P\"}" \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' 2>/dev/null \
+        || rest "$url/teams/$team_id/channels/admin-log" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  echo "AIMOST_IT_ADMIN_CHANNEL=$log"
+  rest -X POST "$url/channels/$log/members" -d "{\"user_id\":\"$aid\"}" >/dev/null 2>&1 || true
   ch=$(rest -X POST "$url/channels" -d "{\"team_id\":\"$team_id\",\"name\":\"agents\",\"display_name\":\"agents\",\"type\":\"O\"}" \
        | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
   for u in owner colleague outsider; do

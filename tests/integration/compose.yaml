@@ -59,7 +59,7 @@ services:
       EDGE_PUBLIC: edge:8767
       EDGE_KEYS_FILE: /edge-data/edge-keys.json
       EDGE_UNFOLLOW_EVERY_S: "0"
-      AIMOST_PLUGINS: health
+      AIMOST_PLUGINS: health,admin
       EDGE_HEALTH_TARGETS: /health/targets.json
 networks:
   default:

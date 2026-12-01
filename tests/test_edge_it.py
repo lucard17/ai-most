@@ -113,7 +113,9 @@ class RealEdge(unittest.TestCase):
         self.register()
         self.register()                                       # idempotent: updates, no duplicates
         cmds = self.call("GET", f"/commands?team_id={IT['AIMOST_IT_TEAM_ID']}&custom_only=true", token=self.owner)
-        self.assertEqual(sorted(c["trigger"] for c in cmds if not c.get("delete_at")), ["agent", "bot-token", "health", "unfollow"])
+        # /admin is not here: this test registers with AIMOST_PLUGINS=health; the stand's own /admin belongs to edge-up.sh
+        self.assertEqual(sorted(c["trigger"] for c in cmds if not c.get("delete_at") and c["trigger"] != "admin"),
+                         ["agent", "bot-token", "health", "unfollow"])
         heartbeat.write(self.conn, self.bot, "deployer", "running", unread=3, last_turn=int(time.time() * 1000))
         edge_view = heartbeat.fetch(lambda m, p, b=None: self.call(m, p, b, token=self.owner), self.bot_id)
         self.assertEqual(edge_view["unread"], 3, "a bot writes its own heartbeat, an admin reads it")

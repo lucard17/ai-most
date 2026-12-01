@@ -728,15 +728,17 @@ class Admin:
         line, no post. A failure here does not undo the bot — the person's ``/bot-token`` still works."""
         self.held: Optional[dict] = None
         try:
-            tok = self.api("POST", f"/users/{bid}/tokens", {"description": "aimost new-bot"}).get("token")
-            if not tok:
+            made = self.api("POST", f"/users/{bid}/tokens", {"description": "aimost new-bot"})
+            tok, tid = made.get("token"), made.get("id")
+            if not tok or not tid:
                 raise ValueError("no token received")
         except Exception as e:
             self.journal(action=self.action, target=getattr(self, "request", None), result="held: error",
                          why=f"{type(e).__name__}")
             self.held_note = "the token could not be held — the owner takes it with `/bot-token`"
             return
-        self.held = {"bot": bot_username, "bid": bid, "token": tok, "at": int(time.time())}
+        # the id too: a real Mattermost revokes by token_id, not by the value (verified on 12.1)
+        self.held = {"bot": bot_username, "bid": bid, "token": tok, "token_id": tid, "at": int(time.time())}
         self.held_note = "token held for the requester, once"
 
     def claim(self, form: Dict[str, str], args: List[str]) -> str:
@@ -773,7 +775,7 @@ class Admin:
             self.action = "bot-claim"
             if time.time() - float(held.get("at") or 0) > float(self.env.get("EDGE_ADMIN_HOLD_S", TTL_S)):
                 try:
-                    self.api("POST", "/users/tokens/revoke", {"token": held["token"]})
+                    self.api("POST", "/users/tokens/revoke", {"token_id": held["token_id"]})
                 except Exception as e:
                     self.edge.log(f"admin: claim expiry: token not revoked ({type(e).__name__})")
                 os.remove(move)
@@ -1027,7 +1029,7 @@ class Admin:
                     try:                    # the bot exists; the orphan token is revoked, the person's way still works
                         old, self.action = self.action, "bot-claim"
                         try:
-                            self.api("POST", "/users/tokens/revoke", {"token": self.held["token"]})
+                            self.api("POST", "/users/tokens/revoke", {"token_id": self.held["token_id"]})
                         finally:
                             self.action = old
                     except Exception:

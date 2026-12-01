@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Add the edge to a running test world (called by up.sh; safe to run again): bot `edge` (system admin — it patches other
-# bots' posts and posts into DMs), random keys, edge.env for the container and AIMOST_IT_EDGE_* lines in it.env; then
-# (re)start only the edge container. Mattermost and its data are not touched.
+# Add the edge to a running test world (called by up.sh; safe to run again): account `edge` — a HUMAN system_admin,
+# the same rule as in production (Mattermost 12.1 refuses bot sessions that manage bots: no POST /bots, no
+# convert_to_bot — so the admin relay would die on the first confirmed create); random keys; the admin relay wired
+# for real (the /admin slash command registered through `aimost commands register --create`, EDGE_ADMIN_* in
+# edge.env); AIMOST_IT_EDGE_* lines in it.env; then (re)start only the edge container. Mattermost data is not touched.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 dc() { docker compose -f "$here/compose.yaml" --profile edge "$@"; }
@@ -11,12 +13,22 @@ rest() { curl -sf -H "Authorization: Bearer $admin" -H 'Content-Type: applicatio
 py() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 bid=$(rest "$url/users/username/edge" 2>/dev/null | py 'd["id"]' 2>/dev/null || true)
 if [ -z "$bid" ]; then
-  bid=$(rest -X POST "$url/bots" -d '{"username":"edge","display_name":"edge","description":"ai-most edge (test)"}' | py 'd["user_id"]')
+  dc exec -T app mmctl --local user create --username edge --email edge@example.test \
+     --password "$(openssl rand -base64 18)" --email-verified >/dev/null
+  bid=$(rest "$url/users/username/edge" | py 'd["id"]')
 fi
-docker compose -f "$here/compose.yaml" exec -T app mmctl --local roles system_admin edge >/dev/null
+dc exec -T app mmctl --local roles system_admin edge >/dev/null
 btok=$(rest -X POST "$url/users/$bid/tokens" -d '{"description":"it-edge"}' | py 'd["token"]')
 rnd() { python3 -c 'import secrets; print(secrets.token_hex(16))'; }
-master=$(rnd); secret=$(rnd); slash=$(rnd)
+master=$(rnd); secret=$(rnd); slash=$(rnd); admin_secret=$(rnd)
+# the edge may read the admin log and see the posts the relay makes there
+[ -n "$(env_get AIMOST_IT_ADMIN_CHANNEL)" ] && \
+  rest -X POST "$(env_get AIMOST_IT_URL)/api/v4/channels/$(env_get AIMOST_IT_ADMIN_CHANNEL)/members" \
+       -d "{\"user_id\":\"$bid\"}" >/dev/null 2>&1 || true
+# register the slash commands the way the docs tell an operator to — this also yields the command token the edge checks
+cmd_token=$(cd "$here/../.." && PYTHONPATH=src AIMOST_PLUGINS=admin AIMOST_MM_TOKEN=$admin \
+  AIMOST_MM_URL="$(env_get AIMOST_IT_URL)" EDGE_SLASH_SECRET=$slash EDGE_PUBLIC=edge:8767 \
+  python3 -m aimost commands register --team it --create 2>/dev/null | sed -nE 's/^EDGE_ADMIN_CMD_TOKEN=(.+)$/\1/p')
 umask 077
 cat > "$here/edge.env" <<EOT
 EDGE_BOT_TOKEN=$btok
@@ -24,6 +36,13 @@ EDGE_MASTER=$master
 EDGE_SECRET=$secret
 EDGE_SLASH_SECRET=$slash
 EDGE_OWNER=owner
+EDGE_ADMIN_SECRET=$admin_secret
+EDGE_ADMIN_CMD_TOKEN=$cmd_token
+EDGE_ADMIN_REQUESTER=$(env_get AIMOST_IT_ADMIN_BOT_ID)
+EDGE_ADMIN_CONFIRMERS=$(env_get AIMOST_IT_USER_ID_OWNER)
+EDGE_ADMIN_LOG_CHANNEL=$(env_get AIMOST_IT_ADMIN_CHANNEL)
+EDGE_ADMIN_STATE=/edge-data/admin
+EDGE_ADMIN_HOLD_S=10
 EOT
 # it.env is read by every test run: rewrite it in place (it may be a symlink), edge lines replaced, nothing else changed
 python3 - "$here/it.env" "$bid" "$master" "$secret" "$slash" "${AIMOST_IT_EDGE_PORT:-8068}" <<'PY'

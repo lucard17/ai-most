@@ -65,16 +65,10 @@ Issue the token, leave the flag on; if you flipped it, reissue.
 
 ```bash
 mmctl user create --username chat-edge --email chat-edge@bots.invalid \
-  --password "$(openssl rand -base64 24)" --email-verified --json     # remember the password in your vault
-# system roles: mmctl has no command for it, the API does (any host that can reach the server):
-curl -s -X PUT "$SITE/api/v4/users/$(mmctl user search chat-edge --json | jq -r '.[0].id')/roles" \
-  -H "Authorization: Bearer $ADMIN_PAT" -H 'Content-Type: application/json' \
-  -d '{"roles": "system_user system_admin"}'
+  --password "$(openssl rand -base64 24)" --email-verified            # remember the password in your vault
+mmctl roles system_admin chat-edge                                    # system rights; on the server itself: mmctl --local roles …
 mmctl token generate chat-edge aimost --json                          # → save as EDGE_PAT
 ```
-
-(`$EDGE_PAT_ADMIN` — any admin token you have at hand, e.g. an existing sysadmin's PAT; the roles call just needs
-admin rights.)
 
 ## Step 3 — the admin role's bot (chicken and egg: this one bot you make by hand)
 

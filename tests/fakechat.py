@@ -274,12 +274,11 @@ class Chat:
             self.tokens[tid]["value"] = val
             return {"id": tid, "token": val}
         if method == "POST" and p == "/users/tokens/revoke":
-            if "token_id" in (body or {}):
-                self.tokens[body["token_id"]]["is_active"] = False
-            else:                                   # revocation by value (an expired hold)
-                for t in self.tokens.values():
-                    if t.get("value") == (body or {}).get("token"):
-                        t["is_active"] = False
+            # as the real server (checked on 12.1): only token_id is accepted, by value → 404
+            tid = (body or {}).get("token_id")
+            if tid not in self.tokens:
+                raise err(path, 404)
+            self.tokens[tid]["is_active"] = False
             return {}
         raise err(path, 501)
 
