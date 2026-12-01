@@ -108,7 +108,7 @@ sequenceDiagram
     Note over M: any confirmer presses ✅ (one action, 15 min)
     E->>E: create the bot, issue the token, hold it once for the requester (0600, window-bound)
     A->>E: /admin claim #60;request post id#62;
-    E-->>A: the token (command response only; never a post; one time)
+    E-->>A: the token (command response only, never a post, one time)
     A->>A: write the token file (0600), add SESSIONS, restart the bridge
     A->>M: report "the bot is live" in the thread
 ```
