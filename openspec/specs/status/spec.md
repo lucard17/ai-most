@@ -121,3 +121,69 @@ NEW. Test: `tests/test_edge.py` (Offline), `tests/test_edge_it.py`
 - **WHEN** the same at 23:00, and the last heartbeat said the hours open at 10:00
 - **THEN** 🌙 "until 10:00" and the ephemeral "outside working hours — the role answers from 10:00"
 NEW. Test: `tests/test_edge.py` (Offline)
+
+### Requirement: The owner retires a role's bot
+`aimost bot rm <role>` SHALL retire the role's bot. With an admin token the CLI SHALL revoke the bot's live tokens and
+disable the bot (the server's delete; the account and its posts stay) and clean the local state: the token file removed,
+the role removed from the connection's `SESSIONS`, the bridge restarted. Without an admin token the CLI SHALL send a
+`bot-delete` request of the admin plugin (admin spec) and say that after the press `aimost bot rm <role> --forget` does
+the local cleanup; `--forget` SHALL clean the local state without touching the chat and SHALL be safe to run twice. An
+already disabled bot SHALL count as retired (the command succeeds, local state is cleaned). The role's inbox, wake list,
+owned channels and the bot's posts SHALL stay. A name taken by a person's account (exit code 4) and a bot owned by
+someone else (exit code 7) MUST NOT be retired silently.
+
+#### Scenario: retire with an admin token
+- **WHEN** the owner runs `aimost bot rm deploy` and holds an admin token
+- **THEN** the bot @owner-deploy is disabled with its tokens revoked, the token file is gone, `deploy` is no longer in
+  `SESSIONS`; a second run succeeds too and says the bot is already retired (if the chat stops listing the name entirely,
+  the run is a local no-op)
+NEW. Test: `tests/test_botadmin.py` (Rm), `tests/test_botadmin.py` (Real, on the disposable Mattermost)
+
+#### Scenario: retire through the admin plugin
+- **WHEN** the owner runs `aimost bot rm deploy` without an admin token
+- **THEN** a `bot-delete` request in the admin log channel and the hint to run `aimost bot rm deploy --forget` after the
+  press; `--forget` removes the token file and the `SESSIONS` line
+NEW. Test: `tests/test_admin.py` (Requester.test_bot_rm_asks)
+
+### Requirement: A session waiting for a permission is visible to the owner
+A session stopped on a permission prompt SHALL be shown as a separate state ✋, and after 120 s — with one direct message
+to the owner (repeated at most every 30 minutes). The notice SHALL name the reason the bridge itself knows, most
+specific first: an unconsumed `aimost confirm` record of the role within its TTL — the notice names **that action** as
+what waits for the owner's approval; failing that, a current turn started by another session's message or by an inbox
+wake-up — the notice says it waits **on a message from another session** (naming the sender when the transcript says
+it); failing that the CLI's own report — with `permission` in it the transcript's last tool call may be added as a
+detail, otherwise the report's text; failing all, "a person". The transcript's last tool call MUST NOT be presented as
+the reason when the bridge holds something more specific, and the hint line SHALL point where that reason is answered
+(the chat for a confirmation, the session's inbox for a message). A waiting session MUST NOT be shown as "not running";
+the notice MUST NOT go to a shared channel.
+
+#### Scenario: the session stopped on a prompt
+- **WHEN** the session waits for a permission for more than 120 seconds
+- **THEN** the owner gets one direct message; the same wait is not reported again
+Test: `tests/test_activity.py`
+
+#### Scenario: a confirmation is what waits
+- **WHEN** the session has an unconsumed confirmation of the action "merge repo!9" and waits, and its transcript's
+  last tool call is "Bash: check the schedule"
+- **THEN** the notice says it waits for the owner's approval of `merge repo!9`, does not mention "check the schedule",
+  and points to the chat for the buttons
+NEW. Test: `tests/test_activity.py` (Real.test_waiting_notify_names_the_bridge_reason)
+
+#### Scenario: a message of another session is what waits
+- **WHEN** the session's current turn was started by a message of another session, the bridge holds no confirmation of
+  it, and the CLI reports "permission"
+- **THEN** the notice says it waits on a message from another session and names the sender; the last tool call is not
+  blamed
+NEW. Test: `tests/test_activity.py` (Real.test_waiting_notify_names_the_bridge_reason)
+
+### Requirement: A retire names the owner's own copies
+A retire executed where the owner's local state is not (on the chat server host, in the edge container) cleans nothing
+there. When `aimost bot rm <role>` retires the bot and finds nothing to clean locally (no token file, the role not in
+`SESSIONS`), its result SHALL name the trap: the owner's machine keeps its own token file and `SESSIONS` line, and says
+how to remove them there (`aimost bot rm <role> --forget`). When the local state was cleaned, the result stays as is.
+
+#### Scenario: retired from the edge host
+- **WHEN** an operator with an admin token runs `aimost bot rm deploy` on a machine that has no local state for the role
+- **THEN** the bot is retired on the chat and the result adds that the owner's own copies may remain and `--forget` on
+  the owner's machine removes them
+NEW. Test: `tests/test_botadmin.py` (Rm)
