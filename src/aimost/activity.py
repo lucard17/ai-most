@@ -29,6 +29,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -389,6 +390,53 @@ def status_sync(agents: List[dict]) -> None:
 
 
 # ── a session waiting for a person ─────────────────────────────────────────────────────────────────────────────────────
+def _transcript(session_id: str) -> str:
+    for f in connections._claude_root().glob(f"projects/*/{session_id}.jsonl"):
+        return str(f)
+    return ""
+
+
+def _pending_confirmation(name: str, now: float) -> str:
+    """The action of the role's newest confirmation the owner has not pressed (within its TTL), or ""."""
+    from . import confirm, inbox   # both reach back into activity — imported on use
+    best, at = "", 0.0
+    try:
+        files = list((paths.marks_dir() / inbox.valid_name(name)).glob("*.json"))
+    except OSError:
+        return ""
+    for f in files:
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8") or "{}")
+        except (OSError, ValueError):
+            continue
+        t = float(rec.get("at") or 0)
+        if rec.get("used") is False and now - t <= confirm.TTL_S and t >= at and rec.get("action"):
+            best, at = rec["action"], t
+    return best
+
+
+def waiting_reason(name: str, sid: str, waiting_for: str, now: Optional[float] = None) -> "tuple[str, str, str]":
+    """(phrase, detail, hint) of a waiting session: "is waiting <phrase> <age> — <detail>\\n<hint>" — what the bridge
+    itself holds first, the transcript second. Naming the transcript's last command was the wrong reason whenever a
+    held message or an unpressed confirmation was the wait."""
+    now = now if now is not None else time.time()
+    act = _pending_confirmation(name, now)
+    if act:
+        return f"for your approval of `{act}`", "", "The buttons to press are in the chat."
+    from . import turn_origin
+    tp = _transcript(sid)
+    if tp:
+        recs = turn_origin.tail(tp)
+        i = turn_origin.turn_start(recs)
+        if i is not None and turn_origin.classify(recs[i]) in ("peer", "wake"):
+            m = re.search(r'from-name="([^"]+)"', turn_origin._text(recs[i]))
+            return ("on a message from another session" + (f" (@{m.group(1)})" if m else ""), "",
+                    "The message waits in the session's inbox.")
+    if "permission" in waiting_for:
+        return "for permission", last_action(sid), f"To answer: `claude agents` → {name}"
+    return f"for {waiting_for or 'a person'}", "", f"To answer: `claude agents` → {name}"
+
+
 def last_action(session_id: str) -> str:
     """What the session wants to do: the description (or start of the command) of the last tool call in its transcript."""
     for f in connections._claude_root().glob(f"projects/*/{session_id}.jsonl"):
@@ -442,10 +490,9 @@ def waiting_notify(agents: List[dict], now: Optional[float] = None) -> None:
         if not tok:
             log(f"{name}: waiting, but no bot (neither its own nor WAIT_NOTIFY_AS in {c['NAME']})")
             continue
-        w = a.get("waitingFor") or "a person"
-        what = last_action(sid)
-        text = (f"✋ **{name}** is waiting for {'permission' if 'permission' in w else w} {mins(now - e['since'])}"
-                + (f" — `{what}`" if what else "") + f"\nTo answer: `claude agents` → {name}")
+        phrase, detail, hint = waiting_reason(name, sid, a.get("waitingFor") or "", now)
+        text = (f"✋ **{name}** is waiting {phrase} {mins(now - e['since'])}"
+                + (f" — `{detail}`" if detail else "") + f"\n{hint}")
         try:
             _dm_owner(c, tok, text)
             e["told"] = now

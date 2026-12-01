@@ -12,7 +12,7 @@ from unittest import mock
 from helpers import IsolatedTest
 from itenv import IT, requires_mattermost
 
-from aimost import activity, connections, heartbeat, hours, paths
+from aimost import activity, confirm, connections, heartbeat, hours, paths
 from aimost import mattermost as mm
 
 ENV = ("AIMOST_ACTIVITY_SYNC", "AIMOST_PROGRESS_AFTER_S", "AIMOST_PROGRESS_EVERY_S", "AIMOST_ACTIVITY_DIR")
@@ -277,6 +277,43 @@ class Real(IsolatedTest):
         self.assertIn(f"**{self.role}** is waiting for permission 2 min 10 s", posts[0])
         activity.waiting_notify([], now=t0 + 500)
         self.assertEqual(json.loads((activity.activity_dir() / "waiting.json").read_text()), {})
+
+    def transcript(self, sid, peer=""):
+        """A transcript whose turn started from a peer's message, then a tool call ran (the reason the notice must not
+        blame on the bridge knowing better)."""
+        p = Path.home() / ".claude" / "projects" / "proj" / f"{sid}.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        t = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+        start = {"type": "user", "timestamp": t, "origin": {"kind": "peer" if peer else "human"}, "message": {
+            "content": f'<cross-session-message from="uds:x" from-name="{peer}">hello</cross-session-message>'
+            if peer else "do the work"}}
+        call = {"type": "assistant", "timestamp": t, "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {"description": "check the schedule"}}]}}
+        p.write_text(json.dumps(start) + "\n" + json.dumps(call) + "\n")
+
+    def test_waiting_notify_names_the_bridge_reason(self):
+        sid = "s-" + self.role
+        agents = [{"sessionId": sid, "name": self.role, "status": "waiting", "waitingFor": "permission"}]
+        now = time.time()
+        self.transcript(sid, peer="review-bot")
+        # a confirmation the owner has not pressed is the reason, not the transcript's last command
+        confirm.save(self.role, {"id": "cafe1234", "action": "merge repo!9", "details": "d", "by": "owner",
+                                 "at": now, "used": False})
+        activity.waiting_notify(agents, now=now)
+        activity.waiting_notify(agents, now=now + 130)
+        posts = self.dm_posts()
+        self.assertEqual(len(posts), 1, posts)
+        self.assertIn(f"**{self.role}** is waiting for your approval of `merge repo!9`", posts[0])
+        self.assertNotIn("check the schedule", posts[0])
+        self.assertIn("chat", posts[0].splitlines()[-1])
+        # without the confirmation the turn's origin names the reason: the message of another session
+        for f in (paths.marks_dir() / self.role).glob("*.json"):
+            confirm.spend(self.role, json.loads(f.read_text())["id"])
+        activity.waiting_notify(agents, now=now + 2000)   # past the repeat window
+        posts = self.dm_posts()
+        self.assertEqual(len(posts), 2, posts)            # newest first
+        self.assertIn("is waiting on a message from another session (@review-bot)", posts[0])
+        self.assertNotIn("check the schedule", posts[0])
 
     def dm_posts(self):
         r = self.owner("GET", f"/channels/{self.dm}/posts")
