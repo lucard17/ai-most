@@ -104,3 +104,7 @@ result post>` within 24 h undoes reversible steps; irreversible actions (`ADMIN_
 * `aimost bot add` derives the bot name as `<connection OWNER>-<role>` by default (`--prefix`, `--shared` to change).
 * Disabling `EnableUserAccessTokens` revokes the edge's PAT (bot tokens survive) — the edge dies with `401`.
 * The admin button post lives 15 minutes; after that press nothing — make a fresh request.
+* A retire executed on the chat server host revokes the tokens there but leaves the role's token file and `SESSIONS`
+  line on every machine that has its own copy — the owner's bridge then carries a dead token. The bridge warns and
+  skips such a role instead of refusing to start the whole connection (an outage on 01.12 started exactly this way);
+  the leftover still needs `aimost bot rm <role> --forget` on the owner's machine.

@@ -221,13 +221,16 @@ def rm(conn: Connection, api: Api, role: str, shared: bool = False, prefix: str 
     owner_login = conn.get("OWNER", "")
     if not owner_login:
         raise Refused(2, f"connection {conn['NAME']} has no OWNER — cannot tell whose bot @{name} is")
+    flags = (" --shared" if shared else "") + (f" --prefix {prefix}" if prefix else "")
+
     u = _get(api, f"/users/username/{name}")
     if not u:
         # the chat does not list this name — nothing to retire; the local state is still cleaned
         removed, unadmitted = forget(conn, role)
-        return (f"{role} → @{name}: the bot is not in the chat (retired or never was), " +
-                ("token file removed" if removed else "no token file") + ", " +
-                ("left SESSIONS" if unadmitted else "not in SESSIONS"))
+        out = (f"{role} → @{name}: the bot is not in the chat (retired or never was), " +
+               ("token file removed" if removed else "no token file") + ", " +
+               ("left SESSIONS" if unadmitted else "not in SESSIONS"))
+        return out + _local_copies_note(role, flags, removed, unadmitted)
     if not u.get("is_bot"):
         raise Refused(4, f"@{name} is a person's account — a person is never retired here")
     me = api("GET", "/users/me") or {}
@@ -248,10 +251,21 @@ def rm(conn: Connection, api: Api, role: str, shared: bool = False, prefix: str 
         if not (api("GET", f"/bots/{u['id']}?include_deleted=true") or {}).get("delete_at"):
             raise Refused(3, "the chat did not disable the bot")
     removed, unadmitted = forget(conn, role)
-    return (f"{role} → @{name}: " + ("already retired" if retired else "retired") +
-            f" ({len(toks)} token(s) revoked; the account and its posts stay), " +
-            ("token file removed" if removed else "no token file") + ", " +
-            ("left SESSIONS" if unadmitted else "not in SESSIONS"))
+    out = (f"{role} → @{name}: " + ("already retired" if retired else "retired") +
+           f" ({len(toks)} token(s) revoked; the account and its posts stay), " +
+           ("token file removed" if removed else "no token file") + ", " +
+           ("left SESSIONS" if unadmitted else "not in SESSIONS"))
+    return out + _local_copies_note(role, flags, removed, unadmitted)
+
+
+def _local_copies_note(role: str, flags: str, removed: bool, unadmitted: bool) -> str:
+    """A retire run where the owner's files are not (the chat server host, the edge container) cleaned nothing there:
+    name the copies that stay behind — a revoked token file left on the owner's machine makes their bridge warn and
+    skip the role (the 01.12 outage)."""
+    if removed or unadmitted:
+        return ""
+    return (f" — nothing to clean on this machine; the owner's own copies stay on it: token file and SESSIONS line. "
+            f"Remove them there: `aimost bot rm {role}{flags} --forget`")
 
 
 def _reason(e: HTTPError) -> str:

@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import types
 import threading
 import time
 import unittest
+import urllib.error
 import uuid
+from contextlib import redirect_stderr
 from datetime import datetime
+from unittest import mock
 
 from helpers import IsolatedTest
 from itenv import IT, requires_mattermost
 
-from aimost import askstore, commands, heartbeat, hours, inbox, link, paths
+from aimost import askstore, commands, heartbeat, hours, inbox, link, linkctx, paths
 from aimost import mattermost as mm
 
 
@@ -206,6 +210,100 @@ class Restart(IsolatedTest):
         r = self.aimost("link", "once")
         self.assertEqual(r.returncode, 2)
         self.assertIn("a.routes:2:", r.stderr)
+
+
+class DeadToken(IsolatedTest):
+    """A revoked token file of one role must cost that role only (delivery spec:
+    "A dead role token skips the role, not the connection")."""
+
+    def setUp(self):
+        super().setUp()
+        linkctx._ctx.clear()
+        self.addCleanup(linkctx._ctx.clear)
+
+    def conn(self):
+        cfg = self.tmp / "config"
+        (cfg / "connections").mkdir(parents=True, exist_ok=True)
+        (cfg / "connections" / "t.env").write_text("URL=http://srv\nOWNER=own\nSESSIONS=alpha,beta\n")
+        d = cfg / "bots" / "t"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "alpha").write_text("live")
+        (d / "beta").write_text("revoked")
+        return {"NAME": "t", "URL": "http://srv", "OWNER": "own", "SESSIONS": "alpha,beta"}
+
+    def patch_server(self, refuse=None, fail=None):
+        """refuse: token → 401/403; fail: token → URLError. Returns the call log."""
+        calls = []
+
+        def api(c, method, path, body=None, token=None):
+            calls.append((path, token))
+            if path == "/users/me" and token in (refuse or {}):
+                raise mm.HTTPError(path, refuse[token], "gone", {}, io.BytesIO(b"{}"))
+            if token in (fail or {}):
+                raise urllib.error.URLError("server down")
+            if path == "/users/username/own":
+                return {"id": "OWN"}
+            return {"id": "ID-" + (token or "?"), "username": "bot-" + (token or "?")}
+
+        p = mock.patch.object(mm, "api", api)
+        p.start()
+        self.addCleanup(p.stop)
+        return calls
+
+    def test_dead_token_skips_the_role_only(self):
+        self.patch_server(refuse={"revoked": 401})
+        err = io.StringIO()
+        with redirect_stderr(err):
+            c = linkctx.Ctx(self.conn())
+        self.assertEqual(sorted(c.bots), ["alpha"], "the live role is up")
+        self.assertEqual(list(c.dead), ["beta"])
+        self.assertEqual(c.ids["alpha"], "ID-live")
+        self.assertEqual(c.owner, "OWN")
+        self.assertIn("beta", err.getvalue())
+        self.assertIn("401", err.getvalue(), "the warning names the role and the reason")
+
+    def test_context_not_rebuilt_because_of_the_skipped_role(self):
+        calls = self.patch_server(refuse={"revoked": 401})
+        c = self.conn()
+        with redirect_stderr(io.StringIO()):
+            x1, x2 = linkctx.context(c), linkctx.context(c)
+        self.assertIs(x1, x2)
+        self.assertEqual(calls.count(("/users/me", "revoked")), 1, "the dead role is not re-probed every call")
+
+    def test_transient_failure_is_not_dead(self):
+        self.patch_server(fail={"revoked": True})
+        with self.assertRaises(urllib.error.URLError), redirect_stderr(io.StringIO()):
+            linkctx.Ctx(self.conn())
+
+    def test_all_dead_tokens_stay_in_the_retry_queue(self):
+        self.patch_server(refuse={"live": 401, "revoked": 403})
+        pending = {"t": self.conn()}
+        err = io.StringIO()
+        with redirect_stderr(err):
+            out = link.connect(pending)
+        self.assertEqual(out, [])
+        self.assertIn("t", pending, "kept for a retry: fixing the file recovers the bridge without a service restart")
+        self.assertIn("beta", err.getvalue(), "the retry reason names the refused roles")
+
+    def test_one_failing_bot_does_not_cost_the_others_the_pass(self):
+        x = fake_link()
+        x.bots, x.ids, x.handle = {"alpha": "live", "beta": "dead"}, {"alpha": "A", "beta": "B"}, \
+            {"alpha": "h-a", "beta": "h-b"}
+        x.unrouted, x.unrouted_path, x.delivered, x.delivered_path = {}, self.tmp / "u.json", {}, self.tmp / "d.json"
+        x.full_end, x.beat_at = 0.0, 0.0
+
+        def api(method, path, body=None, who=None):
+            if who == "beta":
+                raise mm.HTTPError(path, 401, "dead", {}, io.BytesIO(b"{}"))
+            return []
+
+        x.api = api
+        err = io.StringIO()
+        with redirect_stderr(err):
+            x.once()        # the old code raises here: the whole pass, and the retry loop, die on the first bad bot
+        self.assertGreater(x.full_end, 0.0, "the pass completed despite the failed bot")
+        self.assertTrue((link.state_dir() / "t.alpha.json").is_file(), "the live bot was passed")
+        self.assertIn("beta", err.getvalue())
 
 
 # ── against the real server ────────────────────────────────────────────────────────────────────────────────────────────
@@ -404,6 +502,19 @@ class Real(IsolatedTest):
         self.post(dm, "reply", root=plain["id"])
         x.once()
         self.assertEqual(len(self.events("probe")), 1, "a root without the relay mark is not a session's thread")
+
+    def test_dead_token_file_skips_the_role_not_the_bridge(self):
+        """A retired bot's token file left behind (the 01.12 outage): the bridge must still come up and deliver."""
+        (self.tmp / "config" / "bots" / "it" / "beta").write_text("revoked-" + uuid.uuid4().hex)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            x = self.start()        # old code: Link() raises here, the whole connection never comes up
+        self.assertNotIn("beta", x.bots)
+        self.assertIn("beta", err.getvalue(), "the bridge said which role it skipped")
+        p = self.post(self.dm("alpha"), "deploy please")
+        m = self.post(self.ch, f"@{self.handle['alpha']} still working?", token=IT["AIMOST_IT_TOKEN_COLLEAGUE"])
+        x.once()
+        self.assertEqual(sorted(e["post"] for e in self.events("alpha")), sorted([p["id"], m["id"]]))
 
     def test_heartbeat(self):
         x = self.start()

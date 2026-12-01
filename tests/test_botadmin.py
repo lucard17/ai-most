@@ -238,6 +238,13 @@ class Rm(IsolatedTest):
         self.assertIn("already retired", out)
         self.assertEqual(self.env_file.read_text().splitlines()[3], "SESSIONS=x", "the second run changes nothing")
 
+    def test_retire_from_afar_names_the_owner_copies(self):
+        """A retire run where the owner's files are not must say so (status spec: "A retire names the owner's own copies")."""
+        botadmin.forget(self.conn, "deploy")      # this machine holds no state for the role — like the edge host
+        out = botadmin.rm(self.conn, self.chat(), "deploy")
+        self.assertIn("retired", out)
+        self.assertIn("--forget", out, "the result names the local cleanup the owner must still do")
+
     def test_missing_bot_is_a_noop(self):
         out = botadmin.rm(self.conn, self.chat(exists=False), "deploy")
         self.assertIn("not in the chat (retired or never was)", out)

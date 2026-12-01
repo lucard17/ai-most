@@ -669,7 +669,11 @@ class Link:
         for who in self.bots:
             if only is not None and who not in only:
                 continue
-            self.pass_bot(who)
+            try:
+                self.pass_bot(who)
+            except Exception as e:
+                # one bot's failure costs that bot this pass only — the others, the warnings and the heartbeat run
+                log(f"[{self.name}] {who}: pass failed: {type(e).__name__}: {e} — retrying on the next pass")
         if only is None:
             self.full_end = time.time()
         self.warn_unrouted()
@@ -883,11 +887,19 @@ def connect(pending: Dict[str, Connection]) -> List[Link]:
     for name, c in list(pending.items()):
         try:
             x = Link(c)
-            del pending[name]
             if x.bots:
+                del pending[name]
                 out.append(x)
+                if x.ctx.dead:
+                    log(f"[{name}] roles with refused tokens are skipped: "
+                        + ", ".join(f"{r} ({d})" for r, d in x.ctx.dead.items()))
                 log(f"connection {name} ({c.get('URL')}): {', '.join(x.bots)}")
+            elif x.ctx.dead:
+                log(f"[{name}] every role token here is refused ("
+                    + ", ".join(f"{r}: {d}" for r, d in x.ctx.dead.items())
+                    + f") — retry in {RETRY_S:g} s; retired bots' leftovers go with `aimost bot rm <role> --forget`")
             else:
+                del pending[name]
                 log(f"[{name}] no role bots — skipped")
         except SystemExit as e:
             del pending[name]
