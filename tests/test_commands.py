@@ -356,3 +356,36 @@ class Mode(IsolatedTest):
         out = self.run_mode("cli", agents=[{"name": "workbench", "kind": "background", "status": "idle"}])
         self.assertIn("refused", out)
         self.assertNotEqual(inbox.mode_of("workbench")[1][:5], "label")
+
+
+class Register(Base):
+    """``aimost commands register --create`` hands the operator the one value the edge cannot derive: the server's
+    own token of the admin command (EDGE_ADMIN_CMD_TOKEN)."""
+
+    def test_create_prints_the_admin_command_token(self):
+        import contextlib
+        import io
+        import os
+        from unittest import mock
+
+        from aimost import cli_commands
+        calls = []
+
+        def api(conn, method, path, body=None, token=None):
+            calls.append((method, path, body))
+            if method == "GET" and path.startswith("/teams/name/"):
+                return {"id": "T"}
+            if method == "GET" and path.startswith("/commands?"):
+                return []
+            if method == "POST" and path == "/commands":
+                return {"id": "C" * 26, "token": "tok" + "x" * 23}
+            raise AssertionError(path)
+        env = {"AIMOST_MM_TOKEN": "adm", "AIMOST_MM_URL": "http://x", "EDGE_SLASH_SECRET": "s",
+               "EDGE_PUBLIC": "e:1", "AIMOST_ADMIN_COMMAND": "unfollow"}
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch.object(cli_commands.mattermost, "api", api), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli_commands.main(["register", "--team", "t", "--create"]), 0)
+        text = out.getvalue()
+        self.assertIn("created /unfollow", text)
+        self.assertIn("EDGE_ADMIN_CMD_TOKEN=tok" + "x" * 23, text)
+        self.assertTrue(any(m == "POST" and p == "/commands" for m, p, _ in calls))
