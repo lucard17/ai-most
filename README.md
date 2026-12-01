@@ -63,6 +63,9 @@ Needs Python ≥ 3.8 (no dependencies), a Mattermost server, and a bot per agent
 3. **Set up.** `/ai-most:setup` in Claude Code, or `aimost setup`: directories, config templates, and the two background
    services — `aimost link` (chat → inboxes) and `aimost dispatch` (wakes idle sessions) — as systemd user units on Linux
    or launchd agents on macOS (`--no-services` to run them yourself). `aimost setup --check` tells what is missing.
+   Wakes reach an idle session as an inter-session message, so a role session must not gate inbound messages: set
+   `crossSessionInbound: accept` in its Claude Code settings (or run it in the dispatcher's permission mode class).
+   Otherwise Claude Code holds every wake for manual review, and the dispatch log says so when the wake "did not land".
 4. **Name the session** after its role (`/rename deployer` in Claude Code, `AIMOST_ROLE=deployer` elsewhere) and mention
    its bot in the chat.
 

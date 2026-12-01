@@ -217,7 +217,12 @@ def verify(box: inbox.Inbox) -> None:
         log(f"wake {box.name} — read within {age} s ({mode})")
         vf.unlink(missing_ok=True)
     elif age >= _env_f("AIMOST_WAKE_VERIFY_S", 300):
-        log(f"wake {box.name} — NOT read within {age} s ({mode}): the wake did not land")
+        # a message wake can also die silently in the receiver: Claude Code holds an inbound inter-session
+        # message for review when the sender's permission mode class differs (crossSessionInbound) — name it
+        hint = (" — a held inbound message? the receiver gates cross-session messages unless its settings "
+                "accept them (crossSessionInbound) or match the sender's permission mode"
+                if mode == "message" else "")
+        log(f"wake {box.name} — NOT read within {age} s ({mode}): the wake did not land{hint}")
         vf.unlink(missing_ok=True)
 
 

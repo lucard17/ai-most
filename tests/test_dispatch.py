@@ -84,6 +84,8 @@ class Wake(DispatchTest):
         self.assertIn("aimost dispatch → steward: 1 new in inbox — /inbox", self.calls())
         self.once(AIMOST_WAKE_VERIFY_S="0")
         self.assertIn("wake steward — NOT read within", self.dlog())
+        # a message wake that never lands is held by the platform's inbound review; the log must name it
+        self.assertIn("crossSessionInbound", self.dlog())
         self.box.put("two")
         self.once()
         self.box.unread(ack=True)
