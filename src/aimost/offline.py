@@ -111,10 +111,10 @@ class Watcher:
             posts = r.get("posts") or {}
             for pid in r.get("order") or []:                # newest first
                 p = posts.get(pid) or {}
-                if p.get("created_at", 0) < hb["seen"]:
+                if p.get("create_at", 0) < hb["seen"]:
                     break
-                if p.get("user_id") == uid or pid in replied or not p.get("created_at"):
-                    continue
+                if p.get("user_id") == uid or pid in replied or p.get("type") or not p.get("create_at"):
+                    continue                               # system messages address nobody
                 author = self._user(p.get("user_id") or "")
                 if not author or author.get("is_bot"):
                     continue                                 # bots and bridges are not people to answer
