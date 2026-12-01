@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 from fakes import SessionTest
 from helpers import SRC
@@ -70,6 +71,22 @@ class RoleName(HookTest):
         self.assertEqual(hooks.role_of(self.sid), self.ROLE)
         self.transcript(self.sid).write_text(json.dumps({"type": "custom-title", "customTitle": "z"}) + "\n")
         self.assertEqual(hooks.role_of(self.sid), "z")
+
+    def test_a_transcript_race_does_not_block_the_call(self):
+        # the review finding on #41: the read path must fail the way the write path does — decide on the cached name,
+        # never let an OSError reach the guard and block the tool call
+        self.assertEqual(hooks.role_of(self.sid), self.ROLE)              # fills the cache
+        self.append(self.sid, {"type": "user", "message": "x"})           # the next read will enter title_since
+        with mock.patch.object(hooks.inbox, "title_since", side_effect=OSError("rotated")):
+            self.assertEqual(hooks.role_of(self.sid), self.ROLE)
+
+    def test_a_killed_hook_leaves_no_temp_files(self):
+        cache = paths.inbox_dir() / ".names"
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / f"{self.sid}.999999.tmp").write_text("{}")               # orphaned by a hook killed mid-write
+        self.append(self.sid, {"type": "custom-title", "customTitle": "sweeper", "sessionId": self.sid})
+        self.assertEqual(hooks.role_of(self.sid), "sweeper")
+        self.assertEqual(sorted(p.name for p in cache.glob(f"{self.sid}.*.tmp")), [])
 
     def test_parallel_hooks_of_one_tool_call(self):
         # The PreToolUse hooks of one tool call run at the same time, and each of them updates the name cache. With one

@@ -78,7 +78,10 @@ def role_of(sid: str) -> Optional[str]:
     if size < off:
         name, off = None, 0
     if size > off:
-        title, off = inbox.title_since(path, off)
+        try:
+            title, off = inbox.title_since(path, off)
+        except OSError:
+            return name       # the transcript rotated mid-read: the guard decides on the cached name, the call passes
         name = title or name
         if name and paths.inbox_dir().is_dir():
             # The hooks of one tool call run in parallel: each writes its own temporary file, the last rename wins.
@@ -93,6 +96,13 @@ def role_of(sid: str) -> Optional[str]:
                     tmp.unlink()
                 except OSError:
                     pass
+            else:
+                # a hook killed between write and replace left its tmp forever — nobody else names or sweeps it
+                for stale in cache.parent.glob(f"{cache.name}.*.tmp"):
+                    try:
+                        stale.unlink()
+                    except OSError:
+                        pass
     return name
 
 
