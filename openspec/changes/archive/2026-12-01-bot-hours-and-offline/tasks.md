@@ -9,4 +9,4 @@
 - [x] 2.1 watcher: stale bots → status ⚫ / 🌙; tests
 - [x] 2.2 ephemeral answer, one per post; tests; integration on the disposable Mattermost
 ## 3. Docs
-- [ ] 3.1 README, connection.env.example (`HOURS`), specs merged on archive
+- [x] 3.1 README, connection.env.example (`HOURS`), specs merged on archive
