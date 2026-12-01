@@ -124,7 +124,10 @@ is this service's name):
     image: aimost-edge:local
     build: { dockerfile_inline: |
         FROM python:3.12-slim
-        RUN pip install --no-cache-dir "git+https://github.com/lucard17/ai-most@v0.1.15" }   # pin the tag = the bridge's line
+        # git is not in the slim/alpine images and pip needs it for git+https (hit while deploying 02.12)
+        RUN apt-get update && apt-get install -y --no-install-recommends git \
+            && rm -rf /var/lib/apt/lists/* \
+            && pip install --no-cache-dir "git+https://github.com/lucard17/ai-most@v0.1.16" }   # pin the tag = the bridge's line
     command: ["python", "-m", "aimost", "edge", "serve"]
     env_file: [/etc/aimost-edge/edge.env]
     volumes: [edge-data:/edge-data]
