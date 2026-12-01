@@ -169,6 +169,91 @@ class Flow(World):
         self.assertEqual(self.journal()[-1]["result"], "error")
 
 
+class DeletionRefusal(World):
+    """The server may have ServiceSettings.EnableAPIPostDeletion off: every permanent delete then answers 501."""
+
+    def with_config(self, enabled, delete_fails=None):
+        real = self.c.__call__
+        delete_fails = (enabled is False) if delete_fails is None else delete_fails
+
+        def call(method, path, body=None):
+            if method == "GET" and path == "/config":
+                ss = {"SiteURL": "https://chat.test"}
+                if enabled is not None:
+                    ss["EnableAPIPostDeletion"] = enabled
+                return {"ServiceSettings": ss}
+            if delete_fails and method == "DELETE" and "permanent=true" in path:
+                raise self.http_error(path, 501, {"id": "api.post.delete_post.not_enabled.app_error",
+                                                  "message": "Permanent post deletion is disabled."})
+            return real(method, path, body)
+        self.e._call = call
+
+    @staticmethod
+    def http_error(path, code, body):
+        import io
+        import urllib.error
+        return urllib.error.HTTPError(path, code, "x", {}, io.BytesIO(json.dumps(body).encode()))
+
+    def test_dry_run_refuses_when_deletion_is_off(self):
+        p = self.c.post(self.pub, self.bob, "x")
+        self.with_config(False)
+        _, out = self.ask("posts-delete", {"post_ids": [p]})
+        self.assertIn("EnableAPIPostDeletion", out)
+        self.assertIn("refused", out)
+        self.assertNotIn("dry run ready", out)
+        self.assertIn(p, self.c.posts)
+
+    def test_system_messages_dry_run_refuses_when_deletion_is_off(self):
+        self.c.post(self.pub, self.bob, "joined", type_="system_join_channel")
+        self.with_config(False)
+        _, out = self.ask("system-messages-delete", {"team": "t", "channel": "town", "since": 0, "until": 2 ** 50,
+                                                     "types": ["system_join_channel"]})
+        self.assertIn("EnableAPIPostDeletion", out)
+
+    def test_dry_run_passes_when_deletion_is_on(self):
+        p = self.c.post(self.pub, self.bob, "x")
+        self.with_config(True)
+        _, out = self.ask("posts-delete", {"post_ids": [p]})
+        self.assertIn("dry run ready", out)
+        self.assertNotIn("could not check", self.confirm_post()["message"])
+
+    def test_dry_run_says_so_when_config_cannot_be_read(self):
+        p = self.c.post(self.pub, self.bob, "x")
+        self.c.config_forbidden = True
+        _, out = self.ask("posts-delete", {"post_ids": [p]})
+        self.assertIn("dry run ready", out, "prior behaviour kept")
+        self.assertIn("could not check", self.confirm_post()["message"])
+
+    def test_result_and_log_carry_the_first_api_error(self):
+        p = self.c.post(self.pub, self.bob, "x")
+        self.with_config(True, delete_fails=True)      # the server says "on" yet answers 501 (e.g. a proxy or a stale config)
+        self.ask("posts-delete", {"post_ids": [p]})
+        r = self.press()
+        msg = r["update"]["message"]
+        self.assertIn("partial 0 of 1", msg)
+        self.assertIn("api.post.delete_post.not_enabled.app_error", msg)
+        self.assertIn("501", msg)
+        self.assertTrue(any("api.post.delete_post.not_enabled.app_error" in l for l in self.lines), self.lines)
+        self.assertIn(p, self.c.posts)
+
+    def test_non_json_error_body_falls_back_to_the_code(self):
+        import io
+        import urllib.error
+        p = self.c.post(self.pub, self.bob, "x")
+        self.ask("posts-delete", {"post_ids": [p]})
+        real = self.c.__call__
+
+        def call(method, path, body=None):
+            if method == "DELETE" and "permanent=true" in path:
+                raise urllib.error.HTTPError(path, 502, "x", {}, io.BytesIO(b"<html>bad gateway</html>"))
+            return real(method, path, body)
+        self.e._call = call
+        msg = self.press()["update"]["message"]
+        self.assertIn("partial 0 of 1", msg)
+        self.assertIn("first error: 502", msg)
+        self.assertNotIn("html", msg)
+
+
 class AnyPerson(World):
     """EDGE_ADMIN_ORIGINS with ``*`` (l17 30.11): any person asks for their own bot; the rest — the named admins."""
     def setUp(self):

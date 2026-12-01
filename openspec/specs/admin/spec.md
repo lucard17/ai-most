@@ -68,6 +68,13 @@ journal and the log channel. A rollback SHALL go the same way, within 24 h, once
 only what the edge added (a person's own categories and channels stay). A failure midway SHALL still record the result
 and the rollback data of what was done; without the `started` journal line nothing starts.
 
+A failed delete SHALL carry the first API error (status, error id, message; the status alone when the body is not JSON)
+into the `partial` line and the edge log. The dry run of a permanent delete SHALL be refused while
+`ServiceSettings.EnableAPIPostDeletion` is off (the server would answer 501 to every delete), and SHALL say so in the
+confirmation post when the setting could not be read.
+
+Test: `tests/test_admin.py` (DeletionRefusal)
+
 #### Scenario: delete 3 posts
 - **WHEN** a request to delete a root (with a reply) and another post, the confirmer presses
 - **THEN** the post says **irreversible** before the press; the copy of 3 posts is in the state; all 3 are gone; "done 3 of 3"

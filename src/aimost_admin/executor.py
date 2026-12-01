@@ -176,7 +176,7 @@ PATHS = [
     ("PUT", rf"/users/{_I}/teams/{_I}/channels/categories/{_I}", (), _CAT),
     ("DELETE", rf"/users/{_I}/teams/{_I}/channels/categories/{_I}", (), _CAT),
     ("POST", r"/users", (), _BOT), ("POST", rf"/users/{_I}/convert_to_bot", (), _BOT),
-    ("DELETE", rf"/users/{_I}", (), _BOT), ("GET", r"/config", (), _BOT),
+    ("DELETE", rf"/users/{_I}", (), _BOT), ("GET", r"/config", (), _BOT + IRREVERSIBLE),
     ("PUT", rf"/posts/{_I}/patch", (), None),
     ("GET", rf"/bots/{_I}", (), None), ("PUT", rf"/bots/{_I}", (), _BOT), ("POST", rf"/bots/{_I}/assign/{_I}", (), _BOT),
     ("POST", rf"/bots/{_I}/disable", (), _BOT + ("rollback:bot-enable",)), ("POST", rf"/teams/{_I}/members", (), _BOT),
@@ -210,6 +210,7 @@ class Admin:
         self.env = e
         self.state = e.get("EDGE_ADMIN_STATE", "/edge-data/admin")
         self.action: Optional[str] = None
+        self.first_error: Optional[str] = None      # the first API error of the last execute(): code, id, reason
 
     # Mattermost through the list
     def api(self, method: str, path: str, body=None):
@@ -217,6 +218,30 @@ class Admin:
             raise Refused(f"request {method} {path.split('?')[0]} is outside the list" +
                           (" (permanent=true — only for deleting posts)" if "permanent" in path else ""))
         return self.edge.api(method, path, body)
+
+    @staticmethod
+    def api_error(e: urllib.error.HTTPError) -> str:
+        """``<code> <error id>: <message>`` from a Mattermost error body; just the code when the body is not JSON."""
+        try:
+            b = json.loads(e.read() or b"null")
+        except Exception:
+            b = None
+        eid = b.get("id") if isinstance(b, dict) else None
+        if not isinstance(eid, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", eid):
+            return str(e.code)
+        msg = " ".join(str(b.get("message") or "").split())[:120]
+        return f"{e.code} {eid}" + (f": {msg}" if msg else "")
+
+    def _check_deletion_allowed(self) -> Optional[str]:
+        """Refuse a permanent delete the server would answer with 501; a note when the setting could not be read."""
+        try:
+            ok = ((self.api("GET", "/config") or {}).get("ServiceSettings") or {}).get("EnableAPIPostDeletion")
+        except Exception:
+            ok = None
+        if ok is False:
+            raise Refused("the server has ServiceSettings.EnableAPIPostDeletion off — every permanent delete would "
+                          "fail (501); turn it on in the server config first")
+        return None if ok is True else "could not check ServiceSettings.EnableAPIPostDeletion — the delete may fail (501)"
 
     def gone(self, method: str, path: str) -> bool:
         try:
@@ -350,6 +375,7 @@ class Admin:
         names: Dict[str, str] = {}
         me, log_ch = self.api("GET", "/users/me")["id"], self.log_channel()
         if action == "posts-delete":
+            note = self._check_deletion_allowed()
             posts, chans = {}, {}
             for pid in t["post_ids"]:
                 try:
@@ -379,8 +405,11 @@ class Admin:
             if files:
                 lines.append(f"**Attachments: {files} — their files are deleted without a copy** (the copy keeps the "
                              "posts' text and props)")
+            if note:
+                lines.append(f"⚠️ {note}")
             return {"lines": lines, "resolved": ids, "data": {"posts": [posts[i] for i in ids]}}
         if action == "system-messages-delete":
+            note = self._check_deletion_allowed()
             tid = self._team(t["team"])
             c = self._channel(tid, t["channel"])
             if c.get("type") not in ("O", "P"):
@@ -395,6 +424,8 @@ class Admin:
                 raise Refused("no system messages in the period")
             lines = [f"Delete permanently system messages of ~{c['name']}: {len(ids)}",
                      *[f"- {k}: {n}" for k, n in sorted(by.items())]]
+            if note:
+                lines.append(f"⚠️ {note}")
             return {"lines": lines, "resolved": ids, "data": {"posts": sorted(sel, key=lambda p: p["id"]), "channel": c["id"]}}
         if action == "sidebar-category":
             tid = self._team(t["team"])
@@ -583,6 +614,7 @@ class Admin:
     def execute(self, action, plan, undo):
         """→ (done, total). ``undo`` fills as it goes: after a failure midway the rollback knows what was done."""
         self.action = action
+        self.first_error = None
         d, done = plan["data"], 0
         if action in IRREVERSIBLE:
             for p in d["posts"]:
@@ -590,7 +622,9 @@ class Admin:
                     self.api("DELETE", f"/posts/{p['id']}?permanent=true")
                 except urllib.error.HTTPError as e:
                     if e.code != 404:
-                        self.edge.log(f"admin: DELETE {p['id']}: {e.code}")
+                        why = self.api_error(e)
+                        self.first_error = self.first_error or why
+                        self.edge.log(f"admin: DELETE {p['id']}: {why}")
                 if self.gone("GET", f"/posts/{p['id']}"):
                     done += 1
             return done, len(d["posts"])
@@ -867,7 +901,8 @@ class Admin:
                         self.edge.log(f"admin: rollback data not written ({type(e).__name__})")
             result = "error" if err else ("done" if done == total else "partial")
             line = (f"❌ failure midway ({err}) — see the copy" if err else
-                    f"✅ done {done} of {total}" if result == "done" else f"⚠️ partial {done} of {total}")
+                    f"✅ done {done} of {total}" if result == "done" else
+                    f"⚠️ partial {done} of {total}" + (f" — first error: {self.first_error}" if self.first_error else ""))
             msg = (own.get("message") or "") + f"\n\n{line} · pressed by @{by} · copy {bk}"
             props = {"attachments": [], CONFIRM: (own.get("props") or {}).get(CONFIRM),
                      RESULT: {"action": action, "request": req, "result": result, "done": done, "total": total,
