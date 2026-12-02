@@ -12,4 +12,5 @@ list only the subcommands the caller may use.
 #### Scenario: help for a person who is not an owner
 - **WHEN** a person without owner rights calls `/agent help`
 - **THEN** only subcommands open to `person` are listed
-Test: `test_commands.Registry`, `test_commands.RegisterCli`, `test_edge_it.RealEdge.test_slash_commands_through_mattermost`
+Test: `tests/test_commands.py` (Registry, RegisterCli), `tests/test_edge_it.py`
+(RealEdge.test_slash_commands_through_mattermost)

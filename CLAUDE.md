@@ -5,6 +5,8 @@ Port of the author's private chat bridge into a public MIT project. Where upstre
 
 **This repo will be public.** Everything here — code, docs, commit messages, tests — is written as for GitHub:
 - English only (code, docs, commits); dialogue with the maintainer in Russian.
+- Commits and PR titles follow Conventional Commits — `<type>(<scope>)!?: subject`, imperative, Latin (03.12, see
+  CONTRIBUTING); the maintainer's harness enforces it.
 - No company names, internal hostnames, channel names, people's logins, workspace paths or company-specific logic.
   Upstream may be read; copy only what passes this rule.
 - Nothing from the maintainer's other paid work.

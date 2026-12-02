@@ -14,5 +14,16 @@ context: |
     "NEW"     — behaviour not present upstream; needs a new test.
 
 rules:
+  proposal:
+    - 'proposal.md is titled, then ## Why, ## What changes, ## Impact (affected specs, code, tests). The title says
+      the change, not the feature area.'
+    - '"Out of scope" is optional and names only what a reader would otherwise mistake for a hole; no reasoning,
+      no history, no rejected alternatives (deferred ideas — docs/backlog.md).'
   tasks:
     - 'One tasks.md group = one unit of work; each group names a check command that fails on unfinished work.'
+    - 'A task line is done work or a named next step; nothing lives in tasks.md that does not appear in the spec
+      delta or the Impact list.'
+  delta:
+    - 'Every ### Requirement in a delta or in the canon carries a Test: (or Oracle:, or NEW for behaviour with no
+      test yet — closed at close-out) line naming the tests that keep it. tests/test_openspec_shape.py enforces the
+      shape on active changes and holds the canon at its current list.'

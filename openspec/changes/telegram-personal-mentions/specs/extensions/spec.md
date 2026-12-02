@@ -20,6 +20,8 @@ Pending deliveries SHALL survive edge restarts and respect temporary Telegram er
 - **THEN** the pending notification remains in the outbox until retry or expiry
 - **AND** an unlinked recipient or one who has lost access receives no pending notification
 
+Test: `tests/test_telegram_mentions.py` (TelegramMentions)
+
 ### Requirement: Half-configured mentions stop the edge at startup
 
 The edge SHALL refuse to start when personal mentions are configured halfway — any of the token, bot name or site is
@@ -31,4 +33,6 @@ so a deployment can stage the secret before enabling.
 
 - **WHEN** the edge environment has a mention token but no 32-character secret
 - **THEN** `edge serve` exits with a configuration error naming telegram mentions
-- **AND** the edge never serves `/telegram/mention` with a quiet 404 (`test_startup_refuses_half_configured_mentions`)
+- **AND** the edge never serves `/telegram/mention` with a quiet 404
+
+Test: `tests/test_telegram_mentions.py` (test_startup_refuses_half_configured_mentions)
