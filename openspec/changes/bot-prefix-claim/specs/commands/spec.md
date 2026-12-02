@@ -1,6 +1,6 @@
 ## ADDED Requirements
 
-### Requirement: A person claims a short prefix for their bot names
+### Requirement: A person claims a short bot prefix for their bot names
 `/bot prefix <short>` SHALL be an `edge` command callable by a `person` and registered by `aimost commands register`.
 Its only argument is a short token checked to be a legal first segment of a bot name; nothing else is settable. A
 valid call SHALL form the usual admin request (same card, origins, confirmers and window as a `bot-create`), naming
@@ -26,8 +26,8 @@ Test: `tests/test_commands.py` (BotPrefix)
 - **THEN** the claim proceeds like any first claim
 Test: `tests/test_commands.py` (BotPrefix)
 
-### Requirement: A claimed prefix replaces the login in future bot names
-When the caller of `/bot add` holds a confirmed prefix claim, the bot SHALL be named `<prefix>-<role>` — the prefix
+### Requirement: A claimed bot prefix replaces the login in future bot names
+When the caller of `/bot add` holds a confirmed bot prefix claim, the bot SHALL be named `<prefix>-<role>` — the prefix
 being the caller's latest confirmed claim — and the recording answer SHALL echo the full name the bot will get; with
 no claim the name stays `<caller login>-<role>`. A claim or a later re-claim MUST NOT change the name of any live
 bot, and no command of this change or any future one renames bots.
@@ -50,7 +50,7 @@ Test: `tests/test_commands.py` (BotPrefix, name resolution and holding)
 `/bot add` SHALL be an `edge` command callable by a `person` and registered by `aimost commands register`. Its
 arguments are a role name (validated by the bot-name rule) and a purpose text — nothing else; the created bot SHALL
 join no channel, and the creation notice SHALL carry the one-line how-to of adding it to a channel. The bot SHALL be
-named `<prefix>-<role>` when the caller holds a confirmed prefix claim (see the naming requirement above) and
+named `<prefix>-<role>` when the caller holds a confirmed bot prefix claim (see the naming requirement above) and
 `<caller login>-<role>` otherwise, with the caller as its [owner](../../../../docs/glossary.md#owner) — neither the
 name prefix nor the owner is settable
 by an argument. A valid call SHALL form the usual admin request (same card, origins, confirmers and window as any

@@ -9,7 +9,7 @@
       card; a freed prefix claimable by anyone; no rename path added anywhere.
 - [ ] Tests: BotPrefix (claim flow, foreign claim, freed prefix, name resolution, rebranding); the no-bridge chain
       in `tests/test_admin.py`; integration with a real slash callback and two people racing for one prefix.
-- [ ] Docs: README two lines under the bot section; `docs/glossary.md` gains the term `prefix`; the
+- [ ] Docs: README two lines under the bot section; `docs/glossary.md` gains the term `bot prefix`; the
       `bot-setup-commands` line in `docs/backlog.md` no longer names the prefix claim.
 - [ ] Rollout: `aimost commands register` on the deployed server; the maintainer claims one prefix and orders a bot
       under it as a live check. Announced together with `/bot add` (the chat-steward notice rule stands).

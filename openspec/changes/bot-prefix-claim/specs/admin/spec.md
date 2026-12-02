@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
-### Requirement: A prefix claim is a command-formed request bound in the journal
-A confirmed prefix claim SHALL be recorded in the edge journal with the claimant's user id, the token and the state
+### Requirement: A bot prefix claim is a command-formed request bound in the journal
+A confirmed bot prefix claim SHALL be recorded in the edge journal with the claimant's user id, the token and the state
 transitions (recorded, confirmed, claimed, refused), and it SHALL carry the caller's id from the command callback —
 never a client-declared field. The card for a claim SHALL name the claimant and the token, travel the same window,
 fingerprint and confirmer checks as any admin request, and every answer to the claimant on this path SHALL be posted

@@ -4,6 +4,11 @@ Backticks in this repo mark things that exist in code (commands, CLI names, API 
 plain prose and are defined here once; each entry points to the one canon file that owns its definition. A document
 links a term at its first occurrence and uses plain words after that.
 
+### bot prefix
+A short name token a person claims once, so the bots they order from then on are named `<prefix>-<role>` instead of
+`<login>-<role>`; it is held while they own a live bot carrying it, and it never renames a live bot.
+Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.md).
+
 ### bridge
 The owner's own process on the owner's machine; it talks to the chat server over outbound connections only, and it is
 the only place the owner's secrets live.
@@ -45,11 +50,6 @@ Defined in: [`openspec/specs/authority/spec.md`](../openspec/specs/authority/spe
 
 ### person
 A plain chat account — an addressee and a caller, with no machine of its own in the system.
-Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.md).
-
-### prefix
-A short name token a person claims once, so the bots they order from then on are named `<prefix>-<role>` instead of
-`<login>-<role>`; it is held while they own a live bot carrying it, and it never renames a live bot.
 Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.md).
 
 ### request card
