@@ -49,6 +49,12 @@ class Manifest(IsolatedTest):
         self.assertTrue(text.startswith("---\ndescription: "))
         self.assertIn("aimost bot add <role> --desc \"<what the agent does>\" --wait", text)
 
+    def test_inbox_command(self):
+        # the dispatcher's wake message ends with `/inbox` — the plugin must ship that word (first-run-bootstrap)
+        text = (ROOT / "commands" / "inbox.md").read_text()
+        self.assertTrue(text.startswith("---\ndescription: "))
+        self.assertIn("aimost inbox unread <role> --ack", text)
+
 
 class Wrapper(IsolatedTest):
     """The wrapper with a recording fake python: proves when Python is (not) started at all."""

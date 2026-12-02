@@ -4,8 +4,14 @@
                               services (systemd user units on Linux, launchd agents on macOS) — started once a bot
                               token exists; then the check
   aimost setup --check         per connection: URL and OWNER set, HOURS parses, at least one bot, every bot token
-                              answers (/users/me), OWNER exists on the server; the services are active.
-                              Exit 0 — all fine, 1 — something to fix (listed)
+                              answers (/users/me), OWNER exists on the server; the services are active; and the
+                              first-run chain: the plugin installed, enabled and at its newest cache version, the
+                              services running that cache's code, every role admitted and woken, the session
+                              settings accepting wakes (`crossSessionInbound`). Exit 0 — all fine, 1 — something to
+                              fix (each ✗ names the command)
+  aimost setup --fix           the idempotent half of what --check found: rewrite a lagging service unit to the
+                              plugin cache's code line and restart, add missing wake.list lines; Claude Code
+                              settings are never written — their residue prints as exact commands
   --no-services               neither install nor check services (run `aimost link serve` and `aimost dispatch serve`
                               yourself)
 
@@ -19,7 +25,7 @@ from __future__ import annotations
 import sys
 from typing import List
 
-from . import connections, hours, install, mattermost, paths
+from . import connections, firstrun, hours, install, mattermost, paths
 
 
 def check(out=print) -> int:
@@ -65,7 +71,7 @@ def main(argv: List[str]) -> int:
     if any(a in ("-h", "--help") for a in argv):
         print(__doc__)
         return 0
-    if any(a not in ("--check", "--no-services") for a in argv):
+    if any(a not in ("--check", "--fix", "--no-services") for a in argv):
         print(__doc__)
         return 2
     manager = install.service_manager("--no-services" in argv)
@@ -84,10 +90,15 @@ def main(argv: List[str]) -> int:
             install.install_launchd()
         else:
             print("! no services installed: run `aimost link serve` and `aimost dispatch serve` yourself")
+    if "--fix" in argv:
+        print("fix:")
+        firstrun.fix()
     print("check:")
     bad = check()
     if manager == "systemd":
         bad |= install.units_check()
+    print("first run:")
+    bad |= firstrun.check()
     return bad
 
 if __name__ == "__main__":

@@ -71,7 +71,10 @@ Needs Python ≥ 3.8 (no dependencies), a Mattermost server, and a bot per agent
    posts stay; the role keeps its inbox.
 3. **Set up.** `/ai-most:setup` in Claude Code, or `aimost setup`: directories, config templates, and the two background
    services — `aimost link` (chat → inboxes) and `aimost dispatch` (wakes idle sessions) — as systemd user units on Linux
-   or launchd agents on macOS (`--no-services` to run them yourself). `aimost setup --check` tells what is missing.
+   or launchd agents on macOS (`--no-services` to run them yourself). `aimost setup --check` walks the whole first run:
+   the plugin installed, enabled and current, the services running its code, your roles admitted and woken, the wake
+   gate in the session settings — every ✗ names the fixing command, and `aimost setup --fix` performs the idempotent
+   half. The plugin ships the `/inbox` command, so a woken session always has the word its wake message uses.
    Wakes reach an idle session as an inter-session message, so a role session must not gate inbound messages: set
    `crossSessionInbound: accept` in its Claude Code settings (or run it in the dispatcher's permission mode class).
    Otherwise Claude Code holds every wake for manual review, and the dispatch log says so when the wake "did not land".

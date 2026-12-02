@@ -99,9 +99,11 @@ def _services(kind: str) -> List[Tuple[str, str]]:
     return own + [(n, t) for n, t in SERVICES if n.endswith(ext) or (kind == "systemd" and n.endswith(".timer"))]
 
 
-def install_systemd(start: bool, out: Callable[[str], None] = print) -> List[str]:
-    """Render the user units; reload systemd; enable and (re)start the core ones when ``start``. Returns changed names."""
-    vals, changed = values(), []
+def install_systemd(start: bool, out: Callable[[str], None] = print,
+                    vals: Optional[Dict[str, str]] = None) -> List[str]:
+    """Render the user units; reload systemd; enable and (re)start the core ones when ``start``. Returns changed names.
+    ``vals`` overrides a rendered value — used by ``firstrun`` to point the units at the plugin cache code line."""
+    vals, changed = vals or values(), []
     for name, text in _services("systemd"):
         if write_if_changed(unit_dir() / name, render(text, vals)):
             out(f"+ {unit_dir() / name}")

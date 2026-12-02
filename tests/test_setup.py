@@ -1,234 +1,128 @@
-"""`aimost setup` — directories, templates, services (fake systemctl, temp dirs) and the connection check."""
+"""The first-run chain (first-run-bootstrap spec): --check names every gap with the command that fixes it, and
+--fix rewrites a lagging unit and completes wake.list — without ever writing the person's Claude Code settings."""
 
 from __future__ import annotations
 
+import json
 import os
-import plistlib
-import stat
-import sys
+import unittest
 
 from helpers import IsolatedTest
-from itenv import IT, requires_mattermost
 
-from aimost import install
+from aimost import firstrun, install
 
-SETUP_ENV = ("AIMOST_SERVICE_MANAGER", "AIMOST_SYSTEMCTL", "AIMOST_UNIT_DIR", "AIMOST_LAUNCHD_DIR")
+PLUGIN = "ai-most@ai-most"
+STALE = "0.9.8"
+CACHED = "0.9.9"
 
 
-class SetupTest(IsolatedTest):
-    """Never the machine's own systemd: no service manager unless a test brings a fake one."""
-
+class FirstRun(IsolatedTest):
     def setUp(self):
         super().setUp()
-        self._setup_env = {k: os.environ.get(k) for k in SETUP_ENV}
-        os.environ["AIMOST_SERVICE_MANAGER"] = "none"
-
-    def tearDown(self):
-        for k, v in self._setup_env.items():
-            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-        super().tearDown()
-
-
-class Offline(SetupTest):
-    def test_install_makes_private_dirs_and_reports_no_connection(self):
-        r = self.aimost("setup")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no connections", r.stdout)
-        for d in ("config", "config/connections", "config/bots", "state"):
-            self.assertEqual(stat.S_IMODE((self.tmp / d).stat().st_mode), 0o700, d)
-
-    def test_usage(self):
-        self.assertEqual(self.aimost("setup", "--nope").returncode, 2)
-
-    def test_missing_owner_and_bots(self):
-        (self.tmp / "config" / "connections").mkdir(parents=True)
-        (self.tmp / "config" / "connections" / "a.env").write_text("URL=http://127.0.0.1:9\n")
-        (self.tmp / "config" / "connections" / "b.env").write_text("URL=http://127.0.0.1:9\nOWNER=x\n")
-        r = self.aimost("setup", "--check")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("a: URL or OWNER missing", r.stdout)
-        self.assertIn("b: no bots", r.stdout)
-
-
-@requires_mattermost
-class Real(SetupTest):
-    def write(self, owner):
         cfg = self.tmp / "config"
-        (cfg / "connections").mkdir(parents=True, exist_ok=True)
-        (cfg / "bots" / "it").mkdir(parents=True, exist_ok=True)
-        (cfg / "connections" / "it.env").write_text(f"URL={IT['AIMOST_IT_URL']}\nOWNER={owner}\n")
-        (cfg / "bots" / "it" / "deployer").write_text(IT["AIMOST_IT_BOT_DEPLOYER"])
+        (cfg / "connections").mkdir(parents=True)
+        (cfg / "connections" / "w.env").write_text(f"URL=http://127.0.0.1:1\nTEAM=t\nOWNER=o\nSESSIONS=review\n")
+        bots = cfg / "bots" / "w"
+        bots.mkdir(parents=True)
+        (bots / "review").write_text("tok")
+        home = self.tmp / "claude"
+        cached = home / "plugins" / "cache" / "ai-most" / "ai-most" / CACHED
+        (cached / "src" / "aimost").mkdir(parents=True)
+        (cached / "src" / "aimost" / "__init__.py").write_text(f'__version__ = "{CACHED}"\n')
+        stale = home / "plugins" / "cache" / "ai-most" / "ai-most" / STALE
+        (stale / "src" / "aimost").mkdir(parents=True)
+        (stale / "src" / "aimost" / "__init__.py").write_text(f'__version__ = "{STALE}"\n')
+        (home / "plugins" / "installed_plugins.json").write_text(
+            json.dumps({"plugins": {PLUGIN: [{"installPath": str(cached)}]}}))
+        self.settings = home / "settings.json"
+        self.settings.write_text(json.dumps({"enabledPlugins": {PLUGIN: True}, "crossSessionInbound": "accept"}))
+        self.units = self.tmp / "units"
+        self.units.mkdir()
+        for k, v in (("AIMOST_CLAUDE_HOME", str(home)), ("AIMOST_CLAUDE_SETTINGS", str(self.settings)),
+                     ("AIMOST_UNIT_DIR", str(self.units)), ("AIMOST_SYSTEMCTL", "/bin/true"),
+                     ("AIMOST_WAKE_LIST", str(self.tmp / "wake.list")),
+                     ("AIMOST_SERVICE_MANAGER", "systemd")):
+            os.environ[k] = v
+        self.cached, self.stale = cached, stale
 
-    def test_all_fine(self):
-        self.write("owner")
-        r = self.aimost("setup", "--check")
-        self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn("✓ it: deployer → @deployer", r.stdout)
-        self.assertIn("✓ it: OWNER @owner exists", r.stdout)
+    def lines(self):
+        out = []
+        bad = firstrun.check(out=out.append)
+        return bad, out
 
-    def test_bad_token(self):
-        self.write("owner")
-        (self.tmp / "config" / "bots" / "it" / "broken").write_text("nope")
-        r = self.aimost("setup", "--check")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("✗ it: broken — token does not answer", r.stdout)
-        self.assertIn("✓ it: OWNER @owner exists", r.stdout, "checked with a token that works")
-
-    def test_unknown_owner(self):
-        self.write("nobody-here")
-        r = self.aimost("setup", "--check")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("✗ it: OWNER @nobody-here not found", r.stdout)
-
-
-FAKE_SYSTEMCTL = """#!/bin/sh
-echo "$*" >> "$(dirname "$0")/calls"
-case "$*" in *is-active*) grep -qx "${@: -1}" "$(dirname "$0")/active" 2>/dev/null || exit 3;; esac
-exit 0
-"""
-
-
-class Services(SetupTest):
-    def setUp(self):
-        super().setUp()
-        self.bin = self.tmp / "fakebin"
-        self.bin.mkdir()
-        sc = self.bin / "systemctl"
-        sc.write_text(FAKE_SYSTEMCTL.replace("#!/bin/sh", "#!/bin/bash"))
-        sc.chmod(0o755)
-        os.environ.update({"AIMOST_SERVICE_MANAGER": "systemd", "AIMOST_SYSTEMCTL": str(sc),
-                           "AIMOST_UNIT_DIR": str(self.tmp / "units")})
-
-    def calls(self):
-        try:
-            lines = (self.bin / "calls").read_text().splitlines()
-        except FileNotFoundError:
-            return []
-        (self.bin / "calls").unlink()
-        return lines
-
-    def add_bot(self):
-        d = self.tmp / "config" / "bots" / "it"
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "deployer").write_text("tok")
-
-    def test_units_rendered_not_started_without_bots(self):
-        r = self.aimost("setup")
-        self.assertIn("units installed but not started", r.stdout)
+    def test_clean_machine_passes(self):
         for u in install.CORE_UNITS:
-            text = (self.tmp / "units" / u).read_text()
-            self.assertNotIn("@", text)
-            self.assertIn(f"ExecStart={sys.executable} -m aimost ", text)
-            pp = text.split("PYTHONPATH=", 1)[1].splitlines()[0]
-            self.assertTrue(os.path.isfile(os.path.join(pp, "aimost", "__init__.py")), pp)
-        self.assertEqual(self.calls()[:1], ["--user daemon-reload"])
-        self.assertIn("✗ aimost-link.service not active", r.stdout)
+            (self.units / u).write_text(install.render(
+                (install.DATA / "systemd" / u).read_text(),
+                dict(install.values(), PYTHONPATH=str(self.cached / "src"))))
+        (self.tmp / "wake.list").write_text("review\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 0, out)
 
-    def test_started_with_a_bot_and_quiet_on_repeat(self):
-        self.add_bot()
-        self.aimost("setup")
-        c = self.calls()
-        self.assertIn("--user enable -q aimost-link.service aimost-dispatch.service", c)
-        self.assertIn("--user restart aimost-link.service", c)
-        self.assertIn("--user restart aimost-dispatch.service", c)
-        (self.bin / "active").write_text("aimost-link.service\naimost-dispatch.service\n")
-        before = (self.tmp / "units" / "aimost-link.service").stat().st_mtime_ns
-        r = self.aimost("setup")
-        self.assertNotIn("+ ", "".join(x for x in r.stdout.splitlines() if "units" in x))
-        self.assertEqual((self.tmp / "units" / "aimost-link.service").stat().st_mtime_ns, before)
-        self.assertFalse([x for x in self.calls() if "restart" in x], "a working bridge is not cut")
-        self.assertIn("✓ aimost-link.service active", r.stdout)
-        # a changed unit is rewritten and only that one restarted
-        (self.tmp / "units" / "aimost-dispatch.service").write_text("old")
-        self.aimost("setup")
-        self.assertEqual([x for x in self.calls() if "restart" in x], ["--user restart aimost-dispatch.service"])
-
-    def test_plugin_service_and_timer(self):
-        self.add_bot()
-        install.SERVICES.append(("aimost-extra.timer", "[Timer]\nOnUnitActiveSec=2min\n# @PYTHON@\n"))
-        try:
-            changed = install.install_systemd(start=True, out=lambda m: None)
-        finally:
-            install.SERVICES.clear()
-        self.assertIn("aimost-extra.timer", changed)
-        self.assertIn(sys.executable, (self.tmp / "units" / "aimost-extra.timer").read_text())
-        self.assertIn("--user enable --now -q aimost-extra.timer", self.calls())
-
-    def test_templates_once_never_over_yours(self):
-        self.aimost("setup")
-        cfg = self.tmp / "config"
-        for name in ("confirm-patterns", "confirm-deny", "private-patterns"):
-            self.assertEqual(stat.S_IMODE((cfg / name).stat().st_mode), 0o600, name)
-        self.assertIn("terraform", (cfg / "confirm-patterns").read_text())
-        (cfg / "private-patterns").write_text("mine\n")
-        r = self.aimost("setup")
-        self.assertEqual((cfg / "private-patterns").read_text(), "mine\n")
-        self.assertIn("! no connection: cp ", r.stdout)
-
-    def test_launchd(self):
-        os.environ.update({"AIMOST_SERVICE_MANAGER": "launchd", "AIMOST_LAUNCHD_DIR": str(self.tmp / "agents")})
-        r = self.aimost("setup")
-        self.assertIn("launchctl bootstrap gui/$(id -u)", r.stdout)
-        for n in ("link", "dispatch"):
-            d = plistlib.loads((self.tmp / "agents" / f"io.github.lucard17.aimost-{n}.plist").read_bytes())
-            self.assertEqual(d["ProgramArguments"], [sys.executable, "-m", "aimost", n, "serve"])
-            self.assertTrue(os.path.isdir(os.path.dirname(d["StandardErrorPath"])))
-        self.assertEqual(self.calls(), [], "launchd mode does not call systemctl")
-
-    def test_no_services_flag(self):
-        r = self.aimost("setup", "--no-services")
-        self.assertIn("no services installed", r.stdout)
-        self.assertFalse((self.tmp / "units").exists())
-        self.assertEqual(self.calls(), [])
-
-
-class FollowsPluginUpdate(Services):
-    """After a plugin update the services move to the new version on the next SessionStart (hook `units`)."""
-
-    def pin_units(self, version):
-        """Point the core units at a fake older package of `version` ("" — a removed directory)."""
-        pkg = self.tmp / f"old-{version or 'gone'}"
-        if version:
-            (pkg / "aimost").mkdir(parents=True)
-            (pkg / "aimost" / "__init__.py").write_text(f'__version__ = "{version}"\n')
+    def test_units_lag_behind_the_plugin(self):
         for u in install.CORE_UNITS:
-            p = self.tmp / "units" / u
-            p.write_text(p.read_text().replace(p.read_text().split("PYTHONPATH=", 1)[1].splitlines()[0], str(pkg)))
-        (self.bin / "active").write_text("aimost-link.service\naimost-dispatch.service\n")
-        self.calls()
+            (self.units / u).write_text(f"Environment=PYTHONPATH={self.stale / 'src'}\n")
+        (self.tmp / "wake.list").write_text("review\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 1)
+        self.assertTrue(any(STALE in line and "aimost setup --fix" in line for line in out), out)
+        firstrun.fix(out=lambda s: None)
+        bad, out = self.lines()
+        self.assertEqual(bad, 0, out)
 
-    def restarts(self):
-        return sorted(x for x in self.calls() if "restart" in x)
+    def test_bare_install_names_the_plugin_command(self):
+        (self.tmp / "wake.list").write_text("review\n")
+        (self.tmp / "claude" / "plugins" / "installed_plugins.json").write_text('{"plugins": {}}')
+        bad, out = self.lines()
+        self.assertEqual(bad, 1)
+        self.assertTrue(any("/plugin install" in line for line in out), out)
 
-    def test_older_or_removed_version_moves_to_this_one(self):
-        from aimost import hooks
-        self.add_bot()
-        self.aimost("setup")
-        for old in ("0.0.1", ""):
-            self.pin_units(old)
-            r = hooks.run("units", "{}")
-            self.assertIn("background services moved to", r.stdout)
-            self.assertEqual(install.unit_version(self.tmp / "units" / "aimost-link.service"), aimost_version())
-            self.assertEqual(self.restarts(), ["--user restart aimost-dispatch.service", "--user restart aimost-link.service"])
+    def test_disabled_or_stale_plugin_named(self):
+        self.settings.write_text(json.dumps({"enabledPlugins": {}, "crossSessionInbound": "accept"}))
+        bad, out = self.lines()
+        self.assertEqual(bad, 1)
+        self.assertTrue(any("not enabled" in line for line in out), out)
+        self.settings.write_text(json.dumps({"enabledPlugins": {PLUGIN: True}, "crossSessionInbound": "accept"}))
+        reg = self.tmp / "claude" / "plugins" / "installed_plugins.json"
+        reg.write_text(json.dumps({"plugins": {PLUGIN: [{"installPath": str(self.stale)}]}}))
+        (self.tmp / "claude" / "plugins" / "cache" / "ai-most" / "ai-most" / "0.9.10").mkdir()
+        bad, out = self.lines()
+        self.assertTrue(any("/plugin update" in line for line in out), out)
 
-    def test_same_or_newer_untouched(self):
-        from aimost import hooks
-        self.add_bot()
-        self.aimost("setup")
-        (self.bin / "active").write_text("aimost-link.service\naimost-dispatch.service\n")
-        self.calls()
-        self.assertEqual(hooks.run("units", "{}").stdout, "")
-        self.pin_units("99.0.0")   # a session still on the old plugin never downgrades the services
-        self.assertEqual(hooks.run("units", "{}").stdout, "")
-        self.assertEqual(self.restarts(), [])
-        self.assertEqual(install.unit_version(self.tmp / "units" / "aimost-link.service"), "99.0.0")
+    def test_inbound_gate_is_named_never_written(self):
+        self.settings.write_text(json.dumps({"enabledPlugins": {PLUGIN: True}}))
+        before = self.settings.read_bytes()
+        (self.tmp / "wake.list").write_text("review\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 1)
+        self.assertTrue(any("crossSessionInbound" in line and str(self.settings) in line for line in out), out)
+        firstrun.fix(out=lambda s: None)
+        self.assertEqual(self.settings.read_bytes(), before, "fix never writes Claude Code settings")
 
-    def test_nothing_without_installed_units(self):
-        from aimost import hooks
-        self.assertEqual(hooks.run("units", "{}").stdout, "")
-        self.assertFalse((self.tmp / "units").exists())
+    def test_fix_adds_wake_lines_and_prints_the_residue(self):
+        printed = []
+        firstrun.fix(out=printed.append)
+        self.assertIn("review\n", (self.tmp / "wake.list").read_text())
+        residue = "\n".join(printed)
+        for frag in ("aimost bot add", "/bot-token", "aimost commands register", "crossSessionInbound"):
+            self.assertIn(frag, residue, "the residue names the manual step as a command")
+        self.assertEqual(sorted(p.name for p in (self.tmp / "config" / "bots" / "w").iterdir()), ["review"],
+                         "fix touched no token and no connection file")
+
+    def test_role_without_admission_named(self):
+        (self.tmp / "config" / "connections" / "w.env").write_text("URL=http://127.0.0.1:1\nTEAM=t\nOWNER=o\n")
+        (self.tmp / "wake.list").write_text("review\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 1)
+        self.assertTrue(any("aimost bot add review --admit --via w" in line for line in out), out)
 
 
-def aimost_version():
-    from aimost import __version__
-    return __version__
+class NoPluginMachine(IsolatedTest):
+    def test_services_only_machine_is_not_blamed(self):
+        os.environ["AIMOST_CLAUDE_HOME"] = str(self.tmp / "absent")
+        out = []
+        self.assertEqual(firstrun.check(out=out.append), 0, out)
+
+
+if __name__ == "__main__":
+    unittest.main()
