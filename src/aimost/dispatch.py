@@ -21,7 +21,9 @@ A session is woken at most once per AIMOST_WAKE_MIN_S (120 s) and only for inbox
 except a closed session with unread events that was last woken by a message (it ended meanwhile): it is resumed, a
 repeated resume at most every AIMOST_RESUME_RETRY_S (900 s). A session in CLI mode is never woken. A wake that failed to
 launch is retried on the next pass; a launched wake is never retried by itself — the log says whether the inbox cursor
-moved within AIMOST_WAKE_VERIFY_S (300 s). Wakes run in their own systemd scope where a user systemd exists, not inside the
+moved within AIMOST_WAKE_VERIFY_S (300 s). The same kind failing AIMOST_WAKE_ALERT_N (5) times in a row per role is a
+defect, not bad luck: one ``ALERT`` log line and one DM to the owner per streak (re-alert at earliest every
+AIMOST_WAKE_ALERT_COOLDOWN_S, 3600 s; the streak survives restarts in ``wake-failures.json``). Wakes run in their own systemd scope where a user systemd exists, not inside the
 dispatcher's service cgroup (its memory cap would kill the woken session).
 
 State next to the inboxes: ``<role>.woke`` "<lines> <time> [mode]", ``<role>.verify`` "<time> <cursor> <mode>",
@@ -240,9 +242,7 @@ def post_argv() -> List[str]:
 def orphan(box: inbox.Inbox, n: int, why: str) -> None:
     """Events wait and nobody can be woken — tell the owner in a DM from the role's bot (no bot or connection — log only)."""
     log(f"wake {box.name} ({n}): nobody to wake — {why}")
-    via = ""
-    for _, e in box._events(max(0, len(box._lines()) - 50), len(box._lines())):
-        via = str(e.get("via") or via)
+    via = _last_via(box)
     if not via:
         return
     hint = os.environ.get("AIMOST_WAKE_HINT") or "`claude -n {role}` in its directory, or add `{role}` to the wake list"
@@ -258,6 +258,60 @@ def orphan(box: inbox.Inbox, n: int, why: str) -> None:
         ok = False
     if not ok:
         log(f"wake {box.name}: the DM to the owner did not go out")
+
+
+def _last_via(box: inbox.Inbox) -> str:
+    via = ""
+    for _, e in box._events(max(0, len(box._lines()) - 50), len(box._lines())):
+        via = str(e.get("via") or via)
+    return via
+
+
+# ── failure streak ───────────────────────────────────────────────────────────────────────────────────────────────────
+def _streaks() -> dict:
+    try:
+        return json.loads((paths.private_dir(paths.inbox_dir()) / "wake-failures.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def wake_ok(name: str, kind: str) -> None:
+    st = _streaks()
+    if st.pop(f"{name}{kind}", None) is not None:
+        _save_streaks(st)
+
+
+def wake_failed(name: str, kind: str, box: inbox.Inbox, n: int) -> None:
+    """One failure is ordinary and stays in the log; a streak of the same kind is a defect — one DM per streak."""
+    key = f"{name}{kind}"
+    st = _streaks()
+    rec = st.setdefault(key, {"streak": 0, "alerted": 0})
+    rec["streak"] += 1
+    now = time.time()
+    if rec["streak"] >= int(_env_f("AIMOST_WAKE_ALERT_N", 5)) and now - rec.get("alerted", 0) >= _env_f(
+            "AIMOST_WAKE_ALERT_COOLDOWN_S", 3600):
+        rec["alerted"] = now
+        log(f"ALERT wake {name}: {rec['streak']} failures in a row ({kind}) — events are not delivered")
+        via = _last_via(box)
+        if via:
+            text = (f"🔁 {name}: the dispatcher's wake ({kind}) has failed {rec['streak']} in a row — unread events "
+                    "are not delivered. Check `claude`, the wake list and the wake environment; details in dispatch.log.")
+            try:
+                subprocess.run(post_argv() + ["--via", via, "--channel", "dm", "--plain", text],
+                               capture_output=True, timeout=30, env=dict(os.environ, AIMOST_ROLE=name))
+            except (OSError, subprocess.TimeoutExpired):
+                log(f"wake {name}: the streak DM to the owner did not go out")
+    _save_streaks(st)
+
+
+def _save_streaks(st: dict) -> None:
+    d = paths.private_dir(paths.inbox_dir())
+    try:
+        tmp = d / "wake-failures.json.tmp"
+        tmp.write_text(json.dumps(st), encoding="utf-8")
+        tmp.replace(d / "wake-failures.json")
+    except OSError:
+        pass
 
 
 def _mode(name: str) -> str:
@@ -340,10 +394,12 @@ def _one(box: inbox.Inbox, n: int, agents: list, entry: dict) -> None:
         rc = wake_run(name, ["sh", "-c", wcmd], cwd=os.path.expanduser("~"), timeout=60, env=env)
         if rc == 0:
             log(f"wake {name} ({n}) — own command")
+            wake_ok(name, "cmd")
             _write(woke, total, now)
             armed(box, "cmd")
         else:
             log(f"wake {name} — own command failed (code {rc}), retry on the next pass")
+            wake_failed(name, "cmd", box, n)
             _write(woke, prev, now)
         return
     if st == "busy":
@@ -380,8 +436,10 @@ def _one(box: inbox.Inbox, n: int, agents: list, entry: dict) -> None:
         rc = wake_run(name, argv, cwd=paths.private_dir(paths.state_dir() / "wake").as_posix(), timeout=120)
         if rc != 0:
             log(f"wake {name} ({n}) — claude -p failed, retry on the next pass")
+            wake_failed(name, "-p", box, n)
             _write(woke, prev, now)
             return
+        wake_ok(name, "-p")
         log(f"wake {name} ({n}) — message")
         _write(woke, total, now)
         armed(box, "message")
@@ -403,8 +461,10 @@ def _one(box: inbox.Inbox, n: int, agents: list, entry: dict) -> None:
     argv.append("/inbox")
     if wake_run(name, argv, cwd=wd) == 0:
         log(f"wake {name} ({n}) — --bg --resume {sid[:8]}")
+        wake_ok(name, "resume")
     else:
         log(f"wake {name} — --bg --resume failed")
+        wake_failed(name, "resume", box, n)
     _write(woke, total, now, "resume")
     armed(box, "resume")
 

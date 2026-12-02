@@ -59,6 +59,42 @@ class DispatchTest(SessionTest):
             return ""
 
 
+class WakeAlert(DispatchTest):
+    """A repeating identical wake failure is a defect — the owner learns about it once, not after 500 log lines."""
+
+    def claude_fails(self, failing=True):
+        exe = self.tmp / "claude" / "claude"
+        body = ('#!/bin/sh\nd=$(dirname "$0")\nif [ "$1" = agents ]; then cat "$d/agents.json"; else '
+                'echo "$* @$PWD" >> "$d/calls"; ')
+        exe.write_text(body + ('exit 1; fi\n' if failing else 'fi\n'))
+
+    def test_streak_alerts_the_owner_once(self):
+        self.claude_fails()
+        self.box.put("two", via="chan9")
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
+        env = dict(AIMOST_WAKE_MIN_S="0")
+        for _ in range(4):
+            self.once(**env)
+        self.assertIn("claude -p failed", self.dlog())
+        self.assertEqual(self.posted(), "", "below the threshold: log only")
+        self.once(**env)
+        self.assertIn("ALERT wake steward", self.dlog())
+        p = self.posted()
+        self.assertIn("steward", p)
+        self.assertEqual(p.count("in a row"), 1)
+        self.once(**env)  # the sixth failure — cooldown, no second DM
+        self.assertEqual(self.posted().count("in a row"), 1)
+        self.claude_fails(failing=False)  # the wake succeeds — the streak resets
+        self.once(**env)
+        self.claude_fails()
+        self.box.put("three", via="chan9")
+        for _ in range(4):
+            self.once(**env)
+        self.assertEqual(self.posted().count("in a row"), 1, "a fresh streak below the threshold after a reset")
+        self.once(**env)
+        self.assertEqual(self.posted().count("in a row"), 2, "a new full streak alerts again")
+
+
 class Wake(DispatchTest):
     def test_activity_gets_the_session_list(self):
         from unittest import mock
