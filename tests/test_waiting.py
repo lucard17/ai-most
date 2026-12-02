@@ -497,3 +497,62 @@ class Real(IsolatedTest):
         self.assertEqual(self.events(), [])
         th = self.owner("GET", f"/posts/{pid}/thread")
         self.assertIn("⚠️ tracker refused: item is closed", [x["message"] for x in th["posts"].values()])
+
+
+class NotifyOffer(IsolatedTest):
+    """(extensions spec) every bridge pass offers the open questions to each enabled notify channel; one channel's
+    failure never reaches the others or the in-chat story, and no payload is logged."""
+
+    class Ctx:
+        def __init__(self, plugins_list):
+            self.c = {"NAME": "c", "PLUGINS": plugins_list}
+            self.name = "c"
+
+    def setUp(self):
+        super().setUp()
+        self._notify = dict(plugins.NOTIFY)
+        plugins.NOTIFY.clear()
+
+    def tearDown(self):
+        super().tearDown()
+        plugins.NOTIFY.clear()
+        plugins.NOTIFY.update(self._notify)
+
+    def test_offered_to_each_enabled_channel_once_per_pass(self):
+        import io
+        import contextlib
+        good, bad = [], []
+
+        class Good:
+            def notify(self, conn, rows, now=None):
+                good.append(list(rows))
+
+        class Bad:
+            def notify(self, conn, rows, now=None):
+                raise RuntimeError("secret body of the question")
+
+        plugins.NOTIFY["good"] = Good()
+        plugins.NOTIFY["bad"] = Bad()
+        rows = [{"blocking": True, "at": 1, "who": "a", "title": "t", "link": "", "key": "ask-1"}]
+        old = waiting.waiting_rows
+        waiting.waiting_rows = lambda ctx, snoozed=False, now_ms=None: rows
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                waiting.waiting_notify(self.Ctx("good,bad"), now=10.0)
+        finally:
+            waiting.waiting_rows = old
+        self.assertEqual(good, [rows])
+        self.assertIn("notify bad", err.getvalue())
+        self.assertNotIn("secret body", err.getvalue(), "the log names the channel, not its payload")
+
+    def test_disabled_channel_is_not_offered_and_empty_is_free(self):
+        hits = []
+
+        class Ch:
+            def notify(self, conn, rows, now=None):
+                hits.append(1)
+
+        plugins.NOTIFY["telegram"] = Ch()
+        waiting.waiting_notify(self.Ctx("other"), now=10.0)              # not listed in PLUGINS
+        self.assertEqual(hits, [])

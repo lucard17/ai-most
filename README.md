@@ -40,8 +40,8 @@ flowchart LR
   owns), receipts 📬 👀 ⚠️, the loop guard, "Waiting for you".
 - **hooks** — deliver inbox events into a running session; guards stop a turn started by a peer from changing anything
   and ask for ✅ before dangerous commands.
-- **plugins** — GitLab merge requests (built-in), `/health` (optional), your own through entry points or
-  `~/.config/aimost/plugins/`.
+- **plugins** — GitLab merge requests (built-in), `/health` and Telegram reminders (optional), your own through
+  entry points or `~/.config/aimost/plugins/`.
 
 ## Quick start
 
@@ -82,6 +82,13 @@ configuration. A wake command for an idle Codex session goes into `~/.config/aim
 `src/aimost/data/config/health-targets.example.json`, fill in the addresses, point `EDGE_HEALTH_TARGETS` at it in the
 edge's environment, and set `AIMOST_PLUGINS=health` there and where you run `aimost commands register`. See
 `openspec/specs/health/spec.md`.
+
+**Telegram reminders** (optional): questions that wait for the owner also reach one Telegram chat — a blocking one
+at once, others after `TELEGRAM_AFTER_H` (0.5 h), repeats no sooner than `TELEGRAM_REPEAT_H` (2 h), silence once
+answered. Put `TELEGRAM_TOKEN` (a `BotFather` token) and `TELEGRAM_CHAT_ID` in the connection file and add
+`telegram` to its `PLUGINS`. The message carries the item title, the asking role and the post link; nothing else
+leaves the machine, and the chat keeps the whole story (the pin and reminders do not change). Third-party channels
+(any messenger) are plugins of the `notify` kind: `openspec/specs/extensions/spec.md`.
 
 **Coming from the `chat-*` tools?** `aimost migrate` shows what it would import from `~/.config/chat` and
 `~/.local/state/chat-*`; `aimost migrate --apply` copies it (the old files stay as they are).

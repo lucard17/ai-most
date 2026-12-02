@@ -36,8 +36,15 @@ from .connections import Connection, _split
 
 GROUP = "aimost.plugins"
 BUILTIN = {"aimost_gitlab": "gitlab"}   # module → plugin name
-OPTIONAL = {"aimost_health": "health", "aimost_admin": "admin"}  # shipped, off unless listed (PLUGINS / AIMOST_PLUGINS)
-KINDS = ("transport", "source", "delivery", "command", "answer_sink", "text_check", "admission")
+OPTIONAL = {"aimost_health": "health", "aimost_admin": "admin", "aimost_telegram": "telegram"}
+# shipped, off unless listed (PLUGINS / AIMOST_PLUGINS)
+KINDS = ("transport", "source", "delivery", "command", "answer_sink", "text_check", "admission", "notify")
+
+# notify channels: plugin name → channel. A channel is an object with ``notify(conn, rows, now=None)``: on each bridge
+# pass it is offered the open questions to the owner (the rows ``waiting`` builds for the pin — key, title, who,
+# asker, at (ms), link, blocking) and decides what to send where, keeping its own send state (extensions spec). The
+# bridge computes the list; a channel that raises is logged by name and skipped, without the payload.
+NOTIFY: Dict[str, object] = {}
 
 # answer sinks: key → (plugin name, sink). A sink is an object with ``answer(conn, q, part, answer, title[, ref]) -> str``
 # (``ref`` — the question's id on the sink's side, given with ``aimost post --ask … --sink <key> --ref <id>``; optional
@@ -199,6 +206,11 @@ class Registrar:
         self._pending.append(lambda: ANSWER_SINKS.__setitem__(key, (self.plugin.name, sink)))
         return sink
 
+    def notify_channel(self, channel):
+        """``channel.notify(conn, rows, now=None)`` — see NOTIFY."""
+        self._pending.append(lambda: NOTIFY.__setitem__(self.plugin.name, channel))
+        return channel
+
     def inbox(self, role: str, conn: Optional[Connection] = None) -> SourceInbox:
         """For a ``source``: the role's inbox with the sender role set by the core."""
         return SourceInbox(self.plugin.name, role, conn)
@@ -217,6 +229,11 @@ def sink(conn: Connection, key: str):
 def sinks(conn: Connection) -> Dict[str, object]:
     """The answer sinks on for this connection, by key."""
     return {k: s for k, (name, s) in ANSWER_SINKS.items() if enabled(name, conn)}
+
+
+def notify_channels(conn: Connection) -> Dict[str, object]:
+    """The notify channels on for this connection, by plugin name."""
+    return {n: c for n, c in NOTIFY.items() if enabled(n, conn)}
 
 
 # ── discovery ──────────────────────────────────────────────────────────────────────────────────────────────────────────

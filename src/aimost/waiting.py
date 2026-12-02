@@ -583,8 +583,23 @@ def waiting_remind(ctx: Ctx, now: Optional[float] = None) -> None:
         _jsave(sp, st)
 
 
+def waiting_notify(ctx: Ctx, now: Optional[float] = None) -> None:
+    """Offer the open questions to every enabled notify channel (extensions spec). The channel decides what to send
+    and keeps its own state; one that raises is logged by name — never with its payload — and skipped, the rest go on.
+    Nothing here posts in chat: the in-chat pin and reminders are the whole chat story."""
+    chans = plugins.notify_channels(ctx.c)
+    if not chans:
+        return
+    rows = waiting_rows(ctx, now_ms=None if now is None else now * 1000)
+    for name in sorted(chans):
+        try:
+            chans[name].notify(ctx.c, rows, now=now)
+        except Exception as e:
+            log(f"[{ctx.name}] notify {name}: {type(e).__name__}")
+
+
 def tick(conn: dict, now: Optional[float] = None) -> None:
-    """One bridge loop pass for a connection: deadlines, the pin, reminders. Never raises."""
+    """One bridge loop pass for a connection: deadlines, the pin, reminders, notify channels. Never raises."""
     try:
         ctx = context(conn)
         if not ctx.bots:
@@ -592,6 +607,7 @@ def tick(conn: dict, now: Optional[float] = None) -> None:
         expire_asks(ctx, None if now is None else now * 1000)
         waiting_update(ctx, now)
         waiting_remind(ctx, now)
+        waiting_notify(ctx, now)
     except Exception as e:
         log(f"[{conn.get('NAME')}] waiting: {e}")
 
