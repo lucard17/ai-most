@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import time
 import types
 import urllib.parse
+from unittest.mock import patch
 
 from fakemm import FakeMM
 from helpers import IsolatedTest
@@ -95,6 +99,47 @@ class Registry(Base):
     def test_parse_quotes(self):
         self.assertEqual(commands.parse('ask deployer "deploy now"'), ["ask", "deployer", "deploy now"])
         self.assertEqual(commands.parse('ask deployer "unbalanced'), ["ask", "deployer", '"unbalanced'])
+
+
+class RegisterCli(IsolatedTest):
+    """``aimost commands register`` without --create: what it prints must be honest about the team id."""
+
+    def run_register(self, argv, **env):
+        from aimost import cli_commands
+        changes = {"EDGE_SLASH_SECRET": "sl4sh-secret-value-0123456789ab", "EDGE_SECRET": None,
+                   "EDGE_PUBLIC": None, "AIMOST_MM_TOKEN": None, "AIMOST_MM_URL": None, **env}
+        out, err = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, {k: v for k, v in changes.items() if v is not None}, clear=False), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            for k, v in changes.items():   # patch.dict cannot delete keys; popped inside are restored on exit
+                if v is None:
+                    os.environ.pop(k, None)
+            code = cli_commands.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_public_flag_without_edge_public_env(self):
+        code, out, err = self.run_register(["register", "--team", "acme", "--public", "edge.example:8770"])
+        self.assertEqual(code, 0, err)
+        regs = {r["trigger"]: r for r in json.loads(out)}
+        key = commands.slash_key("sl4sh-secret-value-0123456789ab", "agent")
+        self.assertEqual(regs["agent"]["url"], f"http://edge.example:8770/agent?k={key}")
+
+    def test_print_mode_marks_the_unresolved_team_id(self):
+        code, out, err = self.run_register(["register", "--team", "acme", "--public", "edge:1"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(all(r["team_id"] == "acme" for r in json.loads(out)))
+        self.assertIn("team id", err)
+
+    def test_print_mode_resolves_team_id_when_a_token_is_given(self):
+        def fake_api(conn, method, path, body=None):
+            self.assertEqual((method, path), ("GET", "/teams/name/acme"))
+            return {"id": "TEAMID26CHARS0000000000AA"}
+        with patch("aimost.mattermost.api", side_effect=fake_api):
+            code, out, err = self.run_register(["register", "--team", "acme", "--public", "edge:1",
+                                                "--url", "http://mm"], AIMOST_MM_TOKEN="tok")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(all(r["team_id"] == "TEAMID26CHARS0000000000AA" for r in json.loads(out)))
+        self.assertNotIn("team id", err)
 
 
 class Authority(Base):

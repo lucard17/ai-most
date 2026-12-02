@@ -90,6 +90,20 @@ answered. Put `TELEGRAM_TOKEN` (a `BotFather` token) and `TELEGRAM_CHAT_ID` in t
 leaves the machine, and the chat keeps the whole story (the pin and reminders do not change). Third-party channels
 (any messenger) are plugins of the `notify` kind: `openspec/specs/extensions/spec.md`.
 
+**Telegram personal mentions** (optional): with the `telegram` plugin enabled on the edge, a person without an agent
+role can link their private chat with `/telegram connect` and get their personal `@mentions` there (`/telegram status`
+shows it, `/telegram disconnect` stops it; register the slash command with `aimost commands register --team <team>
+--only telegram --create`). This is a second, separate flow from the reminders above: `TELEGRAM_TOKEN`/`TELEGRAM_CHAT_ID`
+are per connection and push waiting reminders into one shared chat, while `EDGE_TELEGRAM_MENTIONS_TOKEN`/`..._BOT`/
+`..._SECRET`/`..._SITE` run on the edge and pair each person's own chat — the same bot may serve both, but the two
+token sets are configured separately, so do not connect the wrong one. The edge refuses to start on a half-configured
+set; a dedicated random `..._SECRET` of at least 32 characters is shared with the observer. Run one edge poller per bot
+token and keep its edge-data volume. Install a Mattermost observer that sends `POST /telegram/mention` with `user`,
+`channel`, `post`, Unix-second `ts`, and lowercase hex `signature` — HMAC-SHA256 with the dedicated secret over the
+four fields in that order, joined with a newline. The observer forwards human posts with personal mentions and verifies
+channel access before handoff. Delivery checks membership again and sends a link without copying the post text; bot
+questions continue through the waiting reminders.
+
 **Coming from the `chat-*` tools?** `aimost migrate` shows what it would import from `~/.config/chat` and
 `~/.local/state/chat-*`; `aimost migrate --apply` copies it (the old files stay as they are).
 
@@ -105,18 +119,3 @@ A change of behaviour starts in the spec (`openspec/specs/<area>/spec.md`, each 
 
 
 License: MIT.
-
-### Optional Telegram personal mentions
-
-Enable the existing `telegram` plugin on the edge and register its command with
-`aimost commands register --team <team> --only telegram --create`. Configure the edge with
-`EDGE_TELEGRAM_MENTIONS_TOKEN`, `EDGE_TELEGRAM_MENTIONS_BOT`, `EDGE_TELEGRAM_MENTIONS_SECRET` (a dedicated
-random secret, at least 32 characters), and `EDGE_TELEGRAM_MENTIONS_SITE` (the public HTTPS Mattermost URL).
-Use a single edge poller per bot token and keep its edge-data volume. Install a Mattermost observer that sends
-`POST /telegram/mention` with `user`, `channel`, `post`, Unix-second `ts`, and lowercase hex `signature`.
-The signature is HMAC-SHA256 with the dedicated secret over the four fields in that order, joined with a newline.
-The observer forwards human posts with personal mentions and verifies channel access before handoff.
-
-Employees connect through `/telegram connect` and the private Telegram Start link. `/telegram status` shows their
-subscription and `/telegram disconnect` clears it. These commands do not require an agent role. Delivery checks membership
-again and sends a link without copying the post text. Bot questions continue through the existing waiting reminders.

@@ -38,6 +38,18 @@ def _register(a: argparse.Namespace) -> int:
             print(f"aimost commands: unknown trigger /{a.only}", file=sys.stderr)
             return 2
     if not a.create:
+        team_id, url = a.team, a.url or os.environ.get("AIMOST_MM_URL")
+        if os.environ.get("AIMOST_MM_TOKEN") and url:
+            try:
+                team_id = mattermost.api({"URL": url, "BOT_TOKEN": os.environ["AIMOST_MM_TOKEN"]},
+                                         "GET", f"/teams/name/{a.team}")["id"]
+            except Exception:
+                team_id = a.team
+        if team_id == a.team:
+            print("aimost commands: printed team_id is the team name — replace it with the team id"
+                  " (AIMOST_MM_TOKEN with --url / AIMOST_MM_URL resolves it)", file=sys.stderr)
+        for body in registrations:
+            body["team_id"] = team_id
         print(json.dumps(registrations, ensure_ascii=False, indent=1))
         return 0
     token, url = os.environ.get("AIMOST_MM_TOKEN"), a.url or os.environ.get("AIMOST_MM_URL")

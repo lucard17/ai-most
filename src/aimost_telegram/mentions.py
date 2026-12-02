@@ -25,9 +25,20 @@ EVENT_TTL = 86400
 OFFSET_TTL = 6 * 86400
 
 
+def check(edge):
+    """Half-configured mentions must stop the edge at startup, not answer 404 quietly (an unset set is off)."""
+    intended = any(edge.env.get(k, "").strip() for k in
+                   ("EDGE_TELEGRAM_MENTIONS_TOKEN", "EDGE_TELEGRAM_MENTIONS_BOT", "EDGE_TELEGRAM_MENTIONS_SITE"))
+    if intended and not settings(edge):
+        return ("telegram mentions: half-configured — TOKEN, BOT, SITE (https) and SECRET (at least 32 characters) "
+                "must all be set in the edge environment")
+    return None
+
+
 def register(reg):
     reg.edge_route(ROUTE, incoming)
     reg.edge_worker(work)
+    reg.startup(check)
     for sub, handler, help_text in (
         ("connect", connect, "Link your private Telegram chat."),
         ("status", status, "Show your Telegram subscription."),

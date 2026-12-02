@@ -56,13 +56,30 @@ class TelegramMentions(unittest.TestCase):
         reg = Registrar(Plugin("telegram", "test", builtin=True, optional=True))
         mentions.register(reg)
         with patch.dict(commands._REG, clear=False), patch.dict(edge.POST_ROUTES, clear=False), \
-             patch.object(edge, "WORKERS", []), patch("aimost.plugins.enabled_anywhere", return_value=True):
+             patch.object(edge, "WORKERS", []), patch.object(edge, "STARTUP_CHECKS", []), \
+             patch("aimost.plugins.enabled_anywhere", return_value=True):
             reg.apply()
             path = "/telegram?k=" + self.edge.slash_key("telegram")
             code, reply = self.edge.handle(path, urlencode({"user_id": USER, "text": "connect"}).encode())
             self.assertEqual(code, 200)
             self.assertEqual(reply["response_type"], "ephemeral")
             self.assertIn("https://t.me/mentions_bot?start=", reply["text"])
+
+    def test_startup_refuses_half_configured_mentions(self):
+        def mk(**over):
+            env = {k: v for k, v in self.config.items() if k != "EDGE_KEYS_FILE"}
+            env.update(over)
+            return edge.Edge(env=env, call=self.api)
+        self.assertIsNone(mentions.check(self.edge))
+        off = dict(EDGE_TELEGRAM_MENTIONS_TOKEN="", EDGE_TELEGRAM_MENTIONS_BOT="", EDGE_TELEGRAM_MENTIONS_SITE="",
+                   EDGE_TELEGRAM_MENTIONS_SECRET="")
+        self.assertIsNone(mentions.check(mk(**off)))
+        # an observer's shared secret alone is not an attempt to enable mentions (staged rollout stays possible)
+        self.assertIsNone(mentions.check(mk(**{**off, "EDGE_TELEGRAM_MENTIONS_SECRET": SECRET})))
+        for broken in ({}, {"EDGE_TELEGRAM_MENTIONS_SECRET": "short"}, {"EDGE_TELEGRAM_MENTIONS_BOT": ""}):
+            why = mentions.check(mk(**{**off, "EDGE_TELEGRAM_MENTIONS_TOKEN": "123:fake", **broken}))
+            self.assertIsNotNone(why)
+            self.assertIn("telegram mentions", why)
 
     def test_one_time_expired_and_disconnected_links(self):
         first = self.code(USER)
