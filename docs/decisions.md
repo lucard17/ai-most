@@ -205,6 +205,16 @@ by the edge. Its prop and preference names go through `names.P` (`<prefix>_loop_
 Dropped as deployment-specific: revoking sudo on the chat host, the CI deploy key of the edge, the read-only database role —
 preconditions of a deployment, not code. The table-row exemption of the layout check came along.
 
+## D19. A first-bot order carries the server's caller, not a client's field — 2026-12-02
+
+An admin request names its asker in `origin` — but a request formed on a machine fills that field client-side, which is
+honest only while the asker holds the admin bot's token. Ordering a first bot from the chat showed the dead end: the
+applicant would need that token on their machine, and issuing it would erase the `asks` check. So the edge forms the
+request itself from the `/bot add` callback: the origin is the user the server carried with the command
+(`Admin.command_request`), never a client-sent field. The client path keeps its rules (the exit-2 dead end now names
+`/bot add`), and the confirmation flow is shared — the same card, origins, confirmers, fingerprint and window. A
+command-formed `bot-create` is not held for claim (a chat person has no bot to claim with): the edge DMs the owner instead.
+
 ## Open
 
 - Python floor: 3.8 (current) or 3.10 (pattern matching, better typing) — decide at step 3.

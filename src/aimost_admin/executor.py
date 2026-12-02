@@ -13,6 +13,10 @@ After a confirmed self-create the new bot's token is held once for the requester
 — any person; then ``bot-create``, ``bot-enable`` and ``bot-delete`` serve only the asker's own bot (owner = who asks),
 unless the asker is also named in the list.
 
+The edge can form a request itself: ``command_request`` takes the caller from a slash command callback (``/bot add``,
+origin = the person the server vouched for, never a client-sent field); the confirmation flow is shared, and a
+command-formed ``bot-create`` announces itself to the owner by DM instead of the held-token claim.
+
 Posts are deleted permanently: the copy goes into the journal before the first DELETE, attachments' files are not copied
 (said in the post), there is no rollback. Everything else rolls back for 24 h, once; never into a private channel.
 """
@@ -217,6 +221,7 @@ class Admin:
         self.state = e.get("EDGE_ADMIN_STATE", "/edge-data/admin")
         self.action: Optional[str] = None
         self.first_error: Optional[str] = None      # the first API error of the last execute(): code, id, reason
+        self.no_hold = False                        # a command-formed self-create: the person holds no bot to claim with
 
     # Mattermost through the list
     def api(self, method: str, path: str, body=None):
@@ -698,8 +703,9 @@ class Admin:
             for c in d["channels"]:
                 self.api("POST", f"/channels/{c}/members", {"user_id": bid})
             made = (self.api("GET", f"/bots/{bid}") or {}).get("owner_id") == d["owner"]
-            # a self-create: the token is held for the requester once (never a post, never the journal's value)
-            if made and plan["target"].get("owner") == self.origin:
+            # a self-create: the token is held for the requester once (never a post, never the journal's value);
+            # a `/bot add` self-create is not held — the person has no bot to claim with, the owner DM says `/bot-token`
+            if made and plan["target"].get("owner") == self.origin and not self.no_hold:
                 self.hold(bid, plan["target"]["username"])
             return (1 if made else 0), 1
         if action == "bot-enable":
@@ -885,31 +891,76 @@ class Admin:
                     raise Refused("this is not an admin result post")
                 if res.get("result") not in ("done", "partial", "error"):
                     raise Refused("nothing to roll back: the action was not executed")
-                plan = self.rollback_plan(res)
-                action, req, target = "rollback:" + res["action"], res.get("request") or {}, {"result_post": pid}
             else:
                 if post.get("user_id") != uid:
                     raise Refused("the request is posted by the same bot that calls the command")
                 if post.get("channel_id") != log_ch:
                     raise Refused("a request — only in the admin log channel")
-                req = (post.get("props") or {}).get(REQ)
-                action, target = validate(req, self.origins())
-                plan = self.plan(action, target, req["origin"])
-            fp = self.fp(action, target, plan["resolved"])
-            ctx = {"kind": "admin", "post": pid, "rb": rollback, "fp": fp, "at": int(time.time()),
-                   "nonce": secrets.token_hex(8)}
-            msg = self.post_text(action, plan, fp, req, caller.get("username"), rollback)
-            self.action = None
-            p = self.api("POST", "/posts", {"channel_id": log_ch, "root_id": post.get("root_id") or post["id"],
-                                            "message": msg, "props": {"attachments": self.buttons(ctx),
-                                                                      CONFIRM: {"post": pid, "action": action, "fp": fp,
-                                                                                "nonce": ctx["nonce"]}}})
-            self.journal(action=action, target=pid, requester=caller.get("username"), origin=req.get("origin"), dry=True,
-                         fingerprint=fp, result="asked", confirm_post=p.get("id"))
-            return f"admin: dry run ready, confirmation post {p.get('id')} waits for a press."
+            return self._ask(post, rollback, caller.get("username"))
         except Refused as e:
             self.journal(action=(args[0] if args else None), requester=uid, result="refused", why=str(e))
             return f"admin: refused — {e}"
+
+    def command_request(self, req: dict, by: str) -> Tuple[str, str]:
+        """A request the edge forms itself from a slash command (``/bot add``): the asker is the person the callback
+        carried — never a field sent by a client. The card goes into the log channel posted by the edge's own bot,
+        and every later check (origins, plan, fingerprint, confirmers, window) is the same as for a relayed request.
+        → (request post id, the dry run's answer text)."""
+        self.secret()
+        action, target = validate(req, self.origins())
+        self.action = None
+        post = self.api("POST", "/posts", {"channel_id": self.log_channel(), "props": {REQ: dict(req, via="command")},
+                                           "message": f"🛠 admin request: **{action}** — {code(req.get('why'))} "
+                                                      f"(asks {code(req.get('origin'))}, ordered in the chat)"})
+        pid = post.get("id") or ""
+        self.journal(action=action, target=pid, origin=req.get("origin"), requester=by, result="ordered",
+                     bot=target.get("username"))
+        try:
+            return pid, self._ask(post, False, self._uname(self.edge.me(), {}))
+        except Refused as e:
+            self.journal(action=req.get("action"), target=pid, origin=req.get("origin"), result="refused", why=str(e))
+            return pid, f"admin: refused — {e}"
+
+    def _ask(self, post: dict, rollback: bool, caller_name: str) -> str:
+        """The dry run and the confirmation post for a request post that already lies in the log channel."""
+        if rollback:
+            res = (post.get("props") or {}).get(RESULT) or {}
+            plan = self.rollback_plan(res)
+            action, req, target = "rollback:" + str(res.get("action")), res.get("request") or {}, {"result_post": post["id"]}
+        else:
+            req = (post.get("props") or {}).get(REQ)
+            action, target = validate(req, self.origins())
+            plan = self.plan(action, target, req["origin"])
+        fp = self.fp(action, target, plan["resolved"])
+        ctx = {"kind": "admin", "post": post["id"], "rb": rollback, "fp": fp, "at": int(time.time()),
+               "nonce": secrets.token_hex(8)}
+        msg = self.post_text(action, plan, fp, req, caller_name, rollback)
+        self.action = None
+        p = self.api("POST", "/posts", {"channel_id": self.log_channel(), "root_id": post.get("root_id") or post["id"],
+                                        "message": msg, "props": {"attachments": self.buttons(ctx),
+                                                                  CONFIRM: {"post": post["id"], "action": action,
+                                                                            "fp": fp, "nonce": ctx["nonce"]}}})
+        self.journal(action=action, target=post["id"], requester=caller_name, origin=req.get("origin"), dry=True,
+                     fingerprint=fp, result="asked", confirm_post=p.get("id"))
+        return f"admin: dry run ready, confirmation post {p.get('id')} waits for a press."
+
+    def announce_owner(self, plan: dict, target: dict) -> None:
+        """A bot ordered with `/bot add` is announced to its owner by the edge itself: the person has no session and
+        no bot, so no session can relay this. The DM carries no secret — the key is taken with `/bot-token`. A failed
+        DM is a log and journal line, it does not undo the creation."""
+        name = target.get("username") or "?"
+        try:
+            dm = self.edge.api("POST", "/channels/direct", [plan["data"]["owner"], self.edge.me()])["id"]
+            self.edge.api("POST", "/posts", {"channel_id": dm, "message": (
+                f"Bot @{name} is created — you are its owner.\n"
+                f"Take its key: `/bot-token {name}` — only you see it, copy it at once.\n"
+                f"To use the bot, add it to a channel yourself (channel members, or `/invite @{name}` there): "
+                f"the bot joined no channel on its own.")})
+            self.edge.log(f"admin: owner DM sent for @{name}")
+        except Exception as e:
+            self.edge.log(f"admin: owner DM for @{name}: {type(e).__name__}")
+            self.journal(action="bot-create", target=getattr(self, "request", None), origin=target.get("owner"),
+                         result="dm: error", why=type(e).__name__)
 
     def expire_confirm(self, body) -> None:
         """A press after the window leaves a mark in the thread: the buttons come off, the post says the deadline passed."""
@@ -975,6 +1026,7 @@ class Admin:
                 req = (post.get("props") or {}).get(REQ)
                 action, target = validate(req, self.origins())
                 plan = self.plan(action, target, req["origin"])
+            self.no_hold = bool((req or {}).get("via")) and not ctx.get("rb")
             fp = self.fp(action, target, plan["resolved"])
             if not hmac.compare_digest(fp, str(ctx.get("fp"))):
                 raise Refused("the fingerprint does not match — the targets changed, none is touched")
@@ -1049,6 +1101,8 @@ class Admin:
                          rollback_of=ctx["post"] if ctx.get("rb") else None)
             self.log_post(f"admin: {action} — {line}, asked by {code(req.get('origin'), 40)}, pressed by @{by}, "
                           f"fingerprint `{fp[:16]}`")
+            if action == "bot-create" and (req or {}).get("via") == "command" and result in ("done", "partial"):
+                self.announce_owner(plan, target)
             return {"update": {"message": msg, "props": props}}
         except Refused as e:
             self.journal(action=None, target=ctx.get("post"), requester=body.get("user_id"), result="refused", why=str(e))
@@ -1076,7 +1130,7 @@ def HELP() -> str:
     return (f"`/{n} <request post id>` — a dry run and a post with buttons for the confirmer · "
             f"`/{n} rollback <result post id>` — a rollback · "
             f"`/{n} claim <request post id>` — the token of a confirmed self-create, once, to the requester's bot. "
-            "The request is made by `aimost admin request` or `aimost bot add`.")
+            "The request is made by `aimost admin request`, `aimost bot add`, or the chat's `/bot add`.")
 
 
 _ADMINS: Dict[int, Admin] = {}

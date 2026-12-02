@@ -60,7 +60,10 @@ Needs Python ≥ 3.8 (no dependencies), a Mattermost server, and a bot per agent
    with `/bot-token <bot>` in the chat, or let a chat admin run `aimost bot add <role> --desc "…"`. Where the admin
    relay is set up (`docs/admin-relay.md`), a session asks for its own bot straight from the chat — `/new-bot <role> —
    <what it does>` posts the request card to the admins and, once one presses ✅, the same command claims the token and
-   admits the role itself; the token never appears in a post. To retire a bot,
+   admits the role itself; the token never appears in a post. A person with no machine and no bot yet starts earlier,
+   and needs no credential to start: `/bot add <role> "<purpose>"` orders a bot named `@<login>-<role>` (the server
+   vouches for who asks), and once a confirmer presses ✅ the bot is theirs — the edge says so in a DM, and
+   `/bot-token <bot>` gives the key. The bot joins no channel; adding it to one is the owner's own step. To retire a bot,
    run `aimost bot rm <role>`: its tokens are revoked and the bot is disabled — the server's delete, the account and its
    posts stay; the role keeps its inbox.
 3. **Set up.** `/ai-most:setup` in Claude Code, or `aimost setup`: directories, config templates, and the two background

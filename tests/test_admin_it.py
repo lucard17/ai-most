@@ -1,11 +1,13 @@
 """The admin relay over a REAL Mattermost (admin spec): the whole `/new-bot` chain with no mocks — the CLI asks,
 the edge dry-runs and posts, the ✅ is pressed on the edge exactly as the chat server presses it, the edge creates the
 bot (two-step) and holds the token, the CLI claims it once and self-configures; a decline creates nothing; a hold
-that nobody claims expires and the token is revoked."""
+that nobody claims expires and the token is revoked. The `/bot add` chain runs with no bridge process at all: the
+edge is up, every answer to the person is posted by code."""
 
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import threading
 import time
@@ -131,3 +133,85 @@ class AdminChain(IsolatedTest):
                 if t.get("is_active")]
         self.assertEqual(live, [], "the expired hold revoked the token")
         mattermost.api(self.conn, "POST", f"/bots/{bot_id}/disable", token=IT["AIMOST_IT_TOKEN_OWNER"])
+
+
+@requires_mattermost
+@unittest.skipUnless(IT.get("AIMOST_IT_EDGE_BOT_ID"), "no edge on the stand — re-run tests/integration/edge-up.sh")
+class BotAddChat(IsolatedTest):
+    """`/bot add` over a REAL Mattermost (commands spec): the `colleague` account has no bridge, no connection file
+    and no bot — a chat login is all it has. Nothing here starts a bridge: recording, confirmation, creation, the
+    owner DM and `/bot-token` all complete on code."""
+
+    def api(self, token, method, path, body=None):
+        return mattermost.api({"URL": IT["AIMOST_IT_URL"]}, method, path, body, token=token)
+
+    def cmd(self, token, command):
+        return self.api(token, "POST", "/commands/execute",
+                        {"channel_id": IT["AIMOST_IT_CHANNEL_AGENTS"], "command": command}) or {}
+
+    def log_posts(self):
+        posts = self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET",
+                         f"/channels/{IT['AIMOST_IT_ADMIN_CHANNEL']}/posts?per_page=100")["posts"]
+        return list(posts.values())
+
+    def confirm_post(self, bot, timeout=25):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for p in self.log_posts():
+                if executor.CONFIRM in (p.get("props") or {}) and f"@{bot}" in (p.get("message") or ""):
+                    return p
+            time.sleep(0.3)
+        raise AssertionError("no confirmation post for " + bot)
+
+    def test_colleague_orders_and_the_path_finishes_on_code(self):
+        col = IT["AIMOST_IT_TOKEN_COLLEAGUE"]
+        role = "chat" + secrets.token_hex(3)
+        bot = "colleague-" + role
+        out = self.cmd(col, f'/bot add {role} "real e2e order"').get("text") or ""
+        self.assertIn(f"Ordered `@{bot}`", out, "the recording answer is the command response — ephemeral")
+        card = self.confirm_post(bot)
+        asks = [p for p in self.log_posts() if (p.get("props") or {}).get(executor.REQ)
+                and p["id"] == card["props"][executor.CONFIRM]["post"]]
+        self.assertEqual(len(asks), 1)
+        self.assertIn("(asks `colleague`", asks[0]["message"], "the name came from the callback")
+        self.assertEqual(asks[0]["user_id"], IT["AIMOST_IT_EDGE_BOT_ID"], "posted by the edge's own bot")
+        self.api(IT["AIMOST_IT_TOKEN_OWNER"], "POST", f"/posts/{card['id']}/actions/adminyes", {})
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            fresh = self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/posts/{card['id']}")
+            if "✅ done" in (fresh.get("message") or ""):
+                break
+            time.sleep(0.3)
+        self.assertIn("✅ done", fresh["message"])
+        self.assertNotIn("/admin claim", fresh["message"], "no hold: a chat person has no bot to claim with")
+
+        uid = self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/users/username/{bot}")["id"]
+        self.assertEqual(self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/bots/{uid}")["owner_id"],
+                         IT["AIMOST_IT_USER_ID_COLLEAGUE"], "the server made the colleague the owner")
+
+        dm = self.api(col, "POST", "/channels/direct",
+                      [IT["AIMOST_IT_USER_ID_COLLEAGUE"], IT["AIMOST_IT_EDGE_BOT_ID"]])["id"]
+        want = f"/bot-token {bot}"          # by name: an earlier order may have DM'd the same pair before
+        msg = ""
+        deadline = time.time() + 20
+        while time.time() < deadline and want not in msg:
+            posts = self.api(col, "GET", f"/channels/{dm}/posts?per_page=20")["posts"]
+            msg = next((p["message"] for p in posts.values()
+                        if p["user_id"] == IT["AIMOST_IT_EDGE_BOT_ID"] and want in p["message"]), "")
+            time.sleep(0.3)
+        self.assertIn(want, msg, "the owner DM arrived from the edge's code")
+        for frag in (f"/bot-token {bot}", "you are its owner", "joined no channel"):
+            self.assertIn(frag, msg)
+
+        tok_text = self.cmd(col, f"/bot-token {bot}").get("text") or ""
+        m = re.search(r"```\n([^`\n]+)\n```", tok_text)
+        self.assertTrue(m, "the person gets a real token from the command")
+        tok = m.group(1).strip()
+        self.assertEqual(self.api(tok, "GET", "/users/me")["username"], bot, "the token answers as the bot")
+
+        # leave the stand as it was: the token revoked, the bot retired (the bot's tokens are listed by an admin only)
+        adm = IT["AIMOST_IT_TOKEN_OWNER"]
+        for t in self.api(adm, "GET", f"/users/{uid}/tokens"):
+            if t.get("is_active"):
+                self.api(adm, "POST", "/users/tokens/revoke", {"token_id": t["id"]})
+        self.api(adm, "POST", f"/bots/{uid}/disable")

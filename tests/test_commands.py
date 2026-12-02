@@ -68,7 +68,7 @@ class Registry(Base):
         self.assertEqual(got, {("unfollow", ""): "edge", ("bot-token", ""): "edge", ("agent", "status"): "edge",
                                ("agent", "who"): "edge", ("agent", "waiting"): "bridge", ("agent", "mute"): "bridge",
                                ("agent", "follow"): "bridge", ("agent", "mode"): "bridge", ("agent", "hours"): "bridge",
-                               ("agent", "ask"): "session"})
+                               ("agent", "ask"): "session", ("bot", "add"): "edge"})
 
     def test_help_lists_only_what_the_caller_may_use(self):
         self.mm.user("UH", "nobots")
@@ -83,7 +83,7 @@ class Registry(Base):
 
     def test_registration_urls_are_keyed(self):
         regs = {r["trigger"]: r for r in commands.registration("edge:1", "sl4sh", "T")}
-        self.assertEqual(sorted(regs), ["agent", "bot-token", "unfollow"])
+        self.assertEqual(sorted(regs), ["agent", "bot", "bot-token", "unfollow"])
         self.assertEqual(regs["agent"]["url"], f"http://edge:1/agent?k={commands.slash_key('sl4sh', 'agent')}")
         self.assertEqual(regs["agent"]["method"], "P")
         self.assertEqual(self.e.handle("/agent?k=" + commands.slash_key("other", "agent"), b"user_id=UO")[0], 403)

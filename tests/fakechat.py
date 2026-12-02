@@ -161,6 +161,11 @@ class Chat:
         if method == "POST" and m(rf"/teams/{I}/members"):
             self.team_members.setdefault(m(rf"/teams/{I}/members").group(1), set()).add(body["user_id"])
             return {}
+        if method == "GET" and m(rf"/teams/{I}"):
+            t = self.teams.get(m(rf"/teams/{I}").group(1))
+            if not t:
+                raise err(path, 404)
+            return t
         if method == "GET" and m(r"/teams/name/([^/]+)"):
             n = m(r"/teams/name/([^/]+)").group(1)
             for t in self.teams.values():
@@ -200,6 +205,14 @@ class Chat:
             if method == "DELETE":
                 self.members[r.group(1)].discard(r.group(2))
                 return {}
+        if method == "POST" and p == "/channels/direct":     # the DM of a pair, made once — like the server's
+            a, b = list(body or [])[:2]
+            for cid in self.channels:
+                if self.channels[cid]["type"] == "D" and self.members[cid] == {a, b}:
+                    return self.channels[cid]
+            name = "__".join(sorted(self.users[x]["username"] for x in (a, b)))
+            cid = self.channel(next(iter(self.teams)), name, "D", {a, b})
+            return self.channels[cid]
         if method == "POST" and m(rf"/channels/{I}/members"):
             self.members[m(rf"/channels/{I}/members").group(1)].add(body["user_id"])
             return {}

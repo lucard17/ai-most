@@ -347,6 +347,88 @@ class AnyPerson(World):
         self.assertIn("Enable the bot @ann-old", self.confirm_post()["message"])
 
 
+class SelfService(World):
+    """``/bot add`` (commands spec): a person orders their first bot in the chat — the origin and the name come from
+    the callback, the edge posts every answer itself; no bridge is ever constructed in this world."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_edge(EDGE_ADMIN_ORIGINS="bot-create=*")
+
+    def order(self, user, text, plugins="admin"):
+        from aimost import commands
+        if plugins is None:
+            return commands.run(self.e, "bot", {"user_id": user, "user_name": self.c.users[user]["username"],
+                                                "team_id": self.team, "channel_id": self.pub, "text": text})
+        with mock.patch.dict(os.environ, {"AIMOST_PLUGINS": plugins}):
+            return commands.run(self.e, "bot", {"user_id": user, "user_name": self.c.users[user]["username"],
+                                                "team_id": self.team, "channel_id": self.pub, "text": text})
+
+    def cards(self):
+        return [p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin"))]
+
+    def test_the_card_names_the_person_the_server_saw(self):
+        out = self.order(self.bob, 'add review "code review help"')
+        self.assertIn("Ordered `@bob-review`", out)
+        self.assertIn("recorded", out)
+        cards = self.cards()
+        self.assertEqual(len(cards), 1, "one request post")
+        req = cards[0]["props"][P("admin")]
+        self.assertEqual(req["origin"], "bob")
+        self.assertEqual(req["target"]["username"], "bob-review")
+        self.assertEqual(req["target"]["owner"], "bob", "owner and origin are the callback's person")
+        self.assertEqual(req["target"]["channels"], [], "the bot joins no channel")
+        self.assertEqual(cards[0]["user_id"], self.c.me, "the edge's own bot posts the card")
+        self.assertIn("Asks: `bob`", self.confirm_post()["message"])
+        self.assertEqual([j["result"] for j in self.journal()], ["ordered", "asked"])
+
+    def test_press_creates_the_bot_and_the_owner_learns_it_from_code(self):
+        self.order(self.bob, 'add review "code review help"')
+        r = self.press()
+        self.assertIn("✅ done", r["update"]["message"])
+        bot = next(b for b in self.c.bots.values() if b["username"] == "bob-review")
+        self.assertEqual(bot["owner_id"], self.bob)
+        dms = [p for p in self.c.posts.values()
+               if self.c.channels[p["channel_id"]]["type"] == "D" and p["user_id"] == self.c.me
+               and self.c.channels[p["channel_id"]]["team_id"] == self.team
+               and self.bob in self.c.members[p["channel_id"]]]
+        self.assertEqual(len(dms), 1, "the edge DMs the owner")
+        for frag in ("you are its owner", "/bot-token bob-review", "joined no channel"):
+            self.assertIn(frag, dms[0]["message"])
+        self.assertNotIn("```", dms[0]["message"], "no secret in the DM")
+        self.assertEqual([j["result"] for j in self.journal()], ["ordered", "asked", "started", "done"],
+                         "the token is not held: the person has no bot to claim with — `/bot-token` is the way")
+
+    def test_the_status_tells_the_state(self):
+        self.assertIn("Nothing recorded for you yet", self.order(self.bob, "add status"))
+        self.order(self.bob, 'add review "x"')
+        self.assertIn("@bob-review — recorded", self.order(self.bob, "add status"))
+        self.press()
+        self.assertIn("@bob-review — created", self.order(self.bob, "add status"))
+        self.order(self.bob, 'add ops "watch"')
+        self.press(answer="no")
+        st = self.order(self.bob, "add status")
+        self.assertIn("@bob-ops — refused", st)
+        self.assertIn("declined by @ann", st)
+        self.assertIn("Nothing recorded for you yet", self.order(self.ann, "add status"), "the journal speaks per person")
+
+    def test_refusals_leave_no_request_post(self):
+        self.assertIn("/bot add <role>", self.order(self.bob, "add"))
+        self.assertIn("what the bot is for", self.order(self.bob, "add review"))
+        self.assertIn("A role is letters", self.order(self.bob, "add ../evil x"))
+        self.assertIn("Say it shorter", self.order(self.bob, 'add review "' + "y" * 200 + '"'))
+        self.make_edge()                                    # the default list: the edge owner only
+        self.assertIn("Cannot order: bot-create is asked only by ann", self.order(self.bob, 'add review "x"'))
+        self.make_edge(EDGE_ADMIN_ORIGINS="bot-create=*")
+        self.c.user("bob-review")
+        self.assertIn("`@bob-review` is taken", self.order(self.bob, 'add review "x"'))
+        self.assertEqual(self.cards(), [], "nothing of the above reached the log channel")
+
+    def test_without_the_admin_plugin_the_command_says_so(self):
+        self.assertIn("not set up", self.order(self.bob, 'add review "x"', plugins=None))
+        self.assertEqual(self.cards(), [])
+
+
 class Refusals(World):
     def refused(self, out):
         self.assertIn("refused", out)
@@ -468,6 +550,16 @@ class Requester(IsolatedTest):
         self.assertEqual(calls[2][2]["props"][P("admin")], req)
         self.assertEqual(calls[3][2]["command"], f"/admin {'p' * 26}")
         self.assertTrue(all(c[3] == "T" for c in calls), "the admin role's bot token")
+
+    def test_no_admin_bot_names_bot_add(self):
+        # the dead end of task 3: a person whose machine has no admin-role bot is pointed at the chat command
+        req = request.normalize({"action": "bot-create", "target": {"team": "t", "username": "ann-x", "owner": "ann"},
+                                 "why": "w", "origin": "ann"})
+        with mock.patch.object(request.connections, "bot", return_value=None):
+            with self.assertRaises(request.RequestError) as x:
+                request.send({"NAME": "c", "TEAM": "t", "ADMIN_CHANNEL": "log"}, req)
+        self.assertEqual(x.exception.code, 2)
+        self.assertIn("`/bot add <role> \"<purpose>\"`", str(x.exception))
 
     def test_send_and_claim_use_the_connection_admin_command(self):
         # a server whose admin command is not named “admin” (chat-admin): the connection says so, the request must

@@ -38,7 +38,8 @@ def send(conn: dict, req: dict, channel: str = "", thread: str = "", ids: bool =
     bot = conn.get("ADMIN_BOT") or "admin"
     tok = connections.bot(conn, bot)
     if not tok:
-        raise RequestError(f"no bot of the admin role ({bot}) on connection {conn['NAME']}")
+        raise RequestError(f"no bot of the admin role ({bot}) on connection {conn['NAME']}; a person without a bot "
+                           f"orders one in the chat: `/bot add <role> \"<purpose>\"` — no credential needed there")
     name = channel or conn.get("ADMIN_CHANNEL") or "admin-log"
     try:
         team = mattermost.api(conn, "GET", f"/teams/name/{urllib.parse.quote(conn['TEAM'])}", token=tok)["id"]

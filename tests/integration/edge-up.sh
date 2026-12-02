@@ -39,6 +39,7 @@ EDGE_OWNER=owner
 EDGE_ADMIN_SECRET=$admin_secret
 EDGE_ADMIN_CMD_TOKEN=$cmd_token
 EDGE_ADMIN_REQUESTER=$(env_get AIMOST_IT_ADMIN_BOT_ID)
+EDGE_ADMIN_ORIGINS="bot-create=*"                     # any person may order their own bot (/bot add, admin spec)
 EDGE_ADMIN_CONFIRMERS=$(env_get AIMOST_IT_USER_ID_OWNER)
 EDGE_ADMIN_LOG_CHANNEL=$(env_get AIMOST_IT_ADMIN_CHANNEL)
 EDGE_ADMIN_STATE=/edge-data/admin

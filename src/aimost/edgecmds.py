@@ -8,11 +8,16 @@
   file) or revokes all of them; ``/bot-token key`` — the owner's button key (edge spec).
 - ``/agent status [role]``, ``/agent who`` — answered from the bots' heartbeat (status spec), without the owner's machine.
 - ``/agent waiting``, ``/agent mute|follow <role>`` (bridge), ``/agent ask <role> "<text>"`` (session) — command posts.
+- ``/bot add <role> "<purpose>"``, ``/bot add status`` — a person orders their first bot from the chat (commands spec):
+  the name and the owner come from the callback, the admin plugin's executor runs the confirmation, and every answer
+  here is posted by the edge's code. The order needs the ``admin`` plugin set up on the server; without it the command
+  says so ephemerally and nothing is created.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import time
@@ -357,6 +362,116 @@ def _status(call: Call) -> str:
     return status_text(call.edge, owned_bots(call.edge, call.user_id))
 
 
+# ── /bot add — a person orders their first bot from the chat (the admin plugin executes the confirmed order)
+BOT_ADD_HELP = ('`/bot add <role> "<what it is for>"` — order a bot named `@<your login>-<role>`: this command carries '
+                'your name, the server vouches for it, a confirmer approves — then the bot is yours · '
+                '`/bot add status` — your requests and their state')
+BOT_ROLE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
+BOT_PURPOSE_MAX = 160
+_ADD_STATES = {"ordered": "recorded", "asked": "recorded", "started": "confirmed", "held": "confirmed",
+               "done": "created", "partial": "created", "declined": "refused", "refused": "refused",
+               "error": "failed"}
+
+
+def bot_add(call: Call) -> str:
+    edge, args = call.edge, call.args
+    if not args or args[0] == "help":
+        return BOT_ADD_HELP
+    if args[0] == "status":
+        return bot_add_status(call)
+    # the process that runs edge commands is the edge: it enables plugins by name in AIMOST_PLUGINS (extensions spec)
+    from .connections import _split
+    if "admin" not in _split(os.environ.get("AIMOST_PLUGINS", "")):
+        return "Ordering bots is not set up on this server — ask the chat admin to enable the admin plugin."
+    from aimost_admin import executor
+    role = args[0].lstrip("@").lower()
+    purpose = " ".join(args[1:]).strip()
+    login = (call.user_name or "").strip().lower()
+    if not login:
+        return "The command did not carry your login — run it once more from your account."
+    if not BOT_ROLE.fullmatch(role):
+        return ("A role is letters, digits, `.`, `_`, `-` — nothing to name `" + role + "`.\n" + BOT_ADD_HELP)
+    name = f"{login}-{role}"
+    if not executor.NAME.fullmatch(name):
+        return f"`@{name}` does not fit the name rule (64 characters together) — try a shorter role."
+    if not purpose:
+        return 'Say what the bot is for: `/bot add ' + role + ' "<purpose>"`'
+    if len(purpose) > BOT_PURPOSE_MAX:
+        return f"Say it shorter than {BOT_PURPOSE_MAX} characters — one line is enough."
+    if not call.team_id:
+        return "Order your bot in a channel of a team — the bot is created in that team."
+    admin = executor.admin(edge)
+    try:
+        team = edge.api("GET", f"/teams/{call.team_id}")["name"]
+    except Exception:
+        return "The team of this channel is not visible — run the command once more."
+    req = {"action": "bot-create", "origin": login, "why": f"/bot add: {purpose}",
+           "target": {"team": team, "username": name, "display_name": name, "description": purpose,
+                      "owner": login, "channels": []}}
+    try:
+        executor.validate(req, admin.origins())
+    except executor.Refused as e:
+        return f"Cannot order: {e}"
+    try:
+        edge.api("GET", f"/users/username/{name}")
+        return f"Name `@{name}` is taken already — order a different role."
+    except urllib.error.HTTPError as x:
+        if x.code != 404:
+            return "The chat did not answer — nothing was ordered, try again."
+    except Exception:
+        return "The chat did not answer — nothing was ordered, try again."
+    try:
+        pid, out = admin.command_request(req, login)
+    except executor.Refused as e:
+        return f"Cannot order: {e}"
+    if out.startswith("admin: refused — "):
+        return f"Cannot order — {out[len('admin: refused — '):]}"
+    return (f"Ordered `@{name}` — request `{pid}` recorded. A confirmer has 15 minutes to press; "
+            f"until then nothing exists. Your requests — `/bot add status`.")
+
+
+def bot_add_status(call: Call) -> str:
+    from aimost_admin import executor
+    login = (call.user_name or "").strip().lower()
+    path = os.path.join(executor.admin(call.edge).state, "journal.jsonl")
+    recs = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                try:
+                    recs.append(json.loads(raw))
+                except ValueError:
+                    pass
+    except OSError:
+        recs = []
+    mine: dict = {}
+    for j in recs:
+        pid, st = j.get("target"), _ADD_STATES.get(j.get("result"))
+        if not pid or not st or j.get("action") not in (None, "bot-create"):
+            continue
+        cur = mine.get(pid)
+        if cur is None and j.get("origin") != login:
+            continue                       # a press refusal is read only for a request already anchored here
+        why = j.get("why") or (f"declined by @{j['confirmed_by']}" if j.get("confirmed_by") else "")
+        at = j.get("at", 0)
+        if cur is None:
+            mine[pid] = [at, st, why, j.get("bot") or ""]
+        elif at >= cur[0]:
+            cur[0], cur[1] = at, st
+            if why:
+                cur[2] = why
+            cur[3] = j.get("bot") or cur[3]
+    if not mine:
+        return "Nothing recorded for you yet.\n" + BOT_ADD_HELP
+    now = time.localtime()
+    rows = []
+    for pid, (at, st, why, bot) in sorted(mine.items(), key=lambda kv: -kv[1][0])[:15]:
+        t = time.localtime(at / 1000)
+        when = time.strftime("%H:%M" if t[:3] == now[:3] else "%Y-%m-%d %H:%M", t)
+        rows.append(f"- @{bot or '?'} — {st} · {when}" + (f" · {why[:80]}" if why and st == "refused" else ""))
+    return "Your bot requests:\n" + "\n".join(rows) + "\n\n" + BOT_ADD_HELP
+
+
 register(Command("unfollow", "", "edge", "unfollow quiet bot threads", "[@<bot> [period|off] | list]",
                  who=("owner", "person"), handler=unfollow))
 register(Command("bot-token", "", "edge", "issue or revoke your bot's token or button key", "<bot> [revoke] | key [revoke]",
@@ -373,3 +488,5 @@ register(Command("agent", "mode", "bridge", "the role's inbox mode: where it is 
                  role_arg=0))
 register(Command("agent", "ask", "session", "ask a role; arrives in its inbox", "<role> \"<text>\"",
                  who=("owner", "person"), role_arg=0, min_args=2))
+register(Command("bot", "add", "edge", "order your own bot; an admin confirms, then it is yours",
+                 '<role> "<purpose>" | status', who=("owner", "person"), handler=bot_add))
