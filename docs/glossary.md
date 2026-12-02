@@ -32,7 +32,7 @@ Defined in: [`openspec/specs/edge/spec.md`](../openspec/specs/edge/spec.md).
 ### fill
 What a role inside a bot is: `/bot` is the Mattermost entity and its lifecycle, `/agent` is the fill — the role that
 answers behind the entity.
-Defined in: [`openspec/changes/bot-add-self-service/proposal.md`](../openspec/changes/bot-add-self-service/proposal.md).
+Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.md).
 
 ### journal
 The edge's own record of requests it formed and actions it executed; `/bot add status` and refusal auditing read it,

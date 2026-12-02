@@ -6,11 +6,11 @@ Its only argument is a short token checked to be a legal first segment of a bot 
 valid call SHALL form the usual admin request (same card, origins, confirmers and window as a `bot-create`), naming
 the caller as the claimant from the command callback, and answer the caller ephemerally that the request is recorded;
 `/bot prefix` with no arguments SHALL answer the help line and `/bot prefix status` SHALL list the caller's claims
-with states (recorded, confirmed, claimed, refused) from the [edge](../../../../docs/glossary.md#edge)'s [journal](../../../../docs/glossary.md#journal). A claim SHALL be refused ephemerally
+with states (recorded, confirmed, claimed, refused) from the [edge](../../../../../docs/glossary.md#edge)'s [journal](../../../../../docs/glossary.md#journal). A claim SHALL be refused ephemerally
 when the token is already held by another person, and the refusal SHALL name the reason.
 
 #### Scenario: the claim travels like an order
-- **WHEN** a [person](../../../../docs/glossary.md#person) calls `/bot prefix ep` and a [confirmer](../../../../docs/glossary.md#confirmer) presses inside the window
+- **WHEN** a [person](../../../../../docs/glossary.md#person) calls `/bot prefix ep` and a [confirmer](../../../../../docs/glossary.md#confirmer) presses inside the window
 - **THEN** the ephemeral answers record and then confirm the claim, the card named the claimant and the token from
   the callback, and the journal holds the claim
 Test: `tests/test_commands.py` (BotPrefix)
@@ -51,7 +51,7 @@ Test: `tests/test_commands.py` (BotPrefix, name resolution and holding)
 arguments are a role name (validated by the bot-name rule) and a purpose text — nothing else; the created bot SHALL
 join no channel, and the creation notice SHALL carry the one-line how-to of adding it to a channel. The bot SHALL be
 named `<prefix>-<role>` when the caller holds a confirmed bot prefix claim (see the naming requirement above) and
-`<caller login>-<role>` otherwise, with the caller as its [owner](../../../../docs/glossary.md#owner) — neither the
+`<caller login>-<role>` otherwise, with the caller as its [owner](../../../../../docs/glossary.md#owner) — neither the
 name prefix nor the owner is settable
 by an argument. A valid call SHALL form the usual admin request (same card, origins, confirmers and window as any
 `bot-create`) and answer the caller ephemerally that the request is recorded, naming it; a malformed call or a name

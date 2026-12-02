@@ -5,7 +5,7 @@ A confirmed bot prefix claim SHALL be recorded in the edge journal with the clai
 transitions (recorded, confirmed, claimed, refused), and it SHALL carry the caller's id from the command callback —
 never a client-declared field. The card for a claim SHALL name the claimant and the token, travel the same window,
 fingerprint and confirmer checks as any admin request, and every answer to the claimant on this path SHALL be posted
-by the [edge](../../../../docs/glossary.md#edge)'s code.
+by the [edge](../../../../../docs/glossary.md#edge)'s code.
 
 #### Scenario: every bridge is down
 - **WHEN** no bridge or session of any machine is running, the edge is up, and a person walks `/bot prefix` from the

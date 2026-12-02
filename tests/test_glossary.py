@@ -40,6 +40,21 @@ class Glossary(unittest.TestCase):
                               "%s links to docs/glossary.md#%s, which has no such entry"
                               % (os.path.relpath(path, ROOT), m.group(1)))
 
+    def test_relative_links_resolve(self):
+        """An anchor can be right and the path still wrong: a delta in openspec/changes/<name>/specs/<cap>/ is deeper
+        than the canon it will be applied into, and the same number of `../` lands inside openspec/."""
+        for path in _markdown_files():
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            for m in re.finditer(r"\]\(([^)\s]+)\)", text):
+                target = m.group(1).split("#")[0]
+                if not target or target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                resolved = os.path.normpath(os.path.join(os.path.dirname(path), target))
+                self.assertTrue(os.path.exists(resolved),
+                                "%s links to %s, which resolves to missing %s"
+                                % (os.path.relpath(path, ROOT), m.group(1), os.path.relpath(resolved, ROOT)))
+
     def test_entry_targets_exist(self):
         rel = re.findall(r"Defined in: \[`[^`]+`\]\(([^)]+)\)", self.glossary)
         self.assertGreater(len(rel), 0, "no 'Defined in' links parsed — the glossary format changed")

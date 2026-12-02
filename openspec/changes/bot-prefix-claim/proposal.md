@@ -11,7 +11,7 @@ order was confirmed. On 02.12 the naming was agreed with the maintainer: the log
 a person may claim a short [bot prefix](../../../docs/glossary.md#bot-prefix) (`ep`) once, and from then on the bots
 they order are named `<prefix>-<role>`.
 
-The claim is an identity act, not a setting: it is confirmed by an administrator exactly like a [bot order](bot-add-self-service/proposal.md)
+The claim is an identity act, not a setting: it is confirmed by an administrator exactly like a [bot order](../archive/2026-12-03-bot-add-self-service/proposal.md)
 is, it is bound in the [edge](../../../docs/glossary.md#edge)'s [journal](../../../docs/glossary.md#journal), and while
 it is held the prefix belongs to one person — Mattermost usernames are global, so two people cannot share `ep`.
 

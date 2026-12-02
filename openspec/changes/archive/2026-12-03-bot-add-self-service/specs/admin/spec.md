@@ -1,10 +1,10 @@
 ## ADDED Requirements
 
 ### Requirement: A command-formed request carries the server's caller
-When the [edge](../../../../docs/glossary.md#edge) forms an admin request itself from a slash command, the request's
-[origin](../../../../docs/glossary.md#origin) SHALL be the user the command
+When the [edge](../../../../../docs/glossary.md#edge) forms an admin request itself from a slash command, the request's
+[origin](../../../../../docs/glossary.md#origin) SHALL be the user the command
 callback carried — never a field sent by a client. The `EDGE_ADMIN_ORIGINS` check, the
-[confirmers](../../../../docs/glossary.md#confirmer), the fingerprint and the window SHALL apply to such a request
+[confirmers](../../../../../docs/glossary.md#confirmer), the fingerprint and the window SHALL apply to such a request
 unchanged. A client-sent request keeps today's rules; its exit-2 path (no
 bot of the admin role on the machine) SHALL name `/bot add` as the way for a person without a bot.
 
@@ -18,7 +18,7 @@ Test: `tests/test_commands.py` (BotAdd asserts the executor sees origin == calle
 After executing a `bot-create` that was formed from `/bot add`, the edge SHALL open a direct
 message to the owner from its own bot: the bot exists, the person is its owner, `/bot-token <name>` gives the key, and
 one line says how the owner adds the bot to a channel (the bot joins none by itself). The post MUST NOT carry the
-token or any secret. The [journal](../../../../docs/glossary.md#journal) line stays as for any executed action; a failed DM
+token or any secret. The [journal](../../../../../docs/glossary.md#journal) line stays as for any executed action; a failed DM
 is logged and does not undo the creation.
 
 #### Scenario: the person learns the fact from code
