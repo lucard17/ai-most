@@ -4,7 +4,8 @@ session is the same session", "The wake log records reading, not launching", ses
 The delivery hook hands events to a session that is running a turn; the dispatcher covers the rest, every pass:
 
     live and idle (``claude agents --json``: status idle) → an inter-session message "N new in inbox — /inbox", sent by a
-        short ``claude -p`` on a cheap model with SendMessage — the standard path, independent of the terminal;
+        short ``claude -p`` on a cheap model with SendMessage — the standard path, independent of the terminal; the
+        messenger carries ``$AIMOST_WAKE_ARGS`` and the role's ``--settings`` too, so it runs where the role runs;
     live and busy → nothing (the hook delivers), unless the turn has ended (the transcript's last meaningful record is
         the end of a turn) or the transcript has been silent for AIMOST_BUSY_QUIET_S (120 s): "busy" is then background
         work after the turn, and the session is woken as idle;
@@ -357,13 +358,26 @@ def _one(box: inbox.Inbox, n: int, agents: list, entry: dict) -> None:
             log(f"{name}: busy, but the transcript has been silent for {age} s — waking by message")
     if st == "busy":
         return
+    settings = ""
+    if os.environ.get("AIMOST_WAKE_SETTINGS"):
+        try:
+            r = subprocess.run(shlex.split(os.environ["AIMOST_WAKE_SETTINGS"]) + [name], capture_output=True,
+                               text=True, timeout=10)
+            settings = r.stdout.strip() if r.returncode == 0 else ""
+        except (OSError, subprocess.TimeoutExpired):
+            settings = ""
     if st == "idle":
         model = os.environ.get("AIMOST_WAKE_MODEL", "haiku")
         prompt = (f"Load tools via ToolSearch 'select:SendMessage,ListAgents'. Send exactly one SendMessage to the local "
                   f"session named '{name}' with text: '{turn_origin.WAKE_PREFIX} {name}: {n} new in inbox — /inbox'. "
                   "Reply only 'done' or the error.")
-        rc = wake_run(name, [claude_bin(), "-p", "--model", model, "--permission-mode", "bypassPermissions", prompt],
-                      cwd=paths.private_dir(paths.state_dir() / "wake").as_posix(), timeout=120)
+        # the messenger must live where the role's sessions live — on another provider it wakes the subscription, not the role
+        argv = [claude_bin(), "-p"] + shlex.split(os.environ.get("AIMOST_WAKE_ARGS", "")) + \
+            ["--model", model, "--permission-mode", "bypassPermissions"]
+        if settings:
+            argv += ["--settings", settings]
+        argv.append(prompt)
+        rc = wake_run(name, argv, cwd=paths.private_dir(paths.state_dir() / "wake").as_posix(), timeout=120)
         if rc != 0:
             log(f"wake {name} ({n}) — claude -p failed, retry on the next pass")
             _write(woke, prev, now)
@@ -380,14 +394,6 @@ def _one(box: inbox.Inbox, n: int, agents: list, entry: dict) -> None:
         _write(woke, total, now, "orphan")
         return
     wd = session_dir(sid)
-    settings = ""
-    if os.environ.get("AIMOST_WAKE_SETTINGS"):
-        try:
-            r = subprocess.run(shlex.split(os.environ["AIMOST_WAKE_SETTINGS"]) + [name], capture_output=True,
-                               text=True, timeout=10)
-            settings = r.stdout.strip() if r.returncode == 0 else ""
-        except (OSError, subprocess.TimeoutExpired):
-            settings = ""
     argv = [claude_bin(), "--bg"] + shlex.split(os.environ.get("AIMOST_WAKE_ARGS", "")) + ["-n", name]
     if settings:
         argv += ["--settings", settings]

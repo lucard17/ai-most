@@ -92,6 +92,17 @@ class Wake(DispatchTest):
         self.once()
         self.assertIn("wake steward — read within", self.dlog())
 
+    def test_idle_wake_is_provider_aware_too(self):
+        # the -p messenger runs where the role's sessions live: AIMOST_WAKE_ARGS and the per-role settings reach it too
+        settings = self.tmp / "settings"
+        settings.write_text('#!/bin/sh\n[ "$2" = steward ] && echo \'{"env":{"X":"1"}}\'\nexit 0\n')
+        settings.chmod(0o755)
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
+        self.once(AIMOST_WAKE_ARGS="--settings /home/go/go.json", AIMOST_WAKE_SETTINGS=f"{settings} settings")
+        c = self.calls()
+        self.assertEqual(self.n("-p --settings /home/go/go.json --model haiku"), 1)
+        self.assertIn('--permission-mode bypassPermissions --settings {"env":{"X":"1"}}', c)
+
     def test_only_new_lines_wake_and_min_interval(self):
         self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
         self.once()
