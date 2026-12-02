@@ -39,15 +39,15 @@ sequenceDiagram
     participant L as confirmer (l17)
     P->>M: /bot-add agent --channel review "code review help"
     M->>E: slash callback — UserID verified by the server
-    E->>E: form check; name forced to p-agent (<login>-<role>); owner := caller, no argument
+    E->>E: form check, name forced to login-role, owner is the caller (no argument)
     E-->>P: ephemeral: request 4d9x… recorded, waiting for confirmation
     E->>A: confirmation card + buttons (signed with EDGE_ADMIN_SECRET)
     L->>M: ✅ press inside the window, same fingerprint
     M->>E: action callback — UserID verified by the server
-    E->>E: execute: users → convert_to_bot → bots, team, channels; journal
+    E->>E: execute users, convert_to_bot, bots, team, channels — journal
     E->>P: DM: "@p-agent is created, you are its owner — the key: /bot-token p-agent"
     P->>M: /bot-token p-agent
-    E-->>P: ephemeral token (owner check owns_bots; behavior unchanged)
+    E-->>P: ephemeral token — owner check owns_bots, behavior unchanged
     Note over E,P: every word the person sees on this path — accepted, refused, expired, created, status — is posted by code
 ```
 
