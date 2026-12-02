@@ -327,15 +327,20 @@ class Real(IsolatedTest):
         self.assertEqual(len(self.reminders()), 2)
 
     def test_digest_once_per_slot_and_none_when_empty(self):
-        slot = time.strftime("%H:%M", time.localtime(time.time() - 60))
+        # the slot is “now − 1 min” taken by the same injected time and never earlier than today's midnight:
+        # by the real clock “now − 1 min” lands on yesterday right after midnight UTC, and “yesterday 23:59”
+        # is not a window of today — both main and #55 tripped on that on 02.12
+        now = time.time() + 30
+        mid = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+        slot = time.strftime("%H:%M", time.localtime(max(mid, now - 60)))
         self.write_env(digest=slot)
-        waiting.waiting_remind(waiting.context(self.conn))
+        waiting.waiting_remind(waiting.context(self.conn), now)
         self.assertEqual(self.reminders(), [], "nothing waiting — no digest")
         (self.tmp / "state" / "link" / "it.remind.json").unlink()
         self.ask("a?")
         self.ask("b?", blocking=True)
-        waiting.waiting_remind(waiting.context(self.conn))
-        waiting.waiting_remind(waiting.context(self.conn))
+        waiting.waiting_remind(waiting.context(self.conn), now)
+        waiting.waiting_remind(waiting.context(self.conn), now)
         rem = self.reminders()
         self.assertEqual(len(rem), 1)
         self.assertTrue(rem[0]["message"].startswith("📋 Digest: 2 waiting, 1 of them 🔴"), rem[0]["message"])
