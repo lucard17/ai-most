@@ -49,6 +49,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
@@ -229,6 +230,8 @@ class Link:
         self.full_end = 0.0
         self.beat_at = 0.0
         self.hours_warned: set = set()        # bad HOURS lines are logged once per run, not every beat
+        self.refused: Dict[str, str] = {}     # role → “HTTP 401”: a token-death episode on this connection
+        self.alerted_ts = 0.0                 # when the episode was last posted to an admin channel
         self.watchers: List[ws.Watcher] = []
 
     # ── basics ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -671,11 +674,16 @@ class Link:
                 continue
             try:
                 self.pass_bot(who)
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    self.refused[who] = f"HTTP {e.code}"
+                log(f"[{self.name}] {who}: pass failed: {type(e).__name__}: {e} — retrying on the next pass")
             except Exception as e:
                 # one bot's failure costs that bot this pass only — the others, the warnings and the heartbeat run
                 log(f"[{self.name}] {who}: pass failed: {type(e).__name__}: {e} — retrying on the next pass")
         if only is None:
             self.full_end = time.time()
+            self.check_refused()
         self.warn_unrouted()
         for fn in list(TICK_HOOKS):
             try:
@@ -683,6 +691,17 @@ class Link:
             except Exception as e:
                 log(f"[{self.name}] tick hook {getattr(fn, '__name__', fn)}: {e}")
         self.heartbeat()
+
+    def check_refused(self) -> None:
+        """Several role tokens refused at once is not several dead bots — it is the server refusing every token
+        (an ``EnableUserAccessTokens`` flip on Mattermost 11+ kills them for good). Post once per episode, not
+        once per pass; ``AIMOST_401_ALERT_ROLES`` and ``AIMOST_401_ALERT_COOLDOWN_S`` retune it."""
+        if len(self.refused) < int(os.environ.get("AIMOST_401_ALERT_ROLES", "3")):
+            return
+        if time.time() - self.alerted_ts < float(os.environ.get("AIMOST_401_ALERT_COOLDOWN_S", "3600")):
+            return
+        self.alerted_ts = time.time()
+        alert_refused(self.name, self.c.get("URL", ""), self.refused)
 
     def pass_bot(self, who: str) -> None:
         sp = state_dir() / f"{self.name}.{who}.json"
@@ -880,6 +899,38 @@ class Wakeups:
         return d
 
 
+_dead_attempts: Dict[str, int] = {}    # connection → consecutive starts where every token was refused
+
+
+def alert_refused(name: str, url: str, refused: Dict[str, str]) -> None:
+    """The tokens of ``name`` are refused — that connection cannot carry its own news: post from the default
+    one when it lives, else from any live connection, into its ``ADMIN_CHANNEL``."""
+    roles = ", ".join(f"`{r}` ({d})" for r, d in sorted(refused.items()))
+    text = (f"🔐 aimost link: connection **{name}** ({url}) — {len(refused)} role tokens refused ({roles}): "
+            "the bridge delivers nothing there. If the server flipped `ServiceSettings.EnableUserAccessTokens` "
+            "off, its tokens are dead for good on Mattermost 11+: turn the flag back on, reissue each token "
+            "(`mmctl token generate <bot> <desc>`), write them into `~/.config/aimost/bots/<connection>/<role>` "
+            "(mode 600) and restart aimost-link.")
+    default = connections.default_name()
+    order = ([default] if default and default != name else []) + [n for n in sorted(connections.connections())
+                                                                  if n != name]
+    for cn in order:
+        try:
+            x = linkctx.context(connections.connections()[cn])
+            if not x.bots:
+                continue
+            who = "admin" if "admin" in x.bots else sorted(x.bots)[0]
+            team = x.api("GET", f"/teams/name/{urllib.parse.quote(x.c.get('TEAM', ''))}", who=who)["id"]
+            chan = x.api("GET", f"/teams/{team}/channels/name/{x.c.get('ADMIN_CHANNEL') or 'admin-log'}",
+                         who=who)["id"]
+            x.api("POST", "/posts", {"channel_id": chan, "message": text}, who=who)
+            log(f"[{name}] refused-tokens alert posted to ~{cn}")
+            return
+        except Exception as e:
+            log(f"[{name}] alert via connection {cn}: {e}")
+    log(f"[{name}] {len(refused)} refused tokens ({roles}) — no live connection to alert on")
+
+
 def connect(pending: Dict[str, Connection]) -> List[Link]:
     """Connections that came up; the rest stay in ``pending`` for a retry — after a reboot the chat server may come up
     after the bridge."""
@@ -889,15 +940,19 @@ def connect(pending: Dict[str, Connection]) -> List[Link]:
             x = Link(c)
             if x.bots:
                 del pending[name]
+                _dead_attempts.pop(name, None)
                 out.append(x)
                 if x.ctx.dead:
                     log(f"[{name}] roles with refused tokens are skipped: "
                         + ", ".join(f"{r} ({d})" for r, d in x.ctx.dead.items()))
                 log(f"connection {name} ({c.get('URL')}): {', '.join(x.bots)}")
             elif x.ctx.dead:
+                at = _dead_attempts[name] = _dead_attempts.get(name, 0) + 1
                 log(f"[{name}] every role token here is refused ("
                     + ", ".join(f"{r}: {d}" for r, d in x.ctx.dead.items())
                     + f") — retry in {RETRY_S:g} s; retired bots' leftovers go with `aimost bot rm <role> --forget`")
+                if at == 2:    # one bad start is a bad moment; two in a row is the token-death outage
+                    alert_refused(name, c.get("URL", ""), dict(x.ctx.dead))
             else:
                 del pending[name]
                 log(f"[{name}] no role bots — skipped")

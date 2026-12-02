@@ -56,6 +56,7 @@ def fake_link(c=None, threads=None, humans=None):
     x.is_human = dict(humans or {})
     x.ctx = types.SimpleNamespace(owner_ids=lambda role: {"OWN"})
     x.paused, x.loop_free = set(), set()
+    x.refused, x.alerted_ts = {}, 0.0
     x.sent = []
     x.api = lambda method, path, body=None, who=None: x.sent.append((method, path, body)) or {}
     return x
@@ -304,6 +305,111 @@ class DeadToken(IsolatedTest):
         self.assertGreater(x.full_end, 0.0, "the pass completed despite the failed bot")
         self.assertTrue((link.state_dir() / "t.alpha.json").is_file(), "the live bot was passed")
         self.assertIn("beta", err.getvalue())
+
+
+class RefusedAlert(IsolatedTest):
+    """A whole connection's tokens turning into 401/403 is an outage, not a detail (mp incident 02.12: silent
+    for 8 hours — on 12.x flipping EnableUserAccessTokens off kills the tokens for good). The bridge names the
+    episode in its log AND posts once to an admin channel of a connection that is still alive."""
+
+    def setUp(self):
+        super().setUp()
+        linkctx._ctx.clear()
+        self.addCleanup(linkctx._ctx.clear)
+        link._dead_attempts.clear()
+        self.addCleanup(link._dead_attempts.clear)
+        cfg = self.tmp / "config"
+        (cfg / "connections").mkdir(parents=True, exist_ok=True)
+        (cfg / "default").write_text("alive")
+        (cfg / "connections" / "alive.env").write_text(
+            "URL=http://alive\nTEAM=at\nOWNER=own\nSESSIONS=admin\nADMIN_CHANNEL=log\n")
+        d = cfg / "bots" / "alive"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "admin").write_text("alive-tok")
+
+    def srv(self, die):
+        """The server side: every call of a connection in ``die`` is refused with 401. Returns posted messages."""
+        posts = []
+
+        def api(c, method, path, body=None, token=None):
+            if c.get("NAME") in die:
+                raise mm.HTTPError(path, 401, "expired", {}, io.BytesIO(b"{}"))
+            if path == "/users/me":
+                return {"id": "AID", "username": "l17-admin"}
+            if path.startswith("/users/username/"):
+                return {"id": "OWN"}
+            if path.startswith("/teams/name/"):
+                return {"id": "TID"}
+            if "/channels/name/" in path:
+                return {"id": "CHID"}
+            if method == "POST" and path == "/posts":
+                posts.append((c["NAME"], body["channel_id"], body["message"]))
+                return {"id": "P"}
+            return {}
+
+        p = mock.patch.object(mm, "api", api)
+        p.start()
+        self.addCleanup(p.stop)
+        return posts
+
+    def dying_link(self, n):
+        x = fake_link(c={"NAME": "dying", "TEAM": "dt"})
+        x.name, x.c["URL"] = "dying", "http://dying"
+        x.bots = {f"r{i}": f"tok{i}" for i in range(n)}
+        x.ids = {r: f"I-{r}" for r in x.bots}
+        x.handle = {r: f"h-{r}" for r in x.bots}
+        x.unrouted, x.unrouted_path, x.delivered, x.delivered_path = {}, self.tmp / "u.json", {}, self.tmp / "d.json"
+        x.full_end, x.beat_at = 0.0, 0.0
+
+        def api(method, path, body=None, who=None):
+            raise mm.HTTPError(path, 401, "expired", {}, io.BytesIO(b"{}"))
+
+        x.api = api
+        return x
+
+    def test_three_refused_bots_alert_a_live_connection_once(self):
+        posts = self.srv(die={"dying"})
+        x = self.dying_link(3)
+        with redirect_stderr(io.StringIO()):
+            x.once()
+            x.once()        # the episode goes on — one alert, not one per pass
+        self.assertEqual(len(posts), 1, "one alert per episode")
+        conn, ch, msg = posts[0]
+        self.assertEqual((conn, ch), ("alive", "CHID"), "posted where a human will see it")
+        self.assertIn("**dying**", msg)
+        self.assertIn("EnableUserAccessTokens", msg, "the post says how to revive — on 12.x reissue is a must")
+
+    def test_below_the_threshold_no_alert(self):
+        posts = self.srv(die={"dying"})
+        x = self.dying_link(2)
+        with redirect_stderr(io.StringIO()):
+            x.once()
+        self.assertEqual(posts, [], "one or two dead tokens are per-role warnings (the dead-role spec), not an outage")
+        self.assertEqual(len(x.refused), 2, "the episode is tracked before the alert")
+
+    def test_all_dead_at_connect_alerts_on_the_second_attempt(self):
+        posts = self.srv(die={"dying"})
+        (self.tmp / "config" / "connections" / "dying.env").write_text(
+            "URL=http://dying\nTEAM=dt\nOWNER=own\nSESSIONS=r1,r2,r3\n")
+        d = self.tmp / "config" / "bots" / "dying"
+        d.mkdir(parents=True, exist_ok=True)
+        for i in range(3):
+            (d / f"r{i}").write_text(f"tok{i}")
+        c = {"NAME": "dying", "URL": "http://dying", "TEAM": "dt", "OWNER": "own", "SESSIONS": "r1,r2,r3"}
+        with redirect_stderr(io.StringIO()):
+            link.connect({"dying": dict(c)})          # first refusal: the retry line only
+            self.assertEqual(posts, [], "one failed start is a bad moment, an outage needs a second look")
+            link.connect({"dying": dict(c)})          # second: the tokens are not coming back by themselves
+        self.assertEqual(len(posts), 1)
+        self.assertIn("**dying**", posts[0][2])
+
+    def test_the_dying_default_connection_is_skipped_for_alerting(self):
+        (self.tmp / "config" / "default").write_text("dying")
+        posts = self.srv(die={"dying"})
+        x = self.dying_link(3)
+        with redirect_stderr(io.StringIO()):
+            x.once()
+        self.assertEqual([p[0] for p in posts], ["alive"], "a dead connection cannot carry its own alert")
 
 
 # ── against the real server ────────────────────────────────────────────────────────────────────────────────────────────
