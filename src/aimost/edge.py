@@ -54,6 +54,7 @@ STARTUP_CHECKS: List[Callable] = []
 
 # path → handler(edge, body) -> Reply: plugin button endpoints with their own keys (``plugins.Registrar.edge_route``)
 POST_ROUTES: Dict[str, Callable[["Edge", dict], Reply]] = {}
+WORKERS: List[Callable[["Edge"], None]] = []
 
 RETRY = "Could not read the question from the chat server — press again in a few seconds."
 # Mobile Mattermost submits a dialog with the channel open in the app, not the post's channel: from a thread opened via a
@@ -610,5 +611,7 @@ def serve(edge: Edge) -> None:
     if off > 0 and edge.token:
         offline.start(edge, off)     # reading every heartbeat and writing statuses needs the admin token
     looparb.start(edge)
+    for worker in WORKERS:
+        threading.Thread(target=worker, args=(edge,), daemon=True).start()
     edge.log(f"listening on {edge.listen}, Mattermost {edge.mm_url}, buttons call {edge.public}, version {__version__}")
     make_server(edge).serve_forever()

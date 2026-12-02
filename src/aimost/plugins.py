@@ -195,6 +195,11 @@ class Registrar:
         from . import edge
         self._pending.append(lambda: enabled_anywhere(self.plugin.name) and edge.STARTUP_CHECKS.append(fn))
 
+    def edge_worker(self, fn: Callable) -> None:
+        """A long-running fn(edge) started only by the serving edge."""
+        from . import edge
+        self._pending.append(lambda: enabled_anywhere(self.plugin.name) and edge.WORKERS.append(fn))
+
     def service(self, name: str, template: str) -> None:
         """A background unit for ``aimost setup``: ``*.service``/``*.timer`` (systemd) or ``*.plist`` (launchd), with the
         ``@PYTHON@``/``@PATH@``/``@PYTHONPATH@``/``@LOG@`` placeholders of ``install``."""

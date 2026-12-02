@@ -129,7 +129,7 @@ class Wiring(IsolatedTest):
         plugins.load()
         try:
             p = plugins._plugins["telegram"]
-            self.assertEqual(p.kinds, ("notify",))
+            self.assertEqual(p.kinds, ("notify", "command"))
             self.assertFalse(plugins.enabled("telegram", {"NAME": "c"}))
             self.assertTrue(plugins.enabled("telegram", {"NAME": "c", "PLUGINS": "telegram"}))
             self.assertIn("telegram", plugins.notify_channels({"NAME": "c", "PLUGINS": "telegram"}))

@@ -389,3 +389,26 @@ class Register(Base):
         self.assertIn("created /unfollow", text)
         self.assertIn("EDGE_ADMIN_CMD_TOKEN=tok" + "x" * 23, text)
         self.assertTrue(any(m == "POST" and p == "/commands" for m, p, _ in calls))
+
+    def test_register_only_one_trigger(self):
+        from contextlib import redirect_stdout
+        import io
+        import os
+        from unittest import mock
+
+        from aimost import cli_commands
+
+        env = {"AIMOST_MM_TOKEN": "adm", "AIMOST_MM_URL": "http://example.test", "EDGE_SLASH_SECRET": "s",
+               "EDGE_PUBLIC": "edge:1", "AIMOST_ADMIN_COMMAND": "admin"}
+        registrations = [{"trigger": name} for name in ("telegram", "admin")]
+        replies = [{"id": "T"}, [{"id": "C", "trigger": "telegram"}, {"id": "A", "trigger": "admin"}],
+                   {"id": "C", "token": "test-command-token"}]
+        with mock.patch.dict(os.environ, env), mock.patch.object(commands, "registration", return_value=registrations), \
+             mock.patch.object(cli_commands.mattermost, "api", side_effect=replies) as api, \
+             redirect_stdout(io.StringIO()) as output:
+            result = cli_commands.main(["register", "--team", "test", "--only", "telegram", "--create"])
+        self.assertEqual(result, 0)
+        self.assertEqual(api.call_count, 3)
+        method, path, body = api.call_args.args[1:]
+        self.assertEqual((method, path, body["trigger"], body["team_id"]), ("PUT", "/commands/C", "telegram", "T"))
+        self.assertEqual(output.getvalue(), "updated /telegram\n")

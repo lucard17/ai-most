@@ -17,31 +17,22 @@ from __future__ import annotations
 
 import json
 import time
-import urllib.error
-import urllib.request
 
 NAME = "telegram"
 VERSION = "0.1.0"
-KINDS = ("notify",)
+KINDS = ("notify", "command")
 
 
 def register(reg) -> None:
     reg.notify_channel(Telegram())
+    from . import mentions
+    mentions.register(reg)
 
 
 def send(token: str, text: str, chat_id: str) -> None:
     """One plain-text sendMessage; raises RuntimeError without the token on any failure."""
-    req = urllib.request.Request(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        data=json.dumps({"chat_id": chat_id, "text": text, "disable_web_page_preview": True}).encode(),
-        headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"telegram send failed (HTTP {e.code})") from None
-    except Exception as e:
-        raise RuntimeError(f"telegram send failed ({type(e).__name__})") from None
+    from .transport import request
+    request(token, "sendMessage", {"chat_id": chat_id, "text": text, "disable_web_page_preview": True})
 
 
 class Telegram:

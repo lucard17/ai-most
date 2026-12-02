@@ -3,6 +3,7 @@
 ``aimost commands register --team <name>`` prints the slash commands with keyed URLs; with ``--create`` it creates or updates
 them using an admin token from ``AIMOST_MM_TOKEN`` (never on the command line). The URL key comes from ``EDGE_SLASH_SECRET``
 (or ``EDGE_SECRET``) — the same value the edge has; the edge address — ``--public`` or ``EDGE_PUBLIC``.
+Use ``--only <trigger>`` to select a single slash command.
 """
 
 from __future__ import annotations
@@ -30,8 +31,14 @@ def _register(a: argparse.Namespace) -> int:
     if not secret or not public:
         print("aimost commands: need EDGE_SLASH_SECRET (or EDGE_SECRET) and --public / EDGE_PUBLIC", file=sys.stderr)
         return 2
+    registrations = commands.registration(public, secret, a.team)
+    if a.only:
+        registrations = [body for body in registrations if body["trigger"] == a.only]
+        if not registrations:
+            print(f"aimost commands: unknown trigger /{a.only}", file=sys.stderr)
+            return 2
     if not a.create:
-        print(json.dumps(commands.registration(public, secret, a.team), ensure_ascii=False, indent=1))
+        print(json.dumps(registrations, ensure_ascii=False, indent=1))
         return 0
     token, url = os.environ.get("AIMOST_MM_TOKEN"), a.url or os.environ.get("AIMOST_MM_URL")
     if not token or not url:
@@ -42,7 +49,8 @@ def _register(a: argparse.Namespace) -> int:
     have = mattermost.api(conn, "GET", f"/commands?team_id={team['id']}&custom_only=true") or []
     existing = {c["trigger"]: c for c in have if not c.get("delete_at")}
     admin_cmd = os.environ.get("AIMOST_ADMIN_COMMAND", "admin")
-    for body in commands.registration(public, secret, team["id"]):
+    for body in registrations:
+        body["team_id"] = team["id"]
         old = existing.get(body["trigger"])
         if old:
             made = mattermost.api(conn, "PUT", f"/commands/{old['id']}", dict(old, **body)) or {}
@@ -62,6 +70,7 @@ def main(argv: List[str]) -> int:
     sub.add_parser("list", help="commands, kind, who may call")
     r = sub.add_parser("register", help="print (or --create) the Mattermost slash commands")
     r.add_argument("--team", required=True, help="team name")
+    r.add_argument("--only", metavar="TRIGGER", help="select one slash command by trigger, without the slash")
     r.add_argument("--public", help="the edge as Mattermost sees it, host:port (default EDGE_PUBLIC)")
     r.add_argument("--create", action="store_true", help="create or update them (AIMOST_MM_TOKEN, --url)")
     r.add_argument("--url", help="Mattermost URL for --create (default AIMOST_MM_URL)")
