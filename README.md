@@ -12,7 +12,7 @@ in the same chat.
 - working hours: a colleague's post that arrives outside them waits and gets a 🌙 "until 10:00" instead of a receipt,
   the owner's posts never wait, and an offline bridge says so on its bots even when the owner's machine cannot.
 
-**Status: 0.1.20.** Ported from a version that runs daily in a private setup; every module is tested,
+**Status: 0.1.21.** Ported from a version that runs daily in a private setup; every module is tested,
 also against a real disposable Mattermost. Behaviour is specified in [openspec/specs](openspec/specs); why it is built
 this way — [docs/decisions.md](docs/decisions.md). Wiring a chat server end to end (edge, admin relay, bot lifecycle)
 is nine ordered steps with copy-paste commands — [docs/admin-relay.md](docs/admin-relay.md).
