@@ -4,7 +4,8 @@ after a confirmer's press — there is no admin secret on the owners' machines.
 Off unless enabled: ``AIMOST_PLUGINS=admin`` where the edge runs and where ``aimost commands register`` runs (or
 ``PLUGINS=admin`` on that connection). The edge then needs ``EDGE_ADMIN_SECRET``, ``EDGE_ADMIN_CONFIRMERS``,
 ``EDGE_ADMIN_CMD_TOKEN``, ``EDGE_ADMIN_LOG_CHANNEL``, ``EDGE_ADMIN_REQUESTER`` (and optionally ``EDGE_ADMIN_ORIGINS``,
-``EDGE_ADMIN_STATE``) — see :mod:`aimost_admin.executor`. The command's name — ``AIMOST_ADMIN_COMMAND`` (``admin``).
+``EDGE_ADMIN_STATE``) — see :mod:`aimost_admin.executor`. The command's name — ``AIMOST_ADMIN_COMMAND`` (``admin``):
+    the edge reads its env, the requester's machine its connection file (a server may name the command otherwise).
 
     /admin <request post id>           a dry run and a confirmation post (called by the admin role's bot only)
     /admin rollback <result post id>   a rollback, the same way

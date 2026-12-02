@@ -469,6 +469,23 @@ class Requester(IsolatedTest):
         self.assertEqual(calls[3][2]["command"], f"/admin {'p' * 26}")
         self.assertTrue(all(c[3] == "T" for c in calls), "the admin role's bot token")
 
+    def test_send_and_claim_use_the_connection_admin_command(self):
+        # a server whose admin command is not named “admin” (chat-admin): the connection says so, the request must
+        # call it by that name — the process env is the edge's knob, this machine reads the connection file.
+        req = request.normalize({"action": "posts-delete", "target": {"post_ids": ["b" * 26]}, "why": "w",
+                                 "origin": "ann"})
+        calls = []
+
+        def api(conn, method, path, body=None, token=None):
+            calls.append((method, path, body))
+            return {"id": "p" * 26} if path == "/posts" else {"id": "i" * 26, "text": "ready"}
+        conn = {"NAME": "c", "TEAM": "t", "ADMIN_CHANNEL": "log", "AIMOST_ADMIN_COMMAND": "chat-admin"}
+        with mock.patch.object(request.connections, "bot", return_value="T"), mock.patch.object(request.mattermost, "api", api):
+            request.send(conn, req)
+            request.claim(conn, "p" * 26)
+        self.assertEqual(calls[3][2]["command"], f"/chat-admin {'p' * 26}")
+        self.assertEqual(calls[-1][2]["command"], f"/chat-admin claim {'p' * 26}")
+
     def test_cli_dry_and_actions(self):
         r = self.aimost("admin", "actions")
         self.assertIn("bot-enable", r.stdout)

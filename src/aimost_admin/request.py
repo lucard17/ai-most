@@ -47,7 +47,7 @@ def send(conn: dict, req: dict, channel: str = "", thread: str = "", ids: bool =
             "channel_id": cid, "root_id": thread or "", "props": {executor.REQ: req},
             "message": f"🛠 admin request: **{req['action']}** — {req['why']} (asks {req['origin']})"}, token=tok)
         r = mattermost.api(conn, "POST", "/commands/execute", {
-            "channel_id": cid, "command": f"/{executor.command_name()} {post['id']}"}, token=tok) or {}
+            "channel_id": cid, "command": f"/{executor.command_name(conn)} {post['id']}"}, token=tok) or {}
     except mattermost.HTTPError as e:
         raise RequestError(f"the chat answered {e.code}", 3)
     except OSError as e:
@@ -72,7 +72,7 @@ def claim(conn: dict, request_id: str) -> str:
         team = mattermost.api(conn, "GET", f"/teams/name/{urllib.parse.quote(conn['TEAM'])}", token=tok)["id"]
         cid = mattermost.api(conn, "GET", f"/teams/{team}/channels/name/{urllib.parse.quote(name)}", token=tok)["id"]
         r = mattermost.api(conn, "POST", "/commands/execute", {
-            "channel_id": cid, "command": f"/{executor.command_name()} claim {request_id}"}, token=tok) or {}
+            "channel_id": cid, "command": f"/{executor.command_name(conn)} claim {request_id}"}, token=tok) or {}
     except mattermost.HTTPError as e:
         raise RequestError(f"the chat answered {e.code}", 3)
     except OSError as e:

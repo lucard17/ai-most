@@ -1062,8 +1062,13 @@ if not re.fullmatch(r"/[a-z][a-z0-9-]{0,31}", BUTTON_PATH):
     raise SystemExit(f"aimost admin: EDGE_ADMIN_BUTTON_PATH={BUTTON_PATH!r} — expected /[a-z][a-z0-9-]{{0,31}}")
 
 
-def command_name() -> str:
-    return (os.environ.get("AIMOST_ADMIN_COMMAND", "").strip() or "admin")
+def command_name(conn: Optional[dict] = None) -> str:
+    """The admin command's name. A connection file wins (a server may call it ``chat-admin``; the requester's
+    machine only has the connection), then the process env (the edge's own), then ``admin``."""
+    for src in ((conn or {}).get("AIMOST_ADMIN_COMMAND", ""), os.environ.get("AIMOST_ADMIN_COMMAND", "")):
+        if src.strip():
+            return src.strip()
+    return "admin"
 
 
 def HELP() -> str:
