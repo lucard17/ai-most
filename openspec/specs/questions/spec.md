@@ -187,3 +187,15 @@ than 7 days (`BACKFILL_SNOOZE_DAYS`) SHALL become "snoozed until I say" right aw
 - **THEN** after `backfill-asks` it is in the registry of the session from `props.agent`, addressed to the owner, and in
   "Waiting for you"; a repeated run adds nothing
 Test: `tests/test_waiting.py` (Real.test_backfill)
+
+### Requirement: Notify channels do not change the in-chat story
+Enabling a `notify` channel MUST NOT add or remove any post in chat: the pinned "Waiting for you" and the reminder
+rules of "The bridge reminds about what waits for the owner" stay exactly as they are with channels on. A channel
+is an additional pair of eyes, not a rerouting of the question.
+
+#### Scenario: Telegram on, chat unchanged
+- **WHEN** a question is asked and the `telegram` channel is enabled on the connection
+- **THEN** the ask post, the pin and the chat reminders are identical to the channel-less ones; the only difference
+  is the extra Telegram message
+
+Test: `tests/test_waiting.py` (pin and reminders unchanged by design: the offer is additive)
