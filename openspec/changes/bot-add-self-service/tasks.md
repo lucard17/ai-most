@@ -39,11 +39,12 @@
 - [ ] README: the person's three lines (order → key → later, connect the machine); the admin flow paragraph points
       at `/bot-add` for first bots.
 - [ ] `docs/port-map.md` / decisions note: why origin moved from the client to the callback (D-entry).
-- [ ] Hand the workspace harness its §2 text (mp-workspace `docs/agents-start.md`, «Завести бота роли») — the doc is
-      another repo; announce before that edit ships; chat-steward expects ≥1 day notice (agreed 02.12).
+- [ ] The deployment's onboarding doc (another repo) gets the three commands of the diagram as its first-bot
+      section; announce before that edit ships; its owner expects ≥1 day notice (agreed).
 
 ## 6. Live rollout (each step on the maintainer's word)
-- [ ] `aimost commands register` on the mp chat creates `/bot-add`; check `help` as a person.
-- [ ] The waiting applicant (mp-chat thread `xsepqfcyn3ydzfokkr4nto5a8w`) passes the chain end to end; the thread
-      gets the fact from code (status/DM), the relaying session posts nothing new.
-- [ ] Release with the next version; runtime update; note to chat-steward ≥1 day before announcing the new order.
+- [ ] `aimost commands register` on a deployment's server creates `/bot-add`; check `help` as a person.
+- [ ] A real waiting applicant passes the chain end to end; every fact reaches them from code (status/DM), no
+      relaying session posts anything new.
+- [ ] Release with the next version; runtime update; the onboarding-doc owner gets ≥1 day notice before the new
+      order is announced to people.

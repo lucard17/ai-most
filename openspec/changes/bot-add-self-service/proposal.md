@@ -2,8 +2,8 @@
 
 ## Why
 
-On 02.12 a colleague followed the published onboarding to get a first bot and dead-ended. Walk-through of their day
-(mp-chat thread, 8 hours): asked in the channel — the edge refused the administrator's proxy request («a bot is
+On 02.12 a colleague followed the published onboarding to get a first bot and dead-ended. Their day, read from the request
+tread, eight hours: asked in the channel — the edge refused the administrator's proxy request («a bot is
 created only for the person who asks»); set up a personal connection exactly as instructed — the first
 `aimost bot add` exited 2 with `no bot of the admin role`, because the request card is posted **from the applicant's
 machine by the admin-role bot's token** (`aimost_admin/request.py`). The only way to pass was to hand that token to
@@ -36,7 +36,7 @@ sequenceDiagram
     participant M as Mattermost server
     participant E as Edge (code, no model)
     participant A as admin-log
-    participant L as confirmer (l17)
+    participant L as the admin confirmer
     P->>M: /bot-add agent --channel review "code review help"
     M->>E: slash callback — UserID verified by the server
     E->>E: form check, name forced to login-role, owner is the caller (no argument)
@@ -79,5 +79,5 @@ Telegram as an entry for people without a Mattermost account; removing `_named` 
   request formed without a client card; notice on execution), `src/aimost/cli_bot.py` (exit-2 hint),
   `tests/test_commands.py`, `tests/test_admin.py`, `tests/integration/` (a real slash callback from a person with no
   bot, no bridge running).
-- Live rollout: register the command on the mp chat, then the waiting applicant's request passes end to end; the
-  onboarding doc (`docs/agents-start.md` §2 in the workspace harness) becomes the three commands of the diagram.
+- Live rollout: register the command on a deployment's server, then the waiting applicant's request passes end to
+  end; the deployment's onboarding doc gets the three commands of the diagram as its first-bot section.
