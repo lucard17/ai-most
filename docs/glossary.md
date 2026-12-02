@@ -47,6 +47,11 @@ Defined in: [`openspec/specs/authority/spec.md`](../openspec/specs/authority/spe
 A plain chat account — an addressee and a caller, with no machine of its own in the system.
 Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.md).
 
+### prefix
+A short name token a person claims once, so the bots they order from then on are named `<prefix>-<role>` instead of
+`<login>-<role>`; it is held while they own a live bot carrying it, and it never renames a live bot.
+Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.md).
+
 ### request card
 The post the edge puts in the admin log describing one pending admin action; the buttons on it are what the confirmer
 presses.
