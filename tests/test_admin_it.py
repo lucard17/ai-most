@@ -257,7 +257,7 @@ class PrefixRaceChat(BotAddChat):
     def test_one_prefix_two_people_and_a_free(self):
         col, out = IT["AIMOST_IT_TOKEN_COLLEAGUE"], IT["AIMOST_IT_TOKEN_OUTSIDER"]
         tok, role, role2 = "rp" + secrets.token_hex(3), "rev" + secrets.token_hex(2), "doc" + secrets.token_hex(2)
-        bot, bot2, retired = f"{tok}-{role}", f"{tok}-{role2}", []
+        bot, bot2, carried = f"{tok}-{role}", f"{tok}-{role2}", []
         try:
             # outsider claims first and gets a bot under the prefix
             text = self.cmd(out, f"/bot prefix {tok}").get("text") or ""
@@ -269,6 +269,7 @@ class PrefixRaceChat(BotAddChat):
             self.assertIn(f"Ordered `@{bot}`", text, "the claimed prefix names the future bot")
             self.press_and_wait(self.confirm_for(self.order_cards(bot)[0]))
             uid = self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/users/username/{bot}")["id"]
+            carried.append(uid)                       # whatever happens next, the stand must not keep it
 
             # colleague now claims the same prefix — held by outsider's live bot, refused before any card
             text = self.cmd(col, f"/bot prefix {tok}").get("text") or ""
@@ -277,25 +278,28 @@ class PrefixRaceChat(BotAddChat):
 
             # retire the carrying bot — the prefix is free, and colleague takes it and orders under it
             self.api(IT["AIMOST_IT_TOKEN_OWNER"], "POST", f"/bots/{uid}/disable")
-            retired.append(uid)
             self.assertIn(f"Claim of `{tok}` recorded", self.cmd(col, f"/bot prefix {tok}").get("text") or "")
             self.press_and_wait(self.confirm_for(self.claim_cards(tok, "colleague")[-1]))
             text = self.cmd(col, f'/bot add {role2} "prefix race two"').get("text") or ""
             self.assertIn(f"Ordered `@{tok}-{role2}`", text)
             self.press_and_wait(self.confirm_for(self.order_cards(f"{tok}-{role2}")[0]))
             uid2 = self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/users/username/{tok}-{role2}")["id"]
+            carried.append(uid2)
             self.assertEqual(self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/bots/{uid2}")["owner_id"],
                              IT["AIMOST_IT_USER_ID_COLLEAGUE"], "the second person owns the bot of the free prefix")
         finally:
-            for uid in retired:
+            for uid in carried:                        # ids, not names: a leftover colleague bot poisons later suites
                 try:
                     self.api(IT["AIMOST_IT_TOKEN_OWNER"], "POST", f"/bots/{uid}/disable")
                 except Exception:
                     pass
-            try:   # the second bot too, whatever happened above
-                u2 = self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/users/username/{tok}-doc")
-                if not (self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET",
-                                 f"/bots/{u2['id']}?include_deleted=true") or {}).get("delete_at"):
-                    self.api(IT["AIMOST_IT_TOKEN_OWNER"], "POST", f"/bots/{u2['id']}/disable")
+            # hand the claim over too: naming follows the LAST confirmed claim even after its bots are gone, and only
+            # a later claim by another person displaces it (the rebranding rule) — leave it held by colleague and the
+            # next suite's orders get named by this token, not by the login
+            try:
+                known = {r["id"] for r in self.claim_cards(tok, "outsider")}
+                if "recorded" in (self.cmd(out, f"/bot prefix {tok}").get("text") or ""):
+                    fresh = [r for r in self.claim_cards(tok, "outsider") if r["id"] not in known]
+                    self.press_and_wait(self.confirm_for(fresh[0]))
             except Exception:
                 pass
