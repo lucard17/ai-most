@@ -68,7 +68,7 @@ class Registry(Base):
         self.assertEqual(got, {("unfollow", ""): "edge", ("bot-token", ""): "edge", ("agent", "status"): "edge",
                                ("agent", "who"): "edge", ("agent", "waiting"): "bridge", ("agent", "mute"): "bridge",
                                ("agent", "follow"): "bridge", ("agent", "mode"): "bridge", ("agent", "hours"): "bridge",
-                               ("agent", "ask"): "session", ("bot", "add"): "edge"})
+                               ("agent", "ask"): "session", ("bot", "add"): "edge", ("bot", "prefix"): "edge"})
 
     def test_help_lists_only_what_the_caller_may_use(self):
         self.mm.user("UH", "nobots")

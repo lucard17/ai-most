@@ -429,6 +429,151 @@ class SelfService(World):
         self.assertEqual(self.cards(), [])
 
 
+class PrefixClaims(World):
+    """`/bot prefix` (commands spec): a person claims a short bot prefix in the chat — held while a carrying bot
+    lives, names only future bots; no bridge is ever constructed in this world."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_edge(EDGE_ADMIN_ORIGINS="bot-create=*")   # claims travel with the order gate
+
+    def claim(self, user, text, plugins="admin"):
+        from aimost import commands
+        form = {"user_id": user, "user_name": self.c.users[user]["username"], "team_id": self.team,
+                "channel_id": self.pub, "text": text}
+        if plugins is None:
+            return commands.run(self.e, "bot", form)
+        with mock.patch.dict(os.environ, {"AIMOST_PLUGINS": plugins}):
+            return commands.run(self.e, "bot", form)
+
+    def cards(self):
+        return [p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin"))]
+
+    def owner_dms(self, person):
+        return [p for p in self.c.posts.values()
+                if self.c.channels[p["channel_id"]]["type"] == "D" and p["user_id"] == self.c.me
+                and person in self.c.members[p["channel_id"]]]
+
+    def test_a_claim_travels_like_an_order(self):
+        out = self.claim(self.bob, "prefix ep")
+        self.assertIn("Claim of `ep` recorded", out)
+        cards = self.cards()
+        self.assertEqual(len(cards), 1, "one request post")
+        req = cards[0]["props"][P("admin")]
+        self.assertEqual(req["action"], "bot-prefix-claim")
+        self.assertEqual(req["origin"], "bob", "the server names the claimant from the callback")
+        self.assertEqual(req["target"], {"token": "ep", "claimant": "bob", "claimant_id": self.bob})
+        self.assertEqual(cards[0]["user_id"], self.c.me, "the edge's own bot posts the card")
+        r = self.press()
+        self.assertIn("✅ done", r["update"]["message"])
+        self.assertEqual([j["result"] for j in self.journal()], ["ordered", "asked", "started", "done"])
+        self.assertEqual(self.journal()[-1].get("token"), "ep", "the claim binds in the journal")
+        dms = self.owner_dms(self.bob)
+        self.assertEqual(len(dms), 1, "the claimant hears the claim from the code, not from a session")
+        self.assertIn("Bot prefix `ep` is yours", dms[0]["message"])
+
+    def test_a_claimed_prefix_names_future_bots(self):
+        self.claim(self.bob, "prefix ep")
+        self.press()
+        out = self.claim(self.bob, 'add review "code review help"')
+        self.assertIn("Ordered `@ep-review`", out, "the recording answer echoes the effective name")
+        req = self.cards()[-1]["props"][P("admin")]
+        self.assertEqual(req["target"]["username"], "ep-review")
+        self.press()
+        self.assertIn("ep-review", [b["username"] for b in self.c.bots.values()])
+
+    def test_one_prefix_one_person(self):
+        self.claim(self.bob, "prefix ep")
+        self.press()
+        self.claim(self.bob, 'add review "x"')
+        self.press()                                        # @ep-review lives — bob holds `ep`
+        eve = self.c.user("eve")
+        out = self.claim(eve, "prefix ep")
+        self.assertIn("`ep` is held by @bob", out)
+        self.assertEqual(len(self.cards()), 2, "a foreign claim refused before any card")
+
+    def test_a_freed_prefix_is_free_again(self):
+        self.claim(self.bob, "prefix ep")
+        self.press()
+        self.claim(self.bob, 'add review "x"')
+        self.press()
+        bid = next(b["user_id"] for b in self.c.bots.values() if b["username"] == "ep-review")
+        self.c.bots[bid]["delete_at"] = int(time.time() * 1000)     # retired: the prefix freed by rule
+        eve = self.c.user("eve")
+        self.assertIn("Claim of `ep` recorded", self.claim(eve, "prefix ep"))
+        self.assertEqual(len(self.cards()), 3)
+
+    def test_rebranding_moves_forward_never_sideways(self):
+        self.claim(self.bob, "prefix ep")
+        self.press()
+        self.claim(self.bob, 'add review "x"')
+        self.press()                                        # @ep-review lives
+        self.claim(self.bob, "prefix pn")
+        self.press()                                        # a fresh claim works before any bot carries it
+        out = self.claim(self.bob, 'add docs "y"')
+        self.assertIn("Ordered `@pn-docs`", out)
+        self.press()
+        names = [b["username"] for b in self.c.bots.values()]
+        self.assertIn("ep-review", names, "a live bot is never renamed")
+        self.assertIn("pn-docs", names)
+
+    def test_a_later_claim_by_another_displaces_the_naming(self):
+        self.claim(self.bob, "prefix ep")                   # no bot yet: the prefix is free
+        self.press()
+        eve = self.c.user("eve")
+        self.assertIn("Claim of `ep` recorded", self.claim(eve, "prefix ep"))
+        self.press()                                        # eve is the last claimant now
+        self.assertIn("Ordered `@ep-review`", self.claim(eve, 'add review "x"'))
+        self.assertIn("Ordered `@bob-docs`", self.claim(self.bob, 'add docs "y"'),
+                      "bob's displaced claim names nothing new")
+
+    def test_the_status_tells_the_state(self):
+        self.assertIn("Nothing recorded for you yet", self.claim(self.bob, "prefix status"))
+        self.claim(self.bob, "prefix ep")
+        self.assertIn("`ep` — recorded", self.claim(self.bob, "prefix status"))
+        self.press()
+        self.assertIn("`ep` — claimed", self.claim(self.bob, "prefix status"))
+        self.claim(self.bob, "prefix pn")
+        self.press(answer="no")
+        st = self.claim(self.bob, "prefix status")
+        self.assertIn("`pn` — refused", st)
+        self.assertIn("declined by @ann", st)
+        self.assertIn("Nothing recorded for you yet", self.claim(self.ann, "prefix status"),
+                      "the journal speaks per person")
+
+    def test_the_form_and_the_command_words(self):
+        self.assertIn("/bot prefix <short>", self.claim(self.bob, "prefix"))
+        self.assertIn("one short word", self.claim(self.bob, "prefix ep extra"))
+        self.assertIn("A prefix is letters", self.claim(self.bob, "prefix ..bad"))
+        self.assertEqual(self.cards(), [])
+        good = {"action": "bot-prefix-claim", "origin": "bob", "why": "x",
+                "target": {"token": "ep", "claimant": "bob", "claimant_id": self.bob}}
+        for broken in ({"token": "help"}, {"token": "status"}, {"token": "ep", "claimant": "ann"},
+                       {"claimant_id": "x" * 3}):
+            req = json.loads(json.dumps(good))
+            req["target"].update(broken)
+            with self.assertRaises(executor.Refused, msg=str(broken)):
+                executor.validate(req)
+
+    def test_origins_travel_with_the_order(self):
+        self.make_edge()                                    # the default list: the edge owner only
+        self.assertIn("Cannot claim: bot-prefix-claim is asked only by ann", self.claim(self.bob, "prefix ep"))
+        self.make_edge(EDGE_ADMIN_ORIGINS="bot-create=ann|bob")
+        self.assertIn("Claim of `ep` recorded", self.claim(self.bob, "prefix ep"))
+
+    def test_without_the_admin_plugin_the_command_says_so(self):
+        self.assertIn("not set up", self.claim(self.bob, "prefix ep", plugins=None))
+        self.assertEqual(self.cards(), [])
+
+    def test_the_id_from_the_callback_is_the_one_that_names(self):
+        # a stale card — the login and the id part company — executes as nothing
+        self.claim(self.bob, "prefix ep")
+        self.cards()[0]["props"][P("admin")]["target"]["claimant_id"] = self.ann
+        r = self.press()
+        self.assertIn("refused", r.get("ephemeral_text", ""), "the id from the callback must match the login")
+        self.assertNotIn("started", [j["result"] for j in self.journal()])
+
+
 class Refusals(World):
     def refused(self, out):
         self.assertIn("refused", out)

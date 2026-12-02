@@ -363,14 +363,18 @@ def _status(call: Call) -> str:
 
 
 # ── /bot add — a person orders their first bot from the chat (the admin plugin executes the confirmed order)
-BOT_ADD_HELP = ('`/bot add <role> "<what it is for>"` — order a bot named `@<your login>-<role>`: this command carries '
-                'your name, the server vouches for it, a confirmer approves — then the bot is yours · '
-                '`/bot add status` — your requests and their state')
+BOT_ADD_HELP = ('`/bot add <role> "<what it is for>"` — order a bot named `@<your login>-<role>` (or '
+                '`@<your claimed prefix>-<role>` — `/bot prefix`): this command carries your name, the server vouches '
+                'for it, a confirmer approves — then the bot is yours · `/bot add status` — your requests and their '
+                'state')
 BOT_ROLE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 BOT_PURPOSE_MAX = 160
 _ADD_STATES = {"ordered": "recorded", "asked": "recorded", "started": "confirmed", "held": "confirmed",
                "done": "created", "partial": "created", "declined": "refused", "refused": "refused",
                "error": "failed"}
+_PREFIX_STATES = {"ordered": "recorded", "asked": "recorded", "started": "confirmed",
+                  "done": "claimed", "partial": "claimed", "declined": "refused", "refused": "refused",
+                  "error": "failed"}
 
 
 def bot_add(call: Call) -> str:
@@ -391,7 +395,10 @@ def bot_add(call: Call) -> str:
         return "The command did not carry your login — run it once more from your account."
     if not BOT_ROLE.fullmatch(role):
         return ("A role is letters, digits, `.`, `_`, `-` — nothing to name `" + role + "`.\n" + BOT_ADD_HELP)
-    name = f"{login}-{role}"
+    admin = executor.admin(edge)
+    # a claimed prefix replaces the login in future names: the caller's latest executed claim, if not displaced
+    claimed = admin.active_prefix(login)
+    name = f"{claimed}-{role}" if claimed else f"{login}-{role}"
     if not executor.NAME.fullmatch(name):
         return f"`@{name}` does not fit the name rule (64 characters together) — try a shorter role."
     if not purpose:
@@ -400,7 +407,6 @@ def bot_add(call: Call) -> str:
         return f"Say it shorter than {BOT_PURPOSE_MAX} characters — one line is enough."
     if not call.team_id:
         return "Order your bot in a channel of a team — the bot is created in that team."
-    admin = executor.admin(edge)
     try:
         team = edge.api("GET", f"/teams/{call.team_id}")["name"]
     except Exception:
@@ -472,6 +478,95 @@ def bot_add_status(call: Call) -> str:
     return "Your bot requests:\n" + "\n".join(rows) + "\n\n" + BOT_ADD_HELP
 
 
+# ── /bot prefix — a person claims a short bot-name prefix (held while a carrying bot lives; names only future bots)
+BOT_PREFIX_HELP = ('`/bot prefix <short>` — claim a short prefix once: the bots you order from then on are named '
+                   '`@<short>-<role>` instead of `@<your login>-<role>` · held while you own such a bot, and it '
+                   'never renames a live one · `/bot prefix status` — your claims and their state')
+
+
+def bot_prefix(call: Call) -> str:
+    edge, args = call.edge, call.args
+    if not args or args[0] == "help":
+        return BOT_PREFIX_HELP
+    if args[0] == "status":
+        return bot_prefix_status(call)
+    from .connections import _split
+    if "admin" not in _split(os.environ.get("AIMOST_PLUGINS", "")):
+        return "Claiming bot prefixes is not set up on this server — ask the chat admin to enable the admin plugin."
+    from aimost_admin import executor
+    tok = args[0].lstrip("@").lower()
+    login = (call.user_name or "").strip().lower()
+    if not login:
+        return "The command did not carry your login — run it once more from your account."
+    if len(args) > 1:
+        return "A prefix is one short word: `/bot prefix " + tok + "`"
+    if not BOT_ROLE.fullmatch(tok):
+        return ("A prefix is letters, digits, `.`, `_`, `-` — nothing to name `" + tok + "`.\n" + BOT_PREFIX_HELP)
+    if tok in executor.RESERVED_PREFIXES:
+        return f"`{tok}` is a word of this command — your bots would be unorderable."
+    req = {"action": "bot-prefix-claim", "origin": login, "why": f"/bot prefix: {tok}",
+           "target": {"token": tok, "claimant": login, "claimant_id": call.user_id}}
+    admin = executor.admin(edge)
+    try:
+        executor.validate(req, admin.origins())
+    except executor.Refused as e:
+        return f"Cannot claim: {e}"
+    holder = admin.prefix_holder(tok)
+    if holder and holder != login:
+        return (f"`{tok}` is held by @{holder} while their `@{tok}-…` bot lives — one person at a time. "
+                "When those bots are retired the prefix is free again — for anybody.")
+    try:
+        pid, out = admin.command_request(req, login)
+    except executor.Refused as e:
+        return f"Cannot claim: {e}"
+    if out.startswith("admin: refused — "):
+        return f"Cannot claim — {out[len('admin: refused — '):]}"
+    return (f"Claim of `{tok}` recorded — request `{pid}`. From now `@{tok}-<role>` names your new bots; a confirmer "
+            f"has 15 minutes to press, until then nothing exists. Your claims — `/bot prefix status`.")
+
+
+def bot_prefix_status(call: Call) -> str:
+    from aimost_admin import executor
+    login = (call.user_name or "").strip().lower()
+    path = os.path.join(executor.admin(call.edge).state, "journal.jsonl")
+    recs = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                try:
+                    recs.append(json.loads(raw))
+                except ValueError:
+                    pass
+    except OSError:
+        recs = []
+    mine: dict = {}
+    for j in recs:
+        pid, st = j.get("target"), _PREFIX_STATES.get(j.get("result"))
+        if not pid or not st or j.get("action") not in (None, "bot-prefix-claim"):
+            continue
+        cur = mine.get(pid)
+        if cur is None and j.get("origin") != login:
+            continue                       # a press refusal is read only for a request already anchored here
+        why = j.get("why") or (f"declined by @{j['confirmed_by']}" if j.get("confirmed_by") else "")
+        at = j.get("at", 0)
+        if cur is None:
+            mine[pid] = [at, st, why, j.get("token") or ""]
+        elif at >= cur[0]:
+            cur[0], cur[1] = at, st
+            if why:
+                cur[2] = why
+            cur[3] = j.get("token") or cur[3]
+    if not mine:
+        return "Nothing recorded for you yet.\n" + BOT_PREFIX_HELP
+    now = time.localtime()
+    rows = []
+    for pid, (at, st, why, tok) in sorted(mine.items(), key=lambda kv: -kv[1][0])[:15]:
+        t = time.localtime(at / 1000)
+        when = time.strftime("%H:%M" if t[:3] == now[:3] else "%Y-%m-%d %H:%M", t)
+        rows.append(f"- `{tok or '?'}` — {st} · {when}" + (f" · {why[:80]}" if why and st == "refused" else ""))
+    return "Your prefix claims:\n" + "\n".join(rows) + "\n\n" + BOT_PREFIX_HELP
+
+
 register(Command("unfollow", "", "edge", "unfollow quiet bot threads", "[@<bot> [period|off] | list]",
                  who=("owner", "person"), handler=unfollow))
 register(Command("bot-token", "", "edge", "issue or revoke your bot's token or button key", "<bot> [revoke] | key [revoke]",
@@ -490,3 +585,5 @@ register(Command("agent", "ask", "session", "ask a role; arrives in its inbox", 
                  who=("owner", "person"), role_arg=0, min_args=2))
 register(Command("bot", "add", "edge", "order your own bot; an admin confirms, then it is yours",
                  '<role> "<purpose>" | status', who=("owner", "person"), handler=bot_add))
+register(Command("bot", "prefix", "edge", "claim a short prefix that names your future bots; an admin confirms",
+                 "<short> | status", who=("owner", "person"), handler=bot_prefix))

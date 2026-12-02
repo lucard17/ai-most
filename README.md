@@ -63,7 +63,10 @@ Needs Python ≥ 3.8 (no dependencies), a Mattermost server, and a bot per agent
    admits the role itself; the token never appears in a post. A person with no machine and no bot yet starts earlier,
    and needs no credential to start: `/bot add <role> "<purpose>"` orders a bot named `@<login>-<role>` (the server
    vouches for who asks), and once a confirmer presses ✅ the bot is theirs — the edge says so in a DM, and
-   `/bot-token <bot>` gives the key. The bot joins no channel; adding it to one is the owner's own step. To retire a bot,
+   `/bot-token <bot>` gives the key. The bot joins no channel; adding it to one is the owner's own step. A shorter
+   name than the login is a [bot prefix](docs/glossary.md#bot-prefix) claimed, not typed: `/bot prefix <short>` forms the same request card a bot order forms, and
+   while the holder owns a live bot named `@<short>-…` that person's later orders are named `@<short>-<role>` — a
+   claim never renames a live bot and frees when its last bot is gone (`/bot prefix status` lists the claims). To retire a bot,
    run `aimost bot rm <role>`: its tokens are revoked and the bot is disabled — the server's delete, the account and its
    posts stay; the role keeps its inbox.
 3. **Set up.** `/ai-most:setup` in Claude Code, or `aimost setup`: directories, config templates, and the two background

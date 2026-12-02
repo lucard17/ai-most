@@ -50,7 +50,10 @@ SYSTEM_TYPES = ("system_join_channel", "system_leave_channel", "system_add_to_ch
                 "system_join_team", "system_leave_team", "system_add_to_team", "system_remove_from_team",
                 "system_header_change", "system_displayname_change", "system_purpose_change")
 ACTIONS = ("posts-delete", "system-messages-delete", "sidebar-category", "channel-member-add", "channel-member-remove",
-           "bot-create", "bot-enable", "bot-delete")
+           "bot-create", "bot-enable", "bot-delete", "bot-prefix-claim")
+# a bot prefix is claimed by the same people who may order a bot — the gate of bot-create serves both
+BOT_PREFIX = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
+RESERVED_PREFIXES = ("help", "status")   # words of the command itself, never tokens
 IRREVERSIBLE = ("posts-delete", "system-messages-delete")
 ANY = "*"  # in EDGE_ADMIN_ORIGINS: any person; a bot is then created, enabled or retired only for the person who asks
 CLOSED_HINT = "a private channel: people are added to private channels by their members — ask a member of that channel"
@@ -62,6 +65,7 @@ sidebar-category        target {"team", "name", "channels": [name…], "users": 
 channel-member-add      target {"team", "channel", "user"} — public channels only
 channel-member-remove   target {"team", "channel", "user"} — any channel except DMs
 bot-create              target {"team", "username", "owner", "display_name"?, "description"?, "channels": [public…]?}
+bot-prefix-claim        target {"token", "claimant", "claimant_id"} — reserve a short bot-name prefix for the claimant; bound in the journal, it changes no chat object
 bot-enable              target {"username"} — enable a disabled bot of the asker (or, for a person named in the list, of the edge owner); live tokens are revoked first
 bot-delete              target {"username"} — retire the asker's own bot (or, for a person named in the list, of the edge owner): live tokens are revoked first, then the bot is disabled — the server's delete; a rollback re-enables it without the tokens"""
 
@@ -92,8 +96,10 @@ def _line(v, what, n):
 
 
 def parse_origins(value: str, owner: str) -> Dict[str, Tuple[str, ...]]:
-    """``EDGE_ADMIN_ORIGINS`` → action → allowed origins; unset — the edge owner for every action."""
+    """``EDGE_ADMIN_ORIGINS`` → action → allowed origins; unset — the edge owner for every action.
+    A prefix claim travels with the bot order: ``bot-create=…`` opens claims to the same people."""
     out = {a: ((owner,) if owner else ()) for a in ACTIONS}
+    named = set()
     for part in (value or "").split(";"):
         a, _, who = part.strip().partition("=")
         names = tuple(x.strip() for x in who.split("|") if x.strip())
@@ -102,6 +108,9 @@ def parse_origins(value: str, owner: str) -> Dict[str, Tuple[str, ...]]:
         for act in (ACTIONS if a.strip() == "*" else (a.strip(),)):
             if act in out:
                 out[act] = names
+                named.add(act)
+    if "bot-prefix-claim" not in named:
+        out["bot-prefix-claim"] = out["bot-create"]
     return out
 
 
@@ -157,6 +166,16 @@ def validate(req, origins: Optional[Dict[str, Tuple[str, ...]]] = None):
         ch = _names(t["channels"], "channels") if t.get("channels") else []
         return a, {"team": one("team"), "username": u, "display_name": _line(t.get("display_name") or u, "display_name", 64),
                    "description": d, "owner": one("owner"), "channels": ch}
+    if a == "bot-prefix-claim":
+        tok = t.get("token")
+        if not isinstance(tok, str) or not BOT_PREFIX.fullmatch(tok) or tok in RESERVED_PREFIXES:
+            raise Refused("token — a short name like `ep`, not a word of the command")
+        if one("claimant") != req["origin"]:
+            raise Refused("a claim is bound for the person who asks, not for a neighbor")
+        cid = t.get("claimant_id")
+        if not isinstance(cid, str) or not ID.fullmatch(cid):
+            raise Refused("claimant_id — the user id from the callback")
+        return a, {"token": tok, "claimant": req["origin"], "claimant_id": cid}
     # bot-enable and bot-delete: the owner is never taken from the request — "own" is checked against the server
     return a, {"username": one("username")}
 
@@ -185,6 +204,7 @@ PATHS = [
     ("POST", r"/users", (), _BOT), ("POST", rf"/users/{_I}/convert_to_bot", (), _BOT),
     ("DELETE", rf"/users/{_I}", (), _BOT), ("GET", r"/config", (), _BOT + IRREVERSIBLE),
     ("PUT", rf"/posts/{_I}/patch", (), None),
+    ("GET", r"/bots", ("page", "per_page"), None),
     ("GET", rf"/bots/{_I}", (), None), ("PUT", rf"/bots/{_I}", (), _BOT), ("POST", rf"/bots/{_I}/assign/{_I}", (), _BOT),
     ("POST", rf"/bots/{_I}/disable", (), _BOT + ("rollback:bot-enable", "bot-delete")),
     ("POST", rf"/teams/{_I}/members", (), _BOT),
@@ -308,6 +328,67 @@ class Admin:
             self.api("POST", "/posts", {"channel_id": self.log_channel(), "message": text})
         except Exception as e:
             self.edge.log(f"admin: the log channel post failed ({type(e).__name__})")
+
+    # ── bot prefixes: the reservation is derived from the journal and the bots, not from a lease ─────────────────────
+    def _journal_records(self) -> List[dict]:
+        out = []
+        try:
+            with open(os.path.join(self.state, "journal.jsonl"), encoding="utf-8") as f:
+                for raw in f:
+                    try:
+                        rec = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(rec, dict):
+                        out.append(rec)
+        except OSError:
+            pass
+        return out
+
+    def _live_bots(self) -> List[dict]:
+        """Read on the spot, never cached: an edge lives for days, and the set of bots decides who holds a prefix."""
+        out, page = [], 0
+        while True:
+            chunk = self.api("GET", f"/bots?page={page}&per_page=200") or []
+            out += [b for b in chunk if isinstance(b, dict) and not b.get("delete_at")]
+            if len(chunk) < 200:
+                return out
+            page += 1
+
+    def claims(self) -> Dict[str, dict]:
+        """token → the last executed claim of it ({claimant, at}): one person at a time — a later claim by anyone
+        displaces the earlier one, and only executed (done/partial) claims count."""
+        latest: Dict[str, dict] = {}
+        for rec in self._journal_records():
+            if rec.get("action") != "bot-prefix-claim" or rec.get("result") not in ("done", "partial"):
+                continue
+            tok = rec.get("token")
+            if tok and rec.get("at", 0) >= latest.get(tok, {}).get("at", 0):
+                latest[tok] = {"claimant": rec.get("origin") or "", "at": rec.get("at", 0)}
+        return latest
+
+    def prefix_holder(self, token: str) -> Optional[str]:
+        """The login the prefix `token` is held for: its last claimant, while they own a live bot named `token-…`."""
+        last = self.claims().get(token)
+        if not last or not last["claimant"]:
+            return None
+        try:
+            uid = self._user(last["claimant"])["id"]
+        except Refused:
+            return None
+        if any((b.get("username") or "").startswith(token + "-") for b in self._live_bots()
+               if b.get("owner_id") == uid):
+            return last["claimant"]
+        return None
+
+    def active_prefix(self, login: str) -> Optional[str]:
+        """The token that names this person's new bots: their latest executed claim, unless a later claim by another
+        person has displaced it (a fresh claim works before any bot carries it — the rebranding rule)."""
+        best: Optional[tuple] = None
+        for tok, last in self.claims().items():
+            if last["claimant"] == login and (best is None or last["at"] > best[1]):
+                best = (tok, last["at"])
+        return best[0] if best else None
 
     # reading helpers
     def _team(self, name):
@@ -540,6 +621,22 @@ class Admin:
                          f"After a rollback the owner takes a new token with `/bot-token {t['username']}`."]
             return {"lines": lines, "resolved": [u["id"], own, sorted(toks)], "data": {"bot": u["id"], "owner": own,
                                                                                        "tokens": sorted(toks)}}
+        if action == "bot-prefix-claim":
+            o = self._user(t["claimant"])
+            if o.get("is_bot"):
+                raise Refused("a bot prefix is claimed by a person, not a bot")
+            if o["id"] != t["claimant_id"]:
+                raise Refused("the claimant's id does not match the login — call again")
+            holder = self.prefix_holder(t["token"])
+            if holder and holder != t["claimant"]:
+                raise Refused(f"the prefix `{t['token']}` is held by @{holder}: one person at a time")
+            lines = [f"Claim the bot prefix `{t['token']}` for @{o['username']}",
+                     f"Their `/bot add <role>` will name new bots `@{t['token']}-<role>`; live bots keep their names.",
+                     "Nothing at the chat server changes: the claim binds in the journal and is held while they own "
+                     f"a bot named `{t['token']}-…`."]
+            if holder:
+                lines.append("Their own prefix, confirmed once more.")
+            return {"lines": lines, "resolved": [o["id"], t["token"]], "data": {"claimant": o["id"], "token": t["token"]}}
         raise Refused(f"action {code(action, 40)} is not in the list")
 
     def rollback_plan(self, result: dict) -> dict:
@@ -553,6 +650,8 @@ class Admin:
             raise Refused("a rollback — only within 24 h")
         bk = self.backup_read(result.get("backup"))
         undo = self.undo_read(result.get("backup"))
+        if action == "bot-prefix-claim":
+            raise Refused("a bot prefix claim has nothing to undo: it made no chat object — the claim binds in the journal")
         if os.path.exists(os.path.join(self.state, "used", "rb-" + result["backup"])):
             raise Refused("already rolled back")
         self.action = "rollback:" + str(action)
@@ -708,6 +807,12 @@ class Admin:
             if made and plan["target"].get("owner") == self.origin and not self.no_hold:
                 self.hold(bid, plan["target"]["username"])
             return (1 if made else 0), 1
+        if action == "bot-prefix-claim":
+            # the claim itself is the journal line this execution writes: nothing is done at the chat server
+            holder = self.prefix_holder(d["token"])
+            if holder and holder != plan["target"]["claimant"]:
+                raise Refused(f"the prefix `{d['token']}` went to @{holder} meanwhile")
+            return 1, 1
         if action == "bot-enable":
             for tid in d["tokens"]:       # before enabling: no window where an old token works
                 self.api("POST", "/users/tokens/revoke", {"token_id": tid})
@@ -914,7 +1019,7 @@ class Admin:
                                                       f"(asks {code(req.get('origin'))}, ordered in the chat)"})
         pid = post.get("id") or ""
         self.journal(action=action, target=pid, origin=req.get("origin"), requester=by, result="ordered",
-                     bot=target.get("username"))
+                     bot=target.get("username"), **({"token": target["token"]} if action == "bot-prefix-claim" else {}))
         try:
             return pid, self._ask(post, False, self._uname(self.edge.me(), {}))
         except Refused as e:
@@ -941,7 +1046,8 @@ class Admin:
                                                                   CONFIRM: {"post": post["id"], "action": action,
                                                                             "fp": fp, "nonce": ctx["nonce"]}}})
         self.journal(action=action, target=post["id"], requester=caller_name, origin=req.get("origin"), dry=True,
-                     fingerprint=fp, result="asked", confirm_post=p.get("id"))
+                     fingerprint=fp, result="asked", confirm_post=p.get("id"),
+                     **({"token": target["token"]} if action == "bot-prefix-claim" else {}))
         return f"admin: dry run ready, confirmation post {p.get('id')} waits for a press."
 
     def announce_owner(self, plan: dict, target: dict) -> None:
@@ -961,6 +1067,22 @@ class Admin:
             self.edge.log(f"admin: owner DM for @{name}: {type(e).__name__}")
             self.journal(action="bot-create", target=getattr(self, "request", None), origin=target.get("owner"),
                          result="dm: error", why=type(e).__name__)
+
+    def announce_claim(self, plan: dict, target: dict) -> None:
+        """A confirmed bot prefix claim is told to the claimant by the edge's own code — the person has no session to
+        relay it. A failed DM is a log line, it does not undo the claim."""
+        tok = target.get("token") or "?"
+        try:
+            dm = self.edge.api("POST", "/channels/direct", [plan["data"]["claimant"], self.edge.me()])["id"]
+            self.edge.api("POST", "/posts", {"channel_id": dm, "message": (
+                f"Bot prefix `{tok}` is yours — held while you own a live bot named `@{tok}-…`.\n"
+                f"From now on `/bot add <role>` names your new bots `@{tok}-<role>`; "
+                f"live bots keep their names (renaming a bot is impossible by design).")})
+            self.edge.log(f"admin: claim DM sent for `{tok}`")
+        except Exception as e:
+            self.edge.log(f"admin: claim DM for `{tok}`: {type(e).__name__}")
+            self.journal(action="bot-prefix-claim", target=getattr(self, "request", None), token=tok,
+                         origin=target.get("claimant"), result="dm: error", why=type(e).__name__)
 
     def expire_confirm(self, body) -> None:
         """A press after the window leaves a mark in the thread: the buttons come off, the post says the deadline passed."""
@@ -1038,7 +1160,8 @@ class Admin:
             except OSError as e:
                 raise Refused(f"the copy was not written ({type(e).__name__}) — nothing done")
             if not self.journal(action=action, target=ctx.get("post"), origin=req.get("origin"), fingerprint=fp,
-                                confirmed_by=by, backup=bk, result="started"):
+                                confirmed_by=by, backup=bk, result="started",
+                                **({"token": target["token"]} if action == "bot-prefix-claim" else {})):
                 raise Refused("the journal was not written — nothing done")
             if ctx.get("rb"):             # "rolled back" — after the journal: without the journal it does not burn
                 try:
@@ -1098,11 +1221,14 @@ class Admin:
                               "rollback_of": ctx["post"] if ctx.get("rb") else None}}
             self.journal(action=action, target=ctx.get("post"), origin=req.get("origin"), dry=False, fingerprint=fp,
                          confirmed_by=by, backup=bk, result=result, done=done, total=total, error=err,
-                         rollback_of=ctx["post"] if ctx.get("rb") else None)
+                         rollback_of=ctx["post"] if ctx.get("rb") else None,
+                         **({"token": target["token"]} if action == "bot-prefix-claim" else {}))
             self.log_post(f"admin: {action} — {line}, asked by {code(req.get('origin'), 40)}, pressed by @{by}, "
                           f"fingerprint `{fp[:16]}`")
             if action == "bot-create" and (req or {}).get("via") == "command" and result in ("done", "partial"):
                 self.announce_owner(plan, target)
+            if action == "bot-prefix-claim" and (req or {}).get("via") == "command" and result == "done":
+                self.announce_claim(plan, target)
             return {"update": {"message": msg, "props": props}}
         except Refused as e:
             self.journal(action=None, target=ctx.get("post"), requester=body.get("user_id"), result="refused", why=str(e))

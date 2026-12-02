@@ -215,3 +215,87 @@ class BotAddChat(IsolatedTest):
             if t.get("is_active"):
                 self.api(adm, "POST", "/users/tokens/revoke", {"token_id": t["id"]})
         self.api(adm, "POST", f"/bots/{uid}/disable")
+
+
+@unittest.skipUnless(IT.get("AIMOST_IT_EDGE_BOT_ID"), "no edge on the stand — re-run tests/integration/edge-up.sh")
+class PrefixRaceChat(BotAddChat):
+    """Two people and one prefix over a REAL Mattermost (commands spec): the held prefix refuses a foreign claim
+    before any card, names future bots of its holder, and frees for the other when the carrying bot is retired."""
+
+    def claim_cards(self, tok, person):
+        return [p for p in self.log_posts() if (p.get("props") or {}).get(executor.REQ)
+                and (p["props"][executor.REQ] or {}).get("action") == "bot-prefix-claim"
+                and (p["props"][executor.REQ] or {}).get("target", {}).get("token") == tok
+                and (p["props"][executor.REQ] or {}).get("origin") == person]
+
+    def order_cards(self, bot):
+        return [p for p in self.log_posts() if (p.get("props") or {}).get(executor.REQ)
+                and (p["props"][executor.REQ] or {}).get("action") == "bot-create"
+                and (p["props"][executor.REQ] or {}).get("target", {}).get("username") == bot]
+
+    def confirm_for(self, req):
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            for p in self.log_posts():
+                c = (p.get("props") or {}).get(executor.CONFIRM) or {}
+                if c.get("post") == req["id"]:
+                    return p
+            time.sleep(0.3)
+        raise AssertionError("no confirmation post for claim " + req["id"])
+
+    def press_and_wait(self, card):
+        self.api(IT["AIMOST_IT_TOKEN_OWNER"], "POST", f"/posts/{card['id']}/actions/adminyes", {})
+        deadline = time.time() + 60
+        fresh = card
+        while time.time() < deadline:
+            fresh = self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/posts/{card['id']}")
+            if "✅ done" in (fresh.get("message") or ""):
+                return
+            time.sleep(0.3)
+        self.fail("claim not done: " + fresh["message"])
+
+    def test_one_prefix_two_people_and_a_free(self):
+        col, out = IT["AIMOST_IT_TOKEN_COLLEAGUE"], IT["AIMOST_IT_TOKEN_OUTSIDER"]
+        tok, role, role2 = "rp" + secrets.token_hex(3), "rev" + secrets.token_hex(2), "doc" + secrets.token_hex(2)
+        bot, bot2, retired = f"{tok}-{role}", f"{tok}-{role2}", []
+        try:
+            # outsider claims first and gets a bot under the prefix
+            text = self.cmd(out, f"/bot prefix {tok}").get("text") or ""
+            self.assertIn(f"Claim of `{tok}` recorded", text)
+            cards = self.claim_cards(tok, "outsider")
+            self.assertEqual(len(cards), 1, "the claim card names the person the server saw")
+            self.press_and_wait(self.confirm_for(cards[0]))
+            text = self.cmd(out, f'/bot add {role} "prefix race"').get("text") or ""
+            self.assertIn(f"Ordered `@{bot}`", text, "the claimed prefix names the future bot")
+            self.press_and_wait(self.confirm_for(self.order_cards(bot)[0]))
+            uid = self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/users/username/{bot}")["id"]
+
+            # colleague now claims the same prefix — held by outsider's live bot, refused before any card
+            text = self.cmd(col, f"/bot prefix {tok}").get("text") or ""
+            self.assertIn(f"`{tok}` is held by @outsider", text)
+            self.assertEqual(self.claim_cards(tok, "colleague"), [], "a foreign claim made no card")
+
+            # retire the carrying bot — the prefix is free, and colleague takes it and orders under it
+            self.api(IT["AIMOST_IT_TOKEN_OWNER"], "POST", f"/bots/{uid}/disable")
+            retired.append(uid)
+            self.assertIn(f"Claim of `{tok}` recorded", self.cmd(col, f"/bot prefix {tok}").get("text") or "")
+            self.press_and_wait(self.confirm_for(self.claim_cards(tok, "colleague")[-1]))
+            text = self.cmd(col, f'/bot add {role2} "prefix race two"').get("text") or ""
+            self.assertIn(f"Ordered `@{tok}-{role2}`", text)
+            self.press_and_wait(self.confirm_for(self.order_cards(f"{tok}-{role2}")[0]))
+            uid2 = self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/users/username/{tok}-{role2}")["id"]
+            self.assertEqual(self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/bots/{uid2}")["owner_id"],
+                             IT["AIMOST_IT_USER_ID_COLLEAGUE"], "the second person owns the bot of the free prefix")
+        finally:
+            for uid in retired:
+                try:
+                    self.api(IT["AIMOST_IT_TOKEN_OWNER"], "POST", f"/bots/{uid}/disable")
+                except Exception:
+                    pass
+            try:   # the second bot too, whatever happened above
+                u2 = self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/users/username/{tok}-doc")
+                if not (self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET",
+                                 f"/bots/{u2['id']}?include_deleted=true") or {}).get("delete_at"):
+                    self.api(IT["AIMOST_IT_TOKEN_OWNER"], "POST", f"/bots/{u2['id']}/disable")
+            except Exception:
+                pass
