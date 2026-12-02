@@ -15,6 +15,14 @@ The settings lookup runs before both branches; the `-p` messenger argv gains `AI
 `--settings`, in the same shape as the resume argv. The delivery spec wording moves from "a resumed session runs under
 the owner's permission flags" to "every launch the dispatcher makes runs under them".
 
+## Deploy note (learned on the live machine, 02.12)
+
+Passing the settings file is necessary but not sufficient when the provider's `apiKeyHelper` resolves the
+billing project from the working directory: the messenger runs in the dispatcher's own wake directory, outside any
+project root, so the helper must be told the project — e.g. `EXT_AI_PROJECT=mp` in the dispatch unit alongside
+`AIMOST_WAKE_ARGS=--settings <provider>.json`. A unit env without it reproduces the deafness in a new form
+("apiKeyHelper failed" instead of "weekly limit reached").
+
 ## Impact
 
 - Affected spec: `delivery` (MODIFIED: "A resumed session is the same session, with the owner's permissions").

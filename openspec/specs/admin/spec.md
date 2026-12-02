@@ -23,42 +23,25 @@ props `<prefix>_admin` {action, target, why, origin} as the admin role's bot int
 - **THEN** the edge posts a dry run with buttons; nothing is executed on the owner's machine
 Test: `tests/test_admin.py` (Flow, Requester.test_form_and_send)
 
-### Requirement: A closed action list and an API path list
-The edge SHALL execute only `posts-delete`, `system-messages-delete`, `sidebar-category`, `channel-member-add`,
-`channel-member-remove`, `bot-create`, `bot-enable` and rollbacks of their results. Anything else, a post in a DM or group
-message, adding someone to a private channel (`channel-member-add`, the channels of `bot-create` — "ask a member of that
-channel"), enabling a bot whose owner is neither the person who asks nor — for a person named in the list — the edge owner
-(`EDGE_OWNER`; the owner field of a request does not count), a request whose origin is a bot,
-SHALL end in a refusal with a journal line and no write. A request outside the list of API methods and paths SHALL be
-refused before sending; `permanent=true` only for the two delete actions. Who may ask for what — `EDGE_ADMIN_ORIGINS`
-(`<action>=<origin>|…;…`, `*` for all), by default the edge owner only. An origin `*` SHALL mean any person; asked through
-it, `bot-create` SHALL create a bot only with the asker as its owner, and `bot-enable` SHALL enable only the asker's own bot.
-
-#### Scenario: a request to grant roles
-- **WHEN** a request has `action: role-grant`
-- **THEN** "is not in the list", no buttons, a `refused` journal line
-Test: `tests/test_admin.py` (Refusals.test_closed_list_and_form, Refusals.test_dm_private_channels_and_foreign_bots,
-Refusals.test_api_paths, Refusals.test_origins_setting)
-
-#### Scenario: every person asks for their own bot
-- **WHEN** `EDGE_ADMIN_ORIGINS=*=l17|sam_daniel;bot-create=*;bot-enable=*`, and a request from bob asks for a bot of bob
-- **THEN** the confirmation post comes; a request from bob for a bot of ann, or from bob to delete posts, is refused
-NEW. Test: `tests/test_admin.py` (AnyPerson)
-
 ### Requirement: The confirmer's press on its own post decides
 The confirmation post SHALL show the plan first (channels and people by name, counts, the first targets), then the
 rollback or **irreversible**, the fingerprint (sha256 of the normalized target and what it resolved to), who asks and why
 (one line in code). Its buttons SHALL be signed with `EDGE_ADMIN_SECRET`, which MUST differ from every other edge key.
 Execution SHALL happen only on a press by a confirmer, on that very post (its fingerprint and nonce equal the button's),
-within 15 minutes, once, and only if a second dry run gives the same fingerprint. Only the admin role's bot
-(`EDGE_ADMIN_REQUESTER`) calls the command, with the command token (`EDGE_ADMIN_CMD_TOKEN`); the request and the
-confirmation live in the private log channel (`EDGE_ADMIN_LOG_CHANNEL`).
+within 15 minutes, once, and only if a second dry run gives the same fingerprint. A press after the window SHALL be
+refused with a journal line, and the post SHALL say so in the thread: the buttons come off, "⌛ the deadline has passed"
+is appended. Only the admin role's bot (`EDGE_ADMIN_REQUESTER`) calls the command, with the command token
+(`EDGE_ADMIN_CMD_TOKEN`); the request and the confirmation live in the private log channel (`EDGE_ADMIN_LOG_CHANNEL`).
 
 #### Scenario: the request changed after the post
 - **WHEN** the targets changed after the dry run, then the confirmer presses
 - **THEN** "the fingerprint does not match", nothing is touched
+#### Scenario: a press after the window
+- **WHEN** the confirmer presses 16 minutes after the post
+- **THEN** an ephemeral refusal, a `refused` journal line, and the post loses its buttons with "⌛ the deadline has passed"
+
 Test: `tests/test_admin.py` (Refusals.test_press_checks, Refusals.test_who_calls_and_where, Refusals.test_old_press_and_no,
-Refusals.test_secret_must_be_its_own)
+Refusals.test_secret_must_be_its_own, TwoStep.test_expired_press)
 
 ### Requirement: A copy before, a check after, a rollback
 Before writing, the edge SHALL save what changes into its state (`EDGE_ADMIN_STATE`); deleting posts — the copy first,
@@ -124,8 +107,6 @@ Refusals.test_api_paths, Refusals.test_origins_setting)
   is refused
 NEW. Test: `tests/test_admin.py` (AnyPerson.test_retire_own_and_foreign)
 
-## ADDED Requirements
-
 ### Requirement: Retiring a bot revokes its tokens first
 `bot-delete` SHALL retire the asker's own bot as the server itself deletes bots — `POST /bots/{id}/disable` (Mattermost 12
 has no delete endpoint over REST): the bot's live tokens SHALL be revoked before disabling and re-checked, since the server
@@ -166,3 +147,31 @@ SHALL be revoked and removed; `/bot-token` stays the person's way afterwards.
 - **THEN** the held token is revoked and removed; a later claim says "expired", `/bot-token` still works
 Test: `tests/test_admin.py` (Claim.test_held_once_for_the_requester, Claim.test_claim_once_and_author),
 `tests/test_admin_it.py` (the same chain over the disposable real Mattermost)
+
+### Requirement: bot-create makes a bot through a throwaway account
+`bot-create` SHALL create the login as an ordinary account (`POST /users`: the login, e-mail
+`<login>@bots.<host of ServiceSettings.SiteURL>`, fallback `bots.invalid`, a generated password used once and never
+stored, `disable_welcome_email`), convert it to a bot (`POST /users/<id>/convert_to_bot`), then set the display name and
+description (`PUT /bots/<id>`) and assign, team and channels as before. `POST /bots` is not called and not in the path
+list: Mattermost refuses it for a bot session regardless of roles, and the edge is a bot session. The plan and the
+fingerprint cover the e-mail; the confirmation post shows it.
+
+#### Scenario: a confirmed create makes a bot without POST /bots
+- **WHEN** the confirmer presses the confirmation of a `bot-create`
+- **THEN** the login exists as a bot with that owner, name and channels, and the calls contain no `POST /bots`
+Test: `tests/test_admin.py` (TwoStep.test_create_is_two_step)
+
+#### Scenario: a failure before the conversion rolls the user back
+- **WHEN** the conversion to a bot fails midway
+- **THEN** the result says "failure midway", the undo data names the half-made user, and the rollback removes that user
+  instead of disabling a bot
+Test: `tests/test_admin.py` (TwoStep.test_half_made_rollback)
+
+### Requirement: The edge proves its admin rights at start
+With the admin plugin enabled, the edge SHALL check its token against an endpoint that needs `manage_system`
+(`GET /config`) before it listens; a refusal stops the start with that reason (`aimost edge check` prints the same).
+
+#### Scenario: the token cannot manage the system
+- **WHEN** `GET /config` answers 403
+- **THEN** the edge does not start: "…no rights to manage the system…"
+Test: `tests/test_admin.py` (TwoStep.test_startup_check)

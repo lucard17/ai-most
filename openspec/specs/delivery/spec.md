@@ -188,15 +188,24 @@ Test: `tests/test_dispatch.py` (Wake)
 Test: `tests/test_dispatch.py` (Wake: busy), `tests/test_turn_origin.py` (TurnEnded)
 
 ### Requirement: A resumed session is the same session, with the owner's permissions
-A resumed session SHALL run in its own directory, under its own name, in the owner's permission mode for sessions
-(`AIMOST_WAKE_ARGS`, empty by default). The dispatcher MUST NOT start a second copy of a live session; when there is nothing to
-resume, it SHALL tell the owner in a direct message "nobody to wake" with the command to start the role
-(`AIMOST_WAKE_HINT`, configurable), instead of waking into the void.
+Every launch the dispatcher makes for a role — the `claude -p` messenger of an idle wake and the `--bg --resume` of a
+closed one — SHALL carry the owner's permission and provider flags for sessions (`AIMOST_WAKE_ARGS`, empty by default)
+and, when `AIMOST_WAKE_SETTINGS` names a command that resolves a settings file for that role, that `--settings` file;
+the wake then runs on the provider the role's own sessions live on, not on whatever subscription the dispatcher's
+environment happens to pick. A resumed session SHALL run in its own directory, under its own name. The dispatcher MUST
+NOT start a second copy of a live session; when there is nothing to resume, it SHALL tell the owner in a direct message
+"nobody to wake" with the command to start the role (`AIMOST_WAKE_HINT`, configurable), instead of waking into the void.
 
 #### Scenario: the role is not in the wake list
 - **WHEN** a closed role has unread events, and it is not in `WAKE_LIST`
 - **THEN** the owner gets "nobody to wake" with the start command in a direct message
 Test: `tests/test_dispatch.py` (Wake)
+
+#### Scenario: the role lives on another provider and is idle
+- **WHEN** `AIMOST_WAKE_ARGS` carries a provider's `--settings` (or `AIMOST_WAKE_SETTINGS` resolves one for the role)
+  and the dispatcher wakes an idle session by message
+- **THEN** the `claude -p` launch carries those flags, and the wake is not billed to the dispatcher's own subscription
+Test: `tests/test_dispatch.py` (Wake.test_idle_wake_is_provider_aware_too)
 
 ### Requirement: The wake log records reading, not launching
 The wake log SHALL record whether the inbox cursor moved ("read / NOT read within N s"). The exit code of a wake MUST NOT
@@ -354,3 +363,19 @@ retry queue either way; a successful start clears the counter). Below the thresh
 - **WHEN** the alert must go out and the default connection's own tokens are refused
 - **THEN** the alert is posted over another live connection, not lost
 NEW. Test: `tests/test_link.py` (RefusedAlert)
+
+### Requirement: A free session title is not a role
+A session whose last title cannot name an inbox (it does not match `NAME_RE`: spaces, non-Latin letters, other
+punctuation) SHALL be treated as a session without a role: every hook (`inbox`, `ask-guard`, `confirm-guard`,
+`peer-guard`, `quote-guard`, the GitLab hook) passes it by without output and without an error. Renaming a role session
+to such a title MUST NOT keep the previous role; renaming it back to a role name makes it that role again.
+
+#### Scenario: a session is renamed to a title with spaces and Cyrillic
+- **WHEN** the bridge is installed and a session's last title is `Release notes — черновик`
+- **THEN** its `AskUserQuestion` is not blocked, and the inbox and guard hooks exit 0 with no output
+
+#### Scenario: a role session takes a free title
+- **WHEN** a session titled `flags` is renamed to `Release notes — черновик`
+- **THEN** it has no role (not `flags`); renamed back to `flags`, it is the `flags` role again
+Test: `tests/test_hooks.py` (RoleName.test_a_free_title_is_not_a_role), `tests/test_gitlab.py`
+(Hook.test_a_free_session_title_is_not_a_role)

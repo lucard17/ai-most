@@ -22,7 +22,7 @@ text rules — lives in plugins, so the core stays usable by anyone. One pattern
 ### Requirement: Plugins are discovered, listed and switched per connection
 The core SHALL load plugins from entry points and the local plugins directory; `aimost plugins` SHALL list them with kind,
 version and source. A plugin SHALL be enabled per connection (`PLUGINS=<name>[,<name>]`); built-ins are enabled unless
-listed in `PLUGINS_OFF`; optional built-ins (`health`, `admin`) ship with the core but are off until listed, like an installed
+listed in `PLUGINS_OFF`; optional built-ins (`health`, `admin`, `telegram`) ship with the core but are off until listed, like an installed
 plugin. `AIMOST_PLUGINS=<name>[,<name>]` enables plugins for the whole process — the way a process without connections
 (the edge) turns them on; for the global points (slash commands, read rules, `who` sources) it wins over `PLUGINS_OFF`. A plugin that fails to load MUST NOT stop the bridge: it is logged and skipped, and nothing it registered before failing
 stays registered. Callbacks that receive a connection run only where the plugin is enabled; slash commands, read rules
@@ -130,3 +130,13 @@ Transport or Telegram API failures retry on later passes without stopping the br
 - **THEN** the channel sends nothing for it
 
 Test: `tests/test_telegram.py`
+
+### Requirement: A plugin can require a startup check from the edge
+`Registrar.startup(fn)` SHALL register `fn(edge)` — a configuration error line or None — that `Edge.check()` runs after
+its own checks, on every `aimost edge serve` / `aimost edge check`; any line stops the edge from listening. The check
+runs where the plugin is enabled by name (`AIMOST_PLUGINS`), like an edge route.
+
+#### Scenario: a broken admin plugin stops the edge
+- **WHEN** the admin plugin is enabled and its startup check returns a line
+- **THEN** `aimost edge check` prints it and exits non-zero; `serve` does not listen
+Test: `tests/test_admin.py` (TwoStep.test_startup_check)
