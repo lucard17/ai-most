@@ -1,8 +1,8 @@
 ## ADDED Requirements
 
 ### Requirement: The owner purges a role's bot
-`aimost bot rm <role> --purge` SHALL remove the role for good: the bot's server account and the role's local tails, while the bot's posts stay in their channels.
-Without `--apply` it SHALL print the plan — what is deleted on the server (with an admin token: the bot's team and channel memberships with counts and names; without one: "memberships — listed by the edge's dry run"), each local tail with "present" or "not there", the count of unread inbox events, what stays — and write nothing and send nothing.
+`aimost bot rm <role> --purge` SHALL remove the role for good: the bot's server account and the role's local tails; the bot's posts stay or go as the server's permanent delete takes them (admin spec, "Purging a bot deletes its account for good").
+Without `--apply` it SHALL print the plan — that the purge is irreversible, what is deleted on the server (with an admin token: the bot's team and channel memberships with counts and names, and the number of its posts read from the server with "deleted with the account" or "stay" as the admin spec says; without one: "memberships and posts — counted by the edge's dry run"), each local tail with "present" or "not there", the count of unread inbox events, what stays — and write nothing and send nothing.
 With `--apply` and an admin token the CLI SHALL revoke the bot's live tokens, take the bot out of its teams and channels as the edge does (admin spec, "Retiring a bot takes it out of its teams and channels"), delete the account permanently and check that it is gone by reading again, then remove the local tails; with `--apply` and no admin token it SHALL send a `bot-purge` request of the admin plugin (admin spec) and say that after the press `aimost bot rm <role> --purge --forget --apply` removes the local tails.
 `--purge --forget` SHALL touch nothing on the server and SHALL refuse while the chat still lists the bot's login, and when the chat cannot be asked — with any working token of the connection, the purged role's own being the one that cannot answer.
 A name taken by a person's account (exit code 4) and a bot owned by someone else (exit code 7) MUST NOT be purged.
@@ -11,12 +11,12 @@ A purge executed on a machine that holds no local state for the role SHALL name 
 
 #### Scenario: the plan first
 - **WHEN** the owner runs `aimost bot rm deploy --purge` with no `--apply`
-- **THEN** the plan names the account @owner-deploy as deleted, its memberships ("1 team, 4 channels" and their names), the posts as staying, each local tail with its state and the unread count; no file changed, no request posted, no API write sent
+- **THEN** the plan says the purge is irreversible, names the account @owner-deploy as deleted, its memberships ("1 team, 4 channels" and their names), "Posts: 12 — deleted with the account" on a server that deletes them, each local tail with its state and the unread count; no file changed, no request posted, no API write sent
 Test: `tests/test_botadmin.py` (Purge.test_dry_run_writes_nothing) — NEW
 
 #### Scenario: purge with an admin token
 - **WHEN** the owner runs `aimost bot rm deploy --purge --apply` and holds an admin token
-- **THEN** the tokens are revoked, the bot is in no team and no channel, the account answers 404, the posts of @owner-deploy are still in their channels, every local tail is gone; the result names `aimost agents publish` for the directory
+- **THEN** the tokens are revoked, the bot is in no team and no channel, the account answers 404, the posts of @owner-deploy are gone or still in their channels exactly as the plan said, every local tail is gone; the result names `aimost agents publish` for the directory
 Test: `tests/test_botadmin.py` (Purge.test_with_admin_token), `tests/test_botadmin.py` (Real, on the disposable Mattermost) — NEW
 
 #### Scenario: purge through the admin plugin

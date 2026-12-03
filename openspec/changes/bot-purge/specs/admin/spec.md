@@ -1,19 +1,35 @@
 ## ADDED Requirements
 
-### Requirement: Purging a bot deletes its account for good and keeps its posts
+### Requirement: Purging a bot deletes its account for good
 `bot-purge` SHALL permanently delete the asker's own bot account on the server — `DELETE /users/{id}?permanent=true`, the only `permanent=true` call on a user the path list allows, and only for this action — so that its login is free again.
 Ownership, [origin](../../../../../docs/glossary.md#origin) and the press SHALL follow `bot-delete`: the target is `{"username"}`, "own" is checked against the server and never taken from the request, an origin `*` acts only on the asker's own bot, a person named in the list may also purge a bot of the edge owner, and the press SHALL count only by the bot's owner.
 A disabled (retired) bot SHALL be purgeable.
-The bot's posts SHALL stay in their channels; the action MUST NOT delete, move or edit a post.
-The dry run SHALL list what is deleted (the account, its live tokens — revoked first, its team and channel memberships — removed before the delete as in "Retiring a bot takes it out of its teams and channels", its preferences) and what stays (the bot's posts in their channels), and SHALL be refused while `ServiceSettings.EnableAPIUserDeletion` is off, saying so in the confirmation post when the setting could not be read.
+The action itself MUST NOT send a post delete, move or edit; what happens to the bot's posts is the server's permanent delete, and the edge SHALL know which case its server takes from the recorded probe (design, Q1).
+The dry run SHALL read the number of the bot's posts from the server before the press and SHALL state it: "Posts: N — deleted with the account" when the server's purge deletes them, "Posts: N — stay" when it keeps them, and "Posts: count unknown" with the same verdict when the count cannot be read — never "none" for an unread count.
+The dry run SHALL list what is deleted (the account, its live tokens — revoked first, its team and channel memberships — removed before the delete as in "Retiring a bot takes it out of its teams and channels", its preferences, and the posts when the server deletes them) and what stays, and SHALL be refused while `ServiceSettings.EnableAPIUserDeletion` is off, saying so in the confirmation post when the setting could not be read.
 Before the delete the [edge](../../../../../docs/glossary.md#edge) SHALL save the account's profile into its state — id, username, display name, description, owner, team and channel memberships; no copy, no delete.
-After the delete it SHALL read again and record `done` only when the user id answers 404. The confirmation post SHALL say **irreversible**, name the copy as the only trace, and say what the copy can do: a new bot of the same name, owner, description and channels through `bot-create`, with a new id, without the old tokens, and with the old account's posts not attributed to it.
+After the delete it SHALL read again and record `done` only when the user id answers 404. The confirmation post SHALL say plainly that the purge is **irreversible**, repeat the post count and its verdict, name the copy as the only trace, and say what the copy can do: a new bot of the same name, owner, description and channels through `bot-create`, with a new id, without the old tokens, and with no post of the old account attributed to it.
 A rollback of a `bot-purge` result SHALL be refused ("irreversible") with a [journal](../../../../../docs/glossary.md#journal) line. Test: `tests/test_admin.py` (BotPurge), `tests/test_admin_it.py` (BotPurge, on the disposable Mattermost) — NEW
 
-#### Scenario: purge a retired bot
-- **WHEN** ann asks to purge her retired bot @ann-deploy, which has one live token and three posts, and ann presses ✅
-- **THEN** the dry run says **irreversible**, lists the account and "Live tokens: 1 — revoked first" as deleted and the posts as staying; after the press the token is revoked, `GET /users/{id}` answers 404, the three posts are still in their channel, the copy of the profile is in the state, and the post reads "done 1 of 1"
-Test: `tests/test_admin.py` (BotPurge.test_purge_keeps_posts), `tests/test_admin_it.py` (BotPurge.test_purge_keeps_posts) — NEW
+#### Scenario: purge a retired bot on a server that deletes the posts
+- **WHEN** ann asks to purge her retired bot @ann-deploy, which has one live token and three posts, on a server whose permanent delete takes the posts, and ann presses ✅
+- **THEN** the dry run says **irreversible**, lists the account, "Live tokens: 1 — revoked first" and "Posts: 3 — deleted with the account" as deleted; after the press the token is revoked, `GET /users/{id}` answers 404, the copy of the profile is in the state, the edge sent no post delete of its own, and the post reads "done 1 of 1"
+Test: `tests/test_admin.py` (BotPurge.test_purge_posts_deleted) — NEW
+
+#### Scenario: purge on a server that keeps the posts
+- **WHEN** the same purge runs on a server whose permanent delete leaves the posts
+- **THEN** the dry run lists "Posts: 3 — stay" under what stays and still says **irreversible**; after the press the three posts are still in their channel
+Test: `tests/test_admin.py` (BotPurge.test_purge_posts_stay) — NEW
+
+#### Scenario: the post count cannot be read
+- **WHEN** the server does not answer the read of the bot's posts
+- **THEN** the dry run says "Posts: count unknown — deleted with the account" (or "— stay", by the recorded case), never "Posts: 0"
+Test: `tests/test_admin.py` (BotPurge.test_post_count_unknown) — NEW
+
+#### Scenario: on a real server
+- **WHEN** on the disposable Mattermost a bot with three posts is purged through the edge
+- **THEN** the posts the dry run counted are deleted or still readable exactly as its verdict said, and the login answers 404
+Test: `tests/test_admin_it.py` (BotPurge.test_purge_posts_as_planned) — NEW
 
 #### Scenario: a foreign bot, a person, a bot origin
 - **WHEN** bob asks to purge ann's bot, or a request names a person's account, or the request's origin is a bot
@@ -78,7 +94,7 @@ Test: `tests/test_admin_it.py` (BotDelete.test_memberships_on_a_real_server) —
 ### Requirement: A closed action list and an API path list
 The edge SHALL execute only `posts-delete`, `system-messages-delete`, `sidebar-category`, `channel-member-add`, `channel-member-remove`, `bot-create`, `bot-enable`, `bot-delete`, `bot-purge` and rollbacks of their results (`posts-delete`, `system-messages-delete` and `bot-purge` have none).
 Anything else, a post in a DM or group message, adding someone to a private channel (`channel-member-add`, the channels of `bot-create` — "ask a member of that channel"), enabling, retiring or purging a bot whose owner is neither the person who asks nor — for a person named in the list — the edge owner (`EDGE_OWNER`; the owner field of a request does not count), a request whose origin is a bot, SHALL end in a refusal with a journal line and no write.
-A request outside the list of API methods and paths SHALL be refused before sending; `permanent=true` only for the two post delete actions and, on `DELETE /users/{id}`, only for `bot-purge`; `DELETE /teams/{id}/members/{id}` only for `bot-delete` and `bot-purge`.
+A request outside the list of API methods and paths SHALL be refused before sending; `permanent=true` only for the two post delete actions and, on `DELETE /users/{id}`, only for `bot-purge`; `DELETE /teams/{id}/members/{id}` only for `bot-delete` and `bot-purge`; the read that counts a bot's posts only for `bot-purge`.
 Who may ask for what — `EDGE_ADMIN_ORIGINS` (`<action>=<origin>|…;…`, `*` for all), by default the edge owner only.
 An origin `*` SHALL mean any person; asked through it, `bot-create` SHALL create a bot only with the asker as its owner, and `bot-enable`, `bot-delete` and `bot-purge` SHALL act only on the asker's own bot.
 

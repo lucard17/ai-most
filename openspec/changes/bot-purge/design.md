@@ -2,7 +2,7 @@
 
 ## Decisions
 
-### D1. How the executor reaches the server — the REST permanent user delete, pending Q1
+### D1. How the executor reaches the server — the REST permanent user delete
 
 The Mattermost 12 REST API has no delete endpoint for bots: `POST /bots/{id}/disable` is the server's own "delete" of a bot, which is why `bot-delete` retires and keeps the account.
 Two verified ways delete an account for good:
@@ -21,8 +21,8 @@ It keeps every guarantee the admin plugin already has — the [edge](../../../do
 `mmctl` in local mode would need the server's socket mounted into the edge container and a binary shelled out from the edge, outside the path list, with rights that bypass every server-side check; the repo uses `mmctl --local` only in setup docs and in the disposable test server, never in the edge.
 The cost of the choice: the server admin turns `EnableAPIUserDeletion` on once, and the dry run refuses while it is off — the same pattern as `EnableAPIPostDeletion` for `posts-delete`.
 
-**This decision is not implementable as specified until Q1 is answered**: the `mmctl user delete` documentation says it "permanently deletes one or multiple users along with all related information including posts from the database", and both ways reach the same server deletion as far as the docs show.
-The spec keeps the maintainer's decision — the posts stay — and the first task group is a probe on the disposable Mattermost that settles what the server really does.
+The `mmctl user delete` documentation says it "permanently deletes one or multiple users along with all related information including posts from the database", and both ways reach the same server deletion as far as the docs show.
+What that means for the bot's posts is D9.
 
 ### D2. Origin, ownership and confirmation — exactly `bot-delete`'s
 
@@ -100,9 +100,17 @@ For the purge a refused membership does not block the permanent delete.
 A rollback of a retire enables the bot and puts it back into its teams and public channels from the copy; private channels are named "ask a member of that channel", the rule of `channel-member-add`.
 The posts of the bot are never touched; the system messages the removals may leave are posted by the edge, not by the bot (Q6).
 
+### D9. The posts are preferred to stay; their loss is accepted when the server leaves no choice
+
+The maintainer's decision (03.12), replacing "the bot's posts stay": the posts of a purged bot are preferred to stay, and when the server deletes them together with the account, that is accepted — the purge is then the complete removal of the bot, its posts included.
+The trade-off accepted: the bot's messages in its channels go with it, with no copy, in exchange for a freed login and no disabled account left behind.
+The edge does not delete the posts itself and does not try to keep them by another route; what happens to them is the server's permanent delete, and the probe of the first task group records which case the server takes (Q1).
+That record decides the dry run's text, not whether the purge ships: the dry run reads the number of the bot's posts from the server before the press (Q8) and says either "Posts: N — deleted with the account, irreversible" or "Posts: N — stay"; the CLI's plan says the same.
+When the count cannot be read, the dry run says "Posts: count unknown" with the same verdict — it never says "none" for an unread count.
+
 ## Risks
 
-- Q1 answered "posts go with the account" makes D1 contradict the maintainer's scope; nothing ships until the maintainer decides.
+- When the server deletes the posts, a bot's messages that others still need (reports, answers in threads) go for good; the dry run's count is the only warning, and the owner who needs them retires instead of purging.
 - A purged bot's login may not be reusable at once: a forum report says an account renamed to a permanently deleted user's name showed as deactivated (https://forum.mattermost.com/t/unable-to-reuse-old-username-when-account-permanently-deleted/15564); the probe checks a re-create of the same name.
 - A retire rolled back does not bring the bot back into its private channels (D8); a member of each has to add it again.
 - Purging the last live bot named `<prefix>-…` frees that person's bot prefix, exactly as a retire does today.
@@ -111,12 +119,11 @@ The posts of the bot are never touched; the system messages the removals may lea
 
 ## Open questions for the maintainer
 
-- Q1 (blocking).
-  The documented permanent delete removes the user's posts (`mmctl user delete` docs); no verified server path deletes an account and keeps its posts.
-  If the probe confirms it: accept that a purge deletes the bot's posts, or keep the posts by not deleting the account (retire plus a rename of the disabled bot that frees its login), or drop the server half?
+- Q1. What does the server actually do with the posts of a permanently deleted bot — delete them, or keep them under a deleted author?
+  The `mmctl user delete` docs say "including posts"; the probe answers it, and the answer picks the dry run's text (D9).
 - Q2. Does `DELETE /users/{id}?permanent=true` accept a bot account at all, or must the bot first be converted to a user (`POST /bots/{id}/convert_to_user`)?
   Not documented; the probe answers it.
-- Q3. If posts do survive the account, how do they render (author shown as a deleted user, an id, nothing)?
+- Q3. Only if the posts survive the account: how do they render (author shown as a deleted user, an id, nothing)?
   Not stated in the docs read; the probe records it, and the confirmation post's "what stays" line is written from the answer.
 - Q4. May the edge host turn `ServiceSettings.EnableAPIUserDeletion` on?
   It is server-wide: any system admin's token can then delete any user permanently, not only through the edge.
@@ -126,3 +133,5 @@ The posts of the bot are never touched; the system messages the removals may lea
   D8 keeps them and keeps their number low by leaving the team instead of each channel; removing them would make the retire delete posts.
 - Q7. Is the team member row deleted or only marked (`DeleteAt`), and does a marked row still count in the team's member count?
   `teamService.RemoveTeamMember` was not read; the probe checks that the count and the member list drop.
+- Q8. Which read gives the number of a bot's posts, its channels left and archived ones included, with the edge's token?
+  The probe checks a search `from:<login>` per team (`POST /teams/{id}/posts/search`, `include_deleted_channels`) against the three posts it made; the dry run uses the read that counts them all, and the path list opens it to `bot-purge` only.
