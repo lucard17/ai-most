@@ -40,7 +40,7 @@ The new bot has a new user id; the old account's posts are not re-attributed to 
 ### D4. The CLI mirrors the retire, with a dry run by default
 
 `aimost bot rm <role> --purge` prints the plan and writes nothing, sends nothing; `--apply` acts, the way `aimost migrate` acts only with `--apply`.
-With an admin token the CLI does the server half itself over REST, in the same order as the edge (revoke the live tokens, delete permanently, check by reading again), then the local tails; no journal exists on that path, as for the retire with an admin token.
+With an admin token the CLI does the server half itself over REST, in the same order as the edge (revoke the live tokens, remove the memberships (D8), delete permanently, check by reading again), then the local tails; no journal exists on that path, as for the retire with an admin token.
 Without one, `--apply` sends the `bot-purge` request and says that after the press `aimost bot rm <role> --purge --forget --apply` removes the local tails.
 `--purge --forget` refuses while the chat still lists the account (the press has not happened, was declined or failed) and refuses when the chat cannot be asked — a role whose bot still exists never loses its inbox by a premature run.
 It asks with any working token of the connection (the relay bot's, another role's); the purged role's own token is the one that cannot answer.
@@ -73,10 +73,38 @@ A role whose harness cannot report liveness is named in the plan as "liveness un
 The agent directory is built from the team's active bot accounts; a purged account is absent from the next `aimost agents publish`, and the pinned post keeps its old row until then — the CLI's result names that command.
 The edge sets no offline status for an account that does not exist.
 
+### D8. Memberships go with the retire and the purge — inside the bot actions, by leaving the team
+
+What the server does, read in its source (`server/channels/app/channel.go`, `server/channels/app/team.go` on `master`, 03.12):
+
+- `DELETE /channels/{id}/members/{user_id}` refuses the default channel `town-square` for anyone but a guest (`api.channel.remove.default.app_error`, 400); in a group-constrained channel a bot is exempt from the group check; the app layer has no check for an archived channel.
+  Every removal by another user posts a system message "removed from the channel" into that channel; a failure to post does not fail the removal.
+- `DELETE /teams/{id}/members/{user_id}` (`leaveTeam`) removes the user from every channel of the team, archived ones and `town-square` included, direct and group messages excepted, with no group-constraint check in the app layer.
+  It posts one system message into `town-square` only while `ServiceSettings.ExperimentalEnableDefaultChannelLeaveJoinMessages` is on.
+
+Chosen: the membership step lives inside `bot-delete` and `bot-purge` and removes the bot from each team it is a member of, then reads the bot's teams and channels again; a channel membership still there after its team is gone is removed one by one with the channel member delete.
+The dry run lists, per team, the channels that go with it — public channels by name, private channels as a count, archived ones marked — because the confirmation post is read by the whole admin log channel and the bot's private channels are not its owner's to disclose there (the same reason a refusal does not tell a private channel's members); the [journal](../../../docs/glossary.md#journal)'s copy keeps the ids.
+The order: the tokens revoked, the bot disabled (retire) or the profile copied (purge), then the memberships, then for the purge the permanent delete; the retire's main effect is not held hostage by a channel the server refuses to let go.
+
+Not reused: the `channel-member-remove` action.
+It is one channel and one user per request with its own press — the 104 memberships of the maintainer's 23 active bots would be 104 presses at their retire — it does not touch teams, and each of its removals leaves a "removed from the channel" system post, where the team leave leaves none or one.
+The code is shared, not the action: the same API paths and the same "gone on re-read" check.
+The path list opens `DELETE /teams/{id}/members/{id}` to `bot-delete` and `bot-purge` only, the channel member delete to them besides the two member actions, and `GET /users/{id}/teams` and `GET /users/{id}/teams/{id}/channels` (`include_deleted`) for reading.
+
+Idempotent and resumable: each team and channel is checked before acting and reported "removed" or "not there".
+`bot-delete` of a retired bot that still holds memberships plans the membership step alone instead of "already retired"; with none left it stays "already retired".
+This is also how the bots retired before this change are cleaned.
+A membership the server refuses is not retried within the run: it is named with the server's error id, counted as not done ("done k of n"), and the next request retries it; the retire stays a retire.
+For the purge a refused membership does not block the permanent delete.
+
+A rollback of a retire enables the bot and puts it back into its teams and public channels from the copy; private channels are named "ask a member of that channel", the rule of `channel-member-add`.
+The posts of the bot are never touched; the system messages the removals may leave are posted by the edge, not by the bot (Q6).
+
 ## Risks
 
 - Q1 answered "posts go with the account" makes D1 contradict the maintainer's scope; nothing ships until the maintainer decides.
 - A purged bot's login may not be reusable at once: a forum report says an account renamed to a permanently deleted user's name showed as deactivated (https://forum.mattermost.com/t/unable-to-reuse-old-username-when-account-permanently-deleted/15564); the probe checks a re-create of the same name.
+- A retire rolled back does not bring the bot back into its private channels (D8); a member of each has to add it again.
 - Purging the last live bot named `<prefix>-…` frees that person's bot prefix, exactly as a retire does today.
 - Deleting the inbox loses unread events; the plan shows their count before `--apply`.
 - A purge run on a machine that holds no local state (the chat server host) cleans nothing there; the result names `--purge --forget --apply` on the owner's machine, as the retire names `--forget`.
@@ -92,3 +120,9 @@ The edge sets no offline status for an account that does not exist.
   Not stated in the docs read; the probe records it, and the confirmation post's "what stays" line is written from the answer.
 - Q4. May the edge host turn `ServiceSettings.EnableAPIUserDeletion` on?
   It is server-wide: any system admin's token can then delete any user permanently, not only through the edge.
+- Q5. Does the REST handler of the team member delete (`api4`, not read) refuse a bot in a group-constrained team, and does the channel member delete refuse an archived channel?
+  The app layer read has neither check; the probe records the answer, and a refusal is handled by D8's "named, not retried".
+- Q6. Do the system messages left by the removals ("removed from the channel", "removed from the team" in `town-square`) stay, or does the same request remove them as `system-messages-delete` would?
+  D8 keeps them and keeps their number low by leaving the team instead of each channel; removing them would make the retire delete posts.
+- Q7. Is the team member row deleted or only marked (`DeleteAt`), and does a marked row still count in the team's member count?
+  `teamService.RemoveTeamMember` was not read; the probe checks that the count and the member list drop.
