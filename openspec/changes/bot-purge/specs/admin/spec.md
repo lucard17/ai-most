@@ -6,7 +6,7 @@ Ownership, [origin](../../../../../docs/glossary.md#origin) and the press SHALL 
 A disabled (retired) bot SHALL be purgeable.
 The action itself MUST NOT send a post delete, move or edit; what happens to the bot's posts is the server's permanent delete, and the edge SHALL know which case its server takes from the recorded probe (design, Q1).
 The dry run SHALL read the number of the bot's posts from the server before the press and SHALL state it: "Posts: N — deleted with the account" when the server's purge deletes them, "Posts: N — stay" when it keeps them, and "Posts: count unknown" with the same verdict when the count cannot be read — never "none" for an unread count.
-The dry run SHALL list what is deleted (the account, its live tokens — revoked first, its team and channel memberships — removed before the delete as in "Retiring a bot takes it out of its teams and channels", its preferences, and the posts when the server deletes them) and what stays, and SHALL be refused while `ServiceSettings.EnableAPIUserDeletion` is off, saying so in the confirmation post when the setting could not be read.
+The dry run SHALL list what is deleted (the account, its live tokens — revoked first, its team and channel memberships — removed before the delete as in "Retiring a bot takes it out of its teams and channels", its preferences, and the posts when the server deletes them) and what stays, and SHALL name the route of the delete ("A purge never leaves permanent user deletion on").
 Before the delete the [edge](../../../../../docs/glossary.md#edge) SHALL save the account's profile into its state — id, username, display name, description, owner, team and channel memberships; no copy, no delete.
 After the delete it SHALL read again and record `done` only when the user id answers 404. The confirmation post SHALL say plainly that the purge is **irreversible**, repeat the post count and its verdict, name the copy as the only trace, and say what the copy can do: a new bot of the same name, owner, description and channels through `bot-create`, with a new id, without the old tokens, and with no post of the old account attributed to it.
 A rollback of a `bot-purge` result SHALL be refused ("irreversible") with a [journal](../../../../../docs/glossary.md#journal) line. Test: `tests/test_admin.py` (BotPurge), `tests/test_admin_it.py` (BotPurge, on the disposable Mattermost) — NEW
@@ -36,11 +36,6 @@ Test: `tests/test_admin_it.py` (BotPurge.test_purge_posts_as_planned) — NEW
 - **THEN** refused before the dry run, no buttons, a `refused` journal line, nothing deleted
 Test: `tests/test_admin.py` (BotPurge.test_refusals) — NEW
 
-#### Scenario: the server forbids permanent user deletion
-- **WHEN** `ServiceSettings.EnableAPIUserDeletion` is off
-- **THEN** the dry run is refused naming the setting; when the config cannot be read, the confirmation post says the delete may fail
-Test: `tests/test_admin.py` (BotPurge.test_user_deletion_off) — NEW
-
 #### Scenario: a rollback is asked
 - **WHEN** someone asks to roll back an executed `bot-purge`
 - **THEN** "irreversible", a `refused` journal line, nothing written
@@ -55,6 +50,60 @@ Test: `tests/test_admin.py` (BotPurge.test_purge_removes_memberships) — NEW
 - **WHEN** a second request names a login the server no longer knows
 - **THEN** "no such bot — already purged or never was", no buttons, a `refused` journal line
 Test: `tests/test_admin.py` (BotPurge.test_already_gone) — NEW
+
+### Requirement: A purge never leaves permanent user deletion on
+The edge MUST NOT need `ServiceSettings.EnableAPIUserDeletion` on outside a purge, and MUST NOT leave it other than it found it.
+When the edge's `EDGE_LOCAL_SOCKET` names the server's local socket and the socket answers, `bot-purge` SHALL send its one `DELETE /api/v4/users/{id}?permanent=true` over the socket and every other request over the token; it SHALL neither read nor write the setting, and any other request over the socket SHALL be refused before sending.
+Otherwise it SHALL switch the setting as one journalled operation under the purge lock: read `GET /config` and record the value found (`prev`); when `prev` is `true`, delete with no patch and no restore; else journal `switch: on` with `prev` before `PUT /config/patch` of that one field to `true`, re-read, and not delete unless the re-read is `true`; then restore — always, after a failed or refused delete too — by patching back to `prev` while the value is still the `true` the edge set, and journal `switch: restored` only when a re-read equals `prev`.
+A value someone else changed inside the window SHALL be left as is and journalled; a restore still failing after three retries SHALL be journalled `switch: left on` and posted in the admin log channel.
+A config that cannot be read SHALL refuse the toggle route before the press.
+At every start and before every `bot-purge` dry run the edge SHALL heal each `switch: on` without a closing line — patch back to its `prev` when the value is still `true`, re-read, journal `switch: healed` — and show the heal in the admin log channel (start) or in the dry run (purge); while a heal fails, the start check SHALL report it and `bot-purge` SHALL be refused.
+The dry run SHALL name the route: "over the local socket", "switched on for the delete, back to <prev> after", or "already on — left as is". Test: `tests/test_admin.py` (BotPurge.test_switch_enable_delete_restore, BotPurge.test_switch_already_on, BotPurge.test_switch_restored_after_failed_delete, BotPurge.test_switch_not_accepted, BotPurge.test_switch_restore_fails, BotPurge.test_switch_changed_by_someone_else, BotPurge.test_switch_config_unreadable, BotPurge.test_local_socket, SwitchHeal), `tests/test_admin_it.py` (BotPurge.test_switch_on_a_real_server, BotPurge.test_local_socket_on_a_real_server, SwitchProbe, on the disposable Mattermost) — NEW
+
+#### Scenario: enable, delete, restore
+- **WHEN** ann purges @ann-deploy on a server with the setting off and no socket configured, and presses ✅
+- **THEN** the journal has, in this order, `switch: on` (prev `false`), the patch, a re-read `true`, the delete, a patch back to `false`, a re-read `false` and `switch: restored`; the patch bodies carry that one field only; `GET /users/{id}` answers 404
+Test: `tests/test_admin.py` (BotPurge.test_switch_enable_delete_restore) — NEW
+
+#### Scenario: the setting was already on
+- **WHEN** the same purge runs on a server whose setting is `true`
+- **THEN** the dry run says "already on — left as is"; no config patch is sent, and the setting is `true` afterwards
+Test: `tests/test_admin.py` (BotPurge.test_switch_already_on) — NEW
+
+#### Scenario: the delete fails inside the window
+- **WHEN** the delete answers 500 after the switch went on
+- **THEN** the patch back to `false` is still sent, the re-read is `false`, the journal has `switch: restored`, and the result names the failed delete
+Test: `tests/test_admin.py` (BotPurge.test_switch_restored_after_failed_delete) — NEW
+
+#### Scenario: the server does not take the switch
+- **WHEN** the re-read after the patch is still `false` (the config is read-only or pinned by `MM_SERVICESETTINGS_ENABLEAPIUSERDELETION`)
+- **THEN** no delete is sent, the result says "the server did not accept the switch", and the restore step still runs and closes the journal line
+Test: `tests/test_admin.py` (BotPurge.test_switch_not_accepted) — NEW
+
+#### Scenario: the restore fails, or someone changed the value
+- **WHEN** every patch back answers 500, or the re-read before the restore is already `false` because an admin changed it
+- **THEN** in the first case three retries, `switch: left on` and a post in the admin log channel; in the second, no patch back and `switch: changed by someone else — left as is`
+Test: `tests/test_admin.py` (BotPurge.test_switch_restore_fails, BotPurge.test_switch_changed_by_someone_else) — NEW
+
+#### Scenario: the config cannot be read
+- **WHEN** `GET /config` fails and no socket is configured
+- **THEN** the purge is refused before the press, naming the config read; no patch is sent
+Test: `tests/test_admin.py` (BotPurge.test_switch_config_unreadable) — NEW
+
+#### Scenario: healed at the next start or purge
+- **WHEN** the edge crashed after `switch: on` and the patch, and starts again — or, the start heal having failed, a new `bot-purge` is asked
+- **THEN** the setting is patched back to the recorded `prev`, re-read, `switch: healed` is journalled and one line is posted in the admin log channel (start) or the dry run says "User deletion was left on by the purge of <request> at <time> — switched back" (purge); when the crash came before the patch took, `switch: healed — nothing to restore` and no patch; while the heal fails, the start check reports it and the purge is refused
+Test: `tests/test_admin.py` (SwitchHeal.test_heal_at_start, SwitchHeal.test_heal_before_purge, SwitchHeal.test_heal_fails_refuses) — NEW
+
+#### Scenario: over the local socket
+- **WHEN** `EDGE_LOCAL_SOCKET` names an answering socket and ann purges @ann-deploy
+- **THEN** the dry run says "over the local socket"; the permanent delete goes over the socket, every other request over the token, no `GET /config` or config patch is sent; on the disposable Mattermost the account answers 404 with the setting `false` throughout
+Test: `tests/test_admin.py` (BotPurge.test_local_socket), `tests/test_admin_it.py` (BotPurge.test_local_socket_on_a_real_server) — NEW
+
+#### Scenario: on a real server, the toggle route
+- **WHEN** on the disposable Mattermost with the setting `false` a bot is purged through the edge with no socket configured
+- **THEN** the account answers 404 and `GET /config` reads `EnableAPIUserDeletion: false` afterwards
+Test: `tests/test_admin_it.py` (BotPurge.test_switch_on_a_real_server) — NEW
 
 ### Requirement: Retiring a bot takes it out of its teams and channels
 `bot-delete` and `bot-purge` SHALL remove the bot from every team it is a member of (`DELETE /teams/{id}/members/{id}`, which takes the team's channels with it, `town-square` and archived channels included) and then from any channel membership still read after that (`DELETE /channels/{id}/members/{id}`); direct and group messages are not memberships here.
@@ -94,7 +143,7 @@ Test: `tests/test_admin_it.py` (BotDelete.test_memberships_on_a_real_server) —
 ### Requirement: A closed action list and an API path list
 The edge SHALL execute only `posts-delete`, `system-messages-delete`, `sidebar-category`, `channel-member-add`, `channel-member-remove`, `bot-create`, `bot-enable`, `bot-delete`, `bot-purge` and rollbacks of their results (`posts-delete`, `system-messages-delete` and `bot-purge` have none).
 Anything else, a post in a DM or group message, adding someone to a private channel (`channel-member-add`, the channels of `bot-create` — "ask a member of that channel"), enabling, retiring or purging a bot whose owner is neither the person who asks nor — for a person named in the list — the edge owner (`EDGE_OWNER`; the owner field of a request does not count), a request whose origin is a bot, SHALL end in a refusal with a journal line and no write.
-A request outside the list of API methods and paths SHALL be refused before sending; `permanent=true` only for the two post delete actions and, on `DELETE /users/{id}`, only for `bot-purge`; `DELETE /teams/{id}/members/{id}` only for `bot-delete` and `bot-purge`; the read that counts a bot's posts only for `bot-purge`.
+A request outside the list of API methods and paths SHALL be refused before sending; `permanent=true` only for the two post delete actions and, on `DELETE /users/{id}`, only for `bot-purge`; `DELETE /teams/{id}/members/{id}` only for `bot-delete` and `bot-purge`; the read that counts a bot's posts and `PUT /config/patch` — with `ServiceSettings.EnableAPIUserDeletion` as its only field — only for `bot-purge`; over the local socket only the permanent user delete of `bot-purge`.
 Who may ask for what — `EDGE_ADMIN_ORIGINS` (`<action>=<origin>|…;…`, `*` for all), by default the edge owner only.
 An origin `*` SHALL mean any person; asked through it, `bot-create` SHALL create a bot only with the asker as its owner, and `bot-enable`, `bot-delete` and `bot-purge` SHALL act only on the asker's own bot.
 
@@ -110,6 +159,11 @@ Test: `tests/test_admin.py` (AnyPerson.test_retire_own_and_foreign, AnyPerson.te
 
 #### Scenario: a permanent user delete outside the purge
 - **WHEN** any action other than `bot-purge` (a `bot-create` rollback included) sends `DELETE /users/{id}?permanent=true`
+- **THEN** refused before sending: "outside the list"
+Test: `tests/test_admin.py` (Refusals.test_api_paths) — NEW
+
+#### Scenario: a config patch outside the switch
+- **WHEN** any action other than `bot-purge` sends `PUT /config/patch`, or `bot-purge` sends one with any other field, or any request other than its permanent user delete goes over the local socket
 - **THEN** refused before sending: "outside the list"
 Test: `tests/test_admin.py` (Refusals.test_api_paths) — NEW
 
