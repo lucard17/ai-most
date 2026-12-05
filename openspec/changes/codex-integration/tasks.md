@@ -53,9 +53,20 @@ Verify: `AIMOST_IT=0 python3 -m unittest tests.test_hooks tests.test_codex_setup
 
 Verify: `AIMOST_IT=0 python3 -m unittest tests.test_codex_setup tests.test_setup tests.test_adapters -v` — the check must catch: a profile without `never` or `workspace-write`, any bypass or `danger-full-access` written by the bridge, a rule wider than the named `aimost` subcommands, a hint without the profile, and a bypassing entry that `--check` does not name.
 
-## 6. Documentation
+## 6. A Codex session named by its role (red first)
 
-- [ ] `README.md`: the Codex paragraph becomes `aimost setup --codex`, `/hooks`, `codex -p aimost`; `docs/codex.md`: what the block holds, the profile and the rule and why, how to remove, the probe and when to run it again (a new Codex release).
+- [ ] Write the failing tests first: `tests/test_codex_name.py` (IndexWrite: one appended line in the observed format, other lines byte-identical, a second event appends nothing, concurrent appends, `CODEX_HOME`; IndexFormat: an unknown format falls back and logs once), `tests/test_hooks.py` (CodexRoleName: the name wins over `AIMOST_ROLE`, `AIMOST_ROLE` until named), `tests/test_adapters.py` (CodexAdapter: wake by name, wake by id, find prefers the name, find after a rename away).
+- [ ] `src/aimost/codex_name.py`: the last line of a session id in `$CODEX_HOME/session_index.jsonl` (cached by size and modification time), the newest session of a name, and the append (one `os.write` on an `O_APPEND` descriptor under a lock file); a format that does not match the observed one is `None` and logged once.
+- [ ] `hooks.py`: the Codex role is the name when the index has one, else `AIMOST_ROLE`; the first event of an unnamed session with `AIMOST_ROLE` appends the name.
+- [ ] `adapters/codex.py`: `wake` resumes by name when the role has one, `find` prefers the name.
+- [ ] The probe: `tests/probe/codex-hooks.sh` runs a `/rename` through a tmux pane and records the index line; `tests/test_codex_probe.py` (IndexLine) fails when the line lacks `id`, `thread_name` or `updated_at`.
+- [ ] Hand-off to the session plugin (`ai-most-agents`, its tab of a Codex role): after the start, type `/rename <role>` into the pane (tmux `send-keys`, zellij `write-chars`); a request is sent to its session when this change is merged, nothing in the bridge waits for it.
+
+Verify: `AIMOST_IT=0 python3 -m unittest tests.test_codex_name tests.test_hooks tests.test_adapters -v` — the check must catch: `AIMOST_ROLE` winning over a name, an appended line that rewrote or reordered another, two appends for one session, a lost line under concurrent starts, a resume by id where the role has a name, a renamed-away session woken for the old role, and an unknown index format that is not logged once.
+
+## 7. Documentation
+
+- [ ] `README.md`: the Codex paragraph becomes `aimost setup --codex`, `/hooks`, `codex -p aimost`; `docs/codex.md`: how a role gets its name (`/rename`), what the block holds, the profile and the rule and why, how to remove, the probe and when to run it again (a new Codex release).
 - [ ] Run `python3 -I bin/reformat-prose --check openspec docs README.md`.
 
 Verify: `python3 -m unittest tests.test_glossary tests.test_openspec_shape tests.test_prose_lines -v` — the check must catch: a broken link, a requirement without its test line, and prose that is not one sentence per line.

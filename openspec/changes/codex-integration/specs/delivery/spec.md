@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Codex uses the same inboxes
-For Codex (hook input with `turn_id`) the role name SHALL come from `AIMOST_ROLE`, and the inbox SHALL be handed over at the start of the turn (UserPromptSubmit), in the middle of it after a tool call (PostToolUse, urgent events only, as `hookSpecificOutput.additionalContext`) and at its end (Stop).
+For Codex (hook input with `turn_id`) the role name SHALL be the session's own name once it has one, and `AIMOST_ROLE` until then, and the inbox SHALL be handed over at the start of the turn (UserPromptSubmit), in the middle of it after a tool call (PostToolUse, urgent events only, as `hookSpecificOutput.additionalContext`) and at its end (Stop).
 
 An agent outside Claude Code SHALL be woken through the wake registry: by a [harness adapter](../../../../../docs/glossary.md#adapter) that names its harness — the bundled `codex` one — or by its own `cmd` entry (which gets the role, the number of events and a prompt) where the bridge ships no adapter for the harness.
 Where the hook format differs events MUST NOT be swallowed silently: a Codex `PostToolUse` that carries no urgent event passes and leaves its events for `Stop`.
@@ -66,3 +66,70 @@ Test: `tests/test_hooks.py` (InboxHook.test_codex_post_tool_use) — NEW
 - **WHEN** only a non-urgent event waits during a Codex turn
 - **THEN** `PostToolUse` passes, and the event is handed at `Stop`
 Test: `tests/test_hooks.py` (InboxHook.test_codex_post_tool_use_not_urgent) — NEW
+
+### Requirement: A Codex session's role is its session name, given at any time
+The role of a Codex session SHALL be its session name, as for Claude Code: the name Codex records for the session id in `$CODEX_HOME/session_index.jsonl` (the last line of that id, `thread_name`), when it matches the inbox name pattern.
+The name is optional and may be given at any time; once a session has a name it MUST win over `AIMOST_ROLE`, and until then `AIMOST_ROLE` together with the `codex` adapter's map of role to session id SHALL work as before.
+A tool that starts the session in a terminal pane (tmux or zellij) MAY give the name by typing `/rename <role>` into the pane after the start; the bridge MUST NOT depend on it.
+For a session without a pane, the bridge's first Codex hook event of a session that has `AIMOST_ROLE` and no name in the index SHALL append the line `{"id": "<session id>", "thread_name": "<role>", "updated_at": "<ISO time>"}` to the index: append only, never rewriting another line, under a lock, at the index of `$CODEX_HOME`.
+When the index cannot be read in the observed format — a line that is not a JSON object with those three keys where a name is looked up, or a changed file name — the bridge SHALL fall back on its map, write nothing into the index, and log the failure once.
+The bridge's probe SHALL include a check that fails when the observed format of the index line changes.
+
+#### Scenario: a session named after it started
+- **WHEN** a Codex session started with `AIMOST_ROLE=builder` is renamed `ops` with `/rename ops`, and a hook event follows
+- **THEN** the hook's role is `ops`, not `builder`, and the inbox read is the inbox of `ops`
+Test: `tests/test_hooks.py` (CodexRoleName.test_name_wins_over_env) — NEW
+
+#### Scenario: no name yet
+- **WHEN** a Codex session has `AIMOST_ROLE=builder` and no line in the index
+- **THEN** the hook's role is `builder` and the map entry for `builder` is written as before
+Test: `tests/test_hooks.py` (CodexRoleName.test_env_until_named) — NEW
+
+#### Scenario: a background session gets its name from the bridge
+- **WHEN** the first hook event of a Codex session with `AIMOST_ROLE=builder` arrives and the index has no line for its id
+- **THEN** one line `{"id": …, "thread_name": "builder", "updated_at": …}` is appended, every earlier line is byte-identical, and a second event appends nothing
+Test: `tests/test_codex_name.py` (IndexWrite.test_append_once, IndexWrite.test_other_lines_untouched) — NEW
+
+#### Scenario: two sessions start at once
+- **WHEN** two sessions' first events append to the same index at the same time
+- **THEN** both lines are present and each is a whole line
+Test: `tests/test_codex_name.py` (IndexWrite.test_concurrent_appends) — NEW
+
+#### Scenario: `CODEX_HOME` is set
+- **WHEN** `CODEX_HOME` names another directory
+- **THEN** the lookup and the append use that directory's index
+Test: `tests/test_codex_name.py` (IndexWrite.test_codex_home) — NEW
+
+#### Scenario: the index changed its format
+- **WHEN** the index holds a last line for the session id that has no `thread_name`, or the file is not made of JSON objects
+- **THEN** the role is taken from `AIMOST_ROLE` and the map, nothing is written into the index, and the log has one line about it however many events follow
+Test: `tests/test_codex_name.py` (IndexFormat.test_falls_back_and_logs_once) — NEW
+
+#### Scenario: the probe notices a new format
+- **WHEN** a session is renamed in a real Codex and the line it records no longer has `id`, `thread_name` and `updated_at`
+- **THEN** the probe check fails naming the line
+Test: `tests/test_codex_probe.py` (IndexLine) — NEW
+
+### Requirement: The Codex adapter resumes and finds a session by its name
+The `codex` adapter's `wake` SHALL resume with `codex exec resume <name>` when the role has a name in the index, and with the mapped session id otherwise; its `find` SHALL prefer the session whose latest name in the index is the role, and answer from the map only when no session has that name.
+This holds where the adapter requirement says a resume resolves through the map alone: a name the owner or a launching tool gave the session is the role's own session, and a role with neither a name nor a map entry stays the "nobody to wake" case.
+
+#### Scenario: a named session is woken by name
+- **WHEN** a closed `codex` role `ops` has a name `ops` in the index and a map entry with another id
+- **THEN** the wake command is `codex exec resume ops …`, with the entry's `args` as before
+Test: `tests/test_adapters.py` (CodexAdapter.test_wake_by_name) — NEW
+
+#### Scenario: a session without a name is woken by id
+- **WHEN** a closed `codex` role has a map entry and no session named after it
+- **THEN** the wake command carries the mapped session id, as today
+Test: `tests/test_adapters.py` (CodexAdapter.test_wake_by_id) — NEW
+
+#### Scenario: find prefers the name
+- **WHEN** the index names session A `ops`, and the map entry of `ops` holds session B
+- **THEN** `find` answers A
+Test: `tests/test_adapters.py` (CodexAdapter.test_find_prefers_name) — NEW
+
+#### Scenario: a session renamed away
+- **WHEN** a session named `ops` is renamed `ops-old` and nothing else is named `ops`, and the map entry of `ops` holds another session
+- **THEN** `find` answers the map's session, and the renamed one is not woken for `ops`
+Test: `tests/test_adapters.py` (CodexAdapter.test_find_renamed_away) — NEW
