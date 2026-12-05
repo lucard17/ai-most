@@ -94,8 +94,33 @@ P8 decides whether `allow` gives the network and the bridge's state directory an
 `session-contract` names six capabilities of an adapter, every one optional: `live`, `sessions`, `nudge`, `wake`, `find`, `hint`.
 The bundled `codex` adapter has `find`, `hint` and `wake` today (`adapters/codex.py`), and the map written by `note_session` from the first hook event; this change keeps all of them and adds none of `live`, `sessions`, `nudge`.
 A Codex role is fire-and-forget: closed, it is brought back by `wake` (`codex exec resume`), and open, it reads its inbox at the next `UserPromptSubmit`, on `PostToolUse` (D6) and at `Stop` through its hooks.
-The change touches `hint` only (D7).
-The session id, the map, the resume and the "nobody to wake" path are main's and unchanged; P1 only verifies that the hook input carries `session_id`, which the map relies on.
+The change touches `hint` (D7), and `find` and `wake` for the session name (D9).
+The session id, the map and the "nobody to wake" path are main's and unchanged; P1 only verifies that the hook input carries `session_id`, which the map relies on.
+
+### D9. The role of a Codex session is its session name
+
+Probed 05.12, Codex 0.142.2, against a local model:
+
+- Codex has `/rename <name>` in its TUI, and it works before the first message; it records `{"id":"<session uuid>","thread_name":"<name>","updated_at":"<iso>"}` as a line in `$CODEX_HOME/session_index.jsonl`; the rollout file does not carry the name.
+- `codex resume <name>` and `codex exec resume <name> "<prompt>"` resume that session by name — the same id, the history kept.
+- There is no launch flag for a name; `codex "/rename x"` does not rename — the text goes to the model as a prompt.
+- Typing `/rename x` into the session's terminal pane (tmux `send-keys`, zellij `write-chars`) renames it.
+- Not checked: whether a hook input carries the name.
+
+The decision (maintainer, 05.12):
+
+1. The role of a Codex session is its session name, as for Claude Code (the identity rule of `session-contract`); the name is optional and may be given at any time; once a session has a name it wins over `AIMOST_ROLE`, and until then `AIMOST_ROLE` and the adapter's map of role to session id work as today.
+   The hook knows its `session_id`, so it looks up the last index line of that id; the lookup is cached by the file's size and modification time, so a hook does not read the whole index on every tool call.
+2. Two optional ways a launching tool gives the name.
+   a.
+   A tool that starts the session in a pane types `/rename <role>` into it after the start — the session plugin's tab; this is a hand-off (tasks, group 7), the bridge does not depend on it.
+   b.
+   For a session without a pane, the bridge's first Codex hook event of a session that has `AIMOST_ROLE` and no name in the index appends the line in the observed format: append only, never rewriting another line, under a lock, at `$CODEX_HOME`.
+   The probe gains a check that fails when the line's format changes; where the bridge meets a format it does not know, it falls back on its map and logs once.
+3. `wake` of the `codex` adapter resumes by name (`codex exec resume <name>`) when the role has one, and by the mapped id otherwise; `find` prefers the name.
+
+Consequence to keep in view: the adapter requirement says a resume resolves through the bridge's map alone and a session that never spoke to the bridge is no session of that name; a name given by the owner is the one exception, stated by its own requirement.
+`session-contract` rewrites the adapter requirement, so this change adds a requirement and does not modify that one.
 
 ## Probe questions (answered by group 0)
 
@@ -113,6 +138,7 @@ The session id, the map, the resume and the "nobody to wake" path are main's and
 | P10 | Do `-p aimost` and `-C <dir>` given to `exec` before `resume` apply to the resumed session? | pending |
 | P11 | Does the hook process inherit `AIMOST_ROLE` from the Codex process, and does it run outside the sandbox (writes under the state directory)? | pending |
 | P12 | Does a hook keep its trust when the file its command runs changes but the command string does not (`trusted_content_hash`)? | pending |
+| P13 | Does a hook input carry the session's name? | not checked 05.12 (the name is read from the index by id, so the answer only simplifies D9) |
 
 ## Risks
 
