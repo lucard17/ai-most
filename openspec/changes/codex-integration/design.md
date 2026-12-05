@@ -117,9 +117,11 @@ The decision (maintainer, 05.12):
    b.
    For a session without a pane, the bridge's first Codex hook event of a session that has `AIMOST_ROLE` and no name in the index appends the line in the observed format: append only, never rewriting another line, under a lock, at `$CODEX_HOME`.
    The probe gains a check that fails when the line's format changes; where the bridge meets a format it does not know, it falls back on its map and logs once.
-3. `wake` of the `codex` adapter resumes by name (`codex exec resume <name>`) when the role has one, and by the mapped id otherwise; `find` prefers the name.
+3. The `codex` adapter resumes always by session id; the name only serves to find the id.
+   `find` looks the name up in the index and answers the id of the newest line naming the role (by `updated_at`, then file order), and answers from the map when the role has no name there; `wake` runs `codex exec resume <id>`, never `resume <name>`.
+   Reasons: an id is unique, while names collide (two sessions both renamed `ops`; opencode titles are not unique at all), and only Codex can resume by name, with unknown behaviour on duplicates — so one rule holds for every harness: `find(name)` returns an id and `wake` resumes that id.
 
-Consequence to keep in view: the adapter requirement says a resume resolves through the bridge's map alone and a session that never spoke to the bridge is no session of that name; a name given by the owner is the one exception, stated by its own requirement.
+Consequence to keep in view: the adapter requirement says a resume resolves through the bridge's map alone and a session that never spoke to the bridge is no session of that name; a name given by the owner is the one exception for `find`, stated by its own requirement; the resume itself stays by id.
 `session-contract` rewrites the adapter requirement, so this change adds a requirement and does not modify that one.
 
 ## Probe questions (answered by group 0)
