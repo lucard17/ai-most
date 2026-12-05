@@ -40,6 +40,10 @@ Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.
 The ai-most HTTP endpoint that runs next to the Mattermost server (a container in its compose); it is the only thing the chat server can call — buttons, dialogs and slash commands arrive here, signed.
 Defined in: [`openspec/specs/edge/spec.md`](../openspec/specs/edge/spec.md).
 
+### edge account
+The one service account the edge acts through on the chat server, named in the connection; it is not the owner and not a role's bot, its token lives on the chat host, and a post it authors is what the bridge accepts as a command or as a relayed button press.
+Defined in: [`openspec/specs/edge/spec.md`](../openspec/specs/edge/spec.md).
+
 ### fill
 What a role inside a bot is: `/bot` is the Mattermost entity and its lifecycle, `/agent` is the fill — the role that answers behind the entity.
 Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.md).
