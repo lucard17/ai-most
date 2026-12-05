@@ -798,6 +798,28 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     return None
 
 
+def _agent_started_before(inp: dict, since: float) -> bool:
+    """A subagent (``agent_id``) that started before the peer mark: an earlier turn launched it on the owner's word,
+    and it has not seen the peer's post — a subagent does not read the inbox, so the post cannot steer it. Its start is
+    the first timestamp in its transcript ``<session>/subagents/agent-<id>.jsonl`` next to the session's. No transcript,
+    no timestamp — False: the guard holds."""
+    aid, tp = str(inp.get("agent_id") or ""), str(inp.get("transcript_path") or "")
+    if not aid or not tp or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", aid):
+        return False
+    p = Path(tp).with_suffix("") / "subagents" / f"agent-{aid}.jsonl"
+    try:
+        with p.open(encoding="utf-8") as f:
+            for line in f:
+                rec = json.loads(line)
+                ts = rec.get("timestamp") if isinstance(rec, dict) else None
+                if ts:
+                    from datetime import datetime
+                    return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp() < since
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def peer_guard(inp: dict) -> Result:
     tool = inp.get("tool_name")
     if tool not in ("Bash", "Edit", "Write", "NotebookEdit"):
@@ -813,6 +835,10 @@ def peer_guard(inp: dict) -> Result:
         who = mark.read_text()[:200].strip()
         since = mark.stat().st_mtime
     except OSError:
+        return PASS
+    # A background subagent the owner's turn launched before the peer's post keeps that turn's rights: the session
+    # goes read-only for what the post can reach, and the post does not reach a running subagent.
+    if _agent_started_before(inp, since):
         return PASS
     # The owner's words in the session itself make the rest of the turn theirs: a turn the owner started in the terminal
     # after the mark (the mark is from a previous turn), or input the owner typed mid-turn. A chat post cannot fake either.

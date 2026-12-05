@@ -147,6 +147,30 @@ class PeerGuard(HookTest):
         self.peer_post()
         self.assertIn("ivanov", self.mark(".peer").read_text())
 
+    def subagent(self, aid, started):
+        """A background subagent of the session whose transcript starts at ``started`` (epoch)."""
+        d = self.transcript(self.sid).with_suffix("") / "subagents"
+        d.mkdir(parents=True, exist_ok=True)
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(started)) + ".000Z"
+        (d / f"agent-{aid}.jsonl").write_text(json.dumps({"type": "user", "timestamp": ts}) + "\n")
+        return {"agent_id": aid, "transcript_path": str(self.transcript(self.sid))}
+
+    def test_subagent_started_before_the_peer_post_keeps_its_rights(self):
+        old = self.subagent("a1old", time.time() - 120)
+        self.peer_post()
+        self.assertPasses("git -C repo commit -am x", **old)
+        r = self.hook("peer-guard", tool_name="Edit", tool_input={"file_path": "/wt/repo/src/a.js"}, **old)
+        self.assertEqual((r.stdout, r.code), ("", 0), "an edit outside scratch, by a subagent from the owner's turn")
+
+    def test_subagent_started_after_the_peer_post_is_read_only(self):
+        self.peer_post()
+        new = self.subagent("a2new", time.time() + 5)
+        self.assertDenied("git -C repo commit -am x", **new)
+        self.assertDenied("git -C repo commit -am x", agent_id="a3gone",
+                          transcript_path=str(self.transcript(self.sid)))  # no subagent transcript — the guard holds
+        self.assertDenied("git -C repo commit -am x", agent_id="../x", **{"transcript_path": new["transcript_path"]})
+        self.assertDenied("git -C repo commit -am x")  # the session itself
+
     def test_writes_and_network_refused(self):
         self.peer_post()
         for c in ["git push origin main", "git -C repo commit -am x", "glab mr merge 1 --repo g/x --yes",
