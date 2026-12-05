@@ -110,13 +110,13 @@ Test: `tests/test_codex_name.py` (IndexFormat.test_falls_back_and_logs_once) —
 - **THEN** the probe check fails naming the line
 Test: `tests/test_codex_probe.py` (IndexLine) — NEW
 
-### Requirement: The Codex adapter resumes and finds a session by its name
-The `codex` adapter's `wake` SHALL resume with `codex exec resume <name>` when the role has a name in the index, and with the mapped session id otherwise; its `find` SHALL prefer the session whose latest name in the index is the role, and answer from the map only when no session has that name.
+### Requirement: The Codex adapter finds a session by its name and resumes it by id
+The `codex` adapter's `find` SHALL look the name up in `$CODEX_HOME/session_index.jsonl`: the newest line naming the role (by `updated_at`, then file order) gives the session id, and the adapter's map gives it only when the role has no name there; its `wake` SHALL always run `codex exec resume <id>` and never `codex exec resume <name>`.
 This holds where the adapter requirement says a resume resolves through the map alone: a name the owner or a launching tool gave the session is the role's own session, and a role with neither a name nor a map entry stays the "nobody to wake" case.
 
-#### Scenario: a named session is woken by name
+#### Scenario: a named session is found by name and resumed by its id
 - **WHEN** a closed `codex` role `ops` has a name `ops` in the index and a map entry with another id
-- **THEN** the wake command is `codex exec resume ops …`, with the entry's `args` as before
+- **THEN** the wake command is `codex exec resume <the id from the index> …`, with the entry's `args` as before
 Test: `tests/test_adapters.py` (CodexAdapter.test_wake_by_name) — NEW
 
 #### Scenario: a session without a name is woken by id
@@ -128,6 +128,11 @@ Test: `tests/test_adapters.py` (CodexAdapter.test_wake_by_id) — NEW
 - **WHEN** the index names session A `ops`, and the map entry of `ops` holds session B
 - **THEN** `find` answers A
 Test: `tests/test_adapters.py` (CodexAdapter.test_find_prefers_name) — NEW
+
+#### Scenario: two sessions named alike
+- **WHEN** two index lines name `ops`, an older session that was renamed away and a newer one
+- **THEN** `find` answers the newer id
+Test: `tests/test_adapters.py` (CodexAdapter.test_find_newest_of_two_names) — NEW
 
 #### Scenario: a session renamed away
 - **WHEN** a session named `ops` is renamed `ops-old` and nothing else is named `ops`, and the map entry of `ops` holds another session
