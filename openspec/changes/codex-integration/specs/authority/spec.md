@@ -64,3 +64,8 @@ Test: `tests/test_setup.py` (CodexCheck.test_bypass_named) — NEW
 - **WHEN** a closed codex role has unread events and no session in the adapter's map
 - **THEN** the "nobody to wake" message carries `AIMOST_ROLE=<role> codex -p aimost` and the `aimost wake add … --args -p --args aimost --args -C --args <dir>` line
 Test: `tests/test_adapters.py` (CodexAdapter.test_hint_names_profile) — NEW
+
+#### Scenario: an installation whose default harness is Codex
+- **WHEN** `AIMOST_DEFAULT_ADAPTER=codex` is set and a role not in the wake registry is closed with unread events
+- **THEN** the "nobody to wake" message carries the `codex` adapter's hint with `-p aimost`, never a `claude` start command
+Test: `tests/test_adapters.py` (Shadow.test_default_codex_hint_names_profile) — NEW

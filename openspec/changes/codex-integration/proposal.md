@@ -1,5 +1,11 @@
 # Codex sessions get their hooks from setup, a turn source of their own, and a sandboxed default
 
+## In plain words
+
+Today an owner makes Codex read the chat by pasting a paragraph of the README into Codex's settings, and Codex then runs the safety checks blind: it cannot tell who started a turn, and it does not know its file-editing tool.
+After this change `aimost setup --codex` installs the hooks, tells each turn who started it, stops a peer's turn from patching files, and starts a Codex role in a sandbox that still reaches the chat.
+Example: a colleague's chat post wakes the Codex role `builder`, and the model asks `apply_patch` to edit `src/app.py` — today the patch goes through, after this change it is refused; when the owner then types in the terminal, the turn is the owner's and the same patch is allowed.
+
 ## Why
 
 A Codex session reads the same inboxes as a Claude Code session, but only after the [owner](../../../docs/glossary.md#owner) copies a paragraph of the README into Codex's hooks configuration by hand.
@@ -7,7 +13,7 @@ Codex skips a hook until the owner trusts it, so a hand-copied block that was ne
 The guards were written against Claude Code's transcript: for Codex the [bridge](../../../docs/glossary.md#bridge) cannot tell who started a turn, so the peer guard rests on marks alone — a mark set by a peer's post stays until a Stop with an empty inbox, and the owner's own prompt typed in the terminal does not clear it.
 Codex edits files with `apply_patch`, a tool name the peer guard does not know, so a turn started by a peer's post can write any file today.
 Codex runs commands in a sandbox whose defaults block the network and writes outside the workspace, so a sandboxed role cannot answer in the chat, and nothing in the bridge says which approval and sandbox settings a role should run under.
-The maintainer's plan for Codex is hooks and resume first, then the app server; this change is the first stage, on top of the `codex` wake [adapter](../../../docs/glossary.md#adapter) the `wake-adapters` change ships.
+The maintainer's plan for Codex is hooks and resume first, then the app server; the resume is already in main — the bundled `codex` [adapter](../../../docs/glossary.md#adapter) with its map of role to session — and this change is the hooks stage.
 
 ## What changes
 
@@ -21,14 +27,14 @@ The maintainer's plan for Codex is hooks and resume first, then the app server; 
 - The peer guard covers Codex's `apply_patch`: in a peer turn a patch that touches a file outside the scratch directories is refused.
 - A Codex session gets urgent events mid-turn on `PostToolUse` through `hookSpecificOutput.additionalContext`, as a Claude Code session does, instead of waiting for the end of the turn.
 - `aimost setup --codex` also writes the bridge's Codex profile `$CODEX_HOME/aimost.config.toml` — `approval_policy = "never"` with `sandbox_mode = "workspace-write"`, which the guards complete — and a rules file `$CODEX_HOME/rules/aimost.rules` that lets the session's own `aimost` commands reach the chat from the sandbox.
-  A role starts with `codex -p aimost`, the adapter's hint and the role's wake entry carry the profile, and the bridge never writes `danger-full-access` or the sandbox bypass anywhere; `--check` names a role whose session runs outside the sandbox.
-- From the wake-adapters change this one keeps the session id taken from the hook input and the resume by `codex exec resume`; it adds only the profile in the start hint and in the entry's arguments, and the rollout-file fallback for the session id only if the probe finds a hook input without one.
+  A role starts with `codex -p aimost`; the `codex` adapter's `hint` and the role's wake entry carry the profile — also for an installation whose `AIMOST_DEFAULT_ADAPTER` is `codex`, whose unlisted roles get that hint — and the bridge never writes `danger-full-access` or the sandbox bypass anywhere; `--check` names a role whose session runs outside the sandbox.
 
 ## Impact
 
-- Depends on `wake-adapters`: the `codex` adapter, its map of role to session written by the first hook event and by a resume, and `aimost wake add` land first; this change does not touch the requirements that change modifies.
-- Affected specs: `delivery` (setup writes the Codex hooks; urgent events mid-turn for Codex), `authority` (the Codex turn source; the peer guard over `apply_patch`; the sandboxed default for Codex roles).
-- Affected code: `src/aimost/hooks.py` (the turn label, `PostToolUse` delivery and `apply_patch` in the peer guard for Codex), `src/aimost/inbox.py` (the label next to the turn marks), new `src/aimost/codex_setup.py`, `src/aimost/cli_setup.py`, `src/aimost/firstrun.py`, `src/aimost/adapters/codex.py` (the hint), `src/aimost/data/codex/` (the profile and the rules templates), `README.md` (the Codex paragraph), `docs/codex.md`.
+- Builds on the requirements the archived change `wake-adapters` put into main (the `codex` adapter, its map of role to session written by the first hook event, the session id read from the hook input, the resume by `codex exec resume`) and on `session-contract`, whose interface is capabilities of an adapter per harness: after this change the `codex` adapter has `find`, `hint` and `wake`, as today, and no `live`, `sessions` or `nudge` — Codex has no message tool and its state is not researched (`session-contract`: Q-nudge-without-a-message-tool, Q-codex-state), so its hooks read the inbox in the turn, and mid-turn on `PostToolUse`, not through a nudge.
+  This change touches the adapter's `hint` only; it modifies none of the adapter requirement's text, which `session-contract` rewrites.
+- Affected specs: `delivery` (setup writes the Codex hooks; urgent events mid-turn for Codex; the requirement "Codex uses the same inboxes" modified), `authority` (the Codex turn source; the peer guard over `apply_patch`; the sandboxed default for Codex roles).
+- Affected code: `src/aimost/hooks.py` (the turn label; `PostToolUse` delivery, today a pass for Codex at `hooks.py:178`; `apply_patch` in the peer guard), `src/aimost/inbox.py` (the label next to the turn marks), new `src/aimost/codex_setup.py`, `src/aimost/cli_setup.py`, `src/aimost/firstrun.py`, `src/aimost/adapters/codex.py` (`hint` only), `src/aimost/data/codex/` (the profile and the rules templates), `README.md` (the Codex paragraph), `docs/codex.md`.
 - Tests: `tests/test_codex_setup.py`, `tests/test_hooks.py` (CodexTurnSource, CodexPeerGuard, InboxHook), `tests/test_setup.py`, `tests/test_adapters.py` (CodexAdapter), and the probe `tests/probe/codex-hooks.sh` with `tests/test_codex_probe.py`, run only with `AIMOST_CODEX_PROBE=1`.
 - Operators: a Codex role is set up again once — `aimost setup --codex`, then `/hooks` in Codex to trust the block, then the role started with `codex -p aimost`; the hand-copied README block keeps working until it is removed.
 

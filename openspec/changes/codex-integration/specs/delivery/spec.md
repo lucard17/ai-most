@@ -1,3 +1,16 @@
+## MODIFIED Requirements
+
+### Requirement: Codex uses the same inboxes
+For Codex (hook input with `turn_id`) the role name SHALL come from `AIMOST_ROLE`, and the inbox SHALL be handed over at the start of the turn (UserPromptSubmit), in the middle of it after a tool call (PostToolUse, urgent events only, as `hookSpecificOutput.additionalContext`) and at its end (Stop).
+
+An agent outside Claude Code SHALL be woken through the wake registry: by a [harness adapter](../../../../../docs/glossary.md#adapter) that names its harness — the bundled `codex` one — or by its own `cmd` entry (which gets the role, the number of events and a prompt) where the bridge ships no adapter for the harness.
+Where the hook format differs events MUST NOT be swallowed silently: a Codex `PostToolUse` that carries no urgent event passes and leaves its events for `Stop`.
+
+#### Scenario: a Codex turn starts
+- **WHEN** a role runs on Codex and starts a turn
+- **THEN** unread inbox events are part of the turn's context
+Test: `tests/test_hooks.py` (InboxHook: codex, ConfirmGuard: codex), `tests/test_dispatch.py` (OwnCommand)
+
 ## ADDED Requirements
 
 ### Requirement: Setup writes the Codex hooks next to the owner's own
