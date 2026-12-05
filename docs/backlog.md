@@ -32,3 +32,4 @@ An idea becomes a change only through its own proposal; rejected ideas are not k
 - 2026-12-05 — the closed-session working-directory cache (`CWD_TTL_S`, an hour) is not dropped when a session is renamed, so a role can keep the old directory for up to an hour after a rename.
 - 2026-12-05 — the transcript search for a role's name uses a fixed-string pattern with the name between quotes, so a name that contains `"` or `\` (escaped in the JSON record) is never found.
 - 2026-12-05 — Codex adapter over `codex app-server`: name (`thread/name/set`), state (`thread/list`, `thread/status/changed`) and nudge, replacing pane typing and the session_index write.
+- 2026-12-06 — `aimost mcp`: an MCP server with post/ask/inbox tools for every harness, so a sandboxed session reaches the chat without an exec-policy rule and without the bot token in its reach (prior art: talon, claude-channel-mattermost; codex-slack keeps the token from Codex entirely).

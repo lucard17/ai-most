@@ -2,11 +2,12 @@
 
 Builds on main, where `wake-adapters` is archived (the `codex` adapter and its map of role to session) and `session-contract` is merged; group 5's hint task waits for the `session-contract` group that makes the default adapter's hint reach unlisted roles (6e).
 
-## 0. Probe a real Codex before any code (answers design P1–P12)
+## 0. Probe a real Codex before any code (answers design P1–P12, P14, P15)
 
 - [ ] Write `tests/probe/codex-hooks.sh`: a throwaway git repository under `mktemp -d`, a recording hook registered only through `-c hooks.<Event>=…` session flags for `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop`, one `codex exec --dangerously-bypass-hook-trust -s workspace-write` turn that edits a file, runs a shell command, and returns a context above 2500 tokens from one hook, then one `codex exec resume` of the same session; the hook writes each input to `<probe dir>/<event>-<n>.json`, blocks the first `Stop` with a marker reason and answers the first `PostToolUse` with an `additionalContext` marker; nothing is written outside the probe directory; the script prints its directory and removes it only with `--clean`.
-- [ ] The script's header holds the manual checklist for P6, P8, P9, P10 and P12 (the interactive TUI, the `aimost` prefix rule in a scratch rules file, persisted trust through `/hooks`, `-p` and `-C` before `resume`, a changed shim target), each with the command to run and what to record.
+- [ ] The script's header holds the manual checklist for P6, P8, P9, P10, P12, P14 and P15 (the interactive TUI, the `aimost` prefix rule in a scratch rules file, persisted trust through `/hooks`, `-p` and `-C` before `resume`, a changed shim target), each with the command to run and what to record.
 - [ ] Write `tests/test_codex_probe.py`, skipped unless `AIMOST_CODEX_PROBE=1` and `AIMOST_CODEX_PROBE_DIR` names a probe directory: it checks P1–P5, P7 and P11 on the records.
+- [ ] Probe P14 and P15 before group 5's code (maintainer's command, scratch directory, `codex exec` with `[projects."<dir>"] trust_level = "trusted"` in a scratch `CODEX_HOME`; the rule with the nested alternative list against each of the five subcommands and `aimost wake add`), record each answer with the Codex version in the design table; if P14 fails, D10's fallback applies and the group 5 tasks change before code.
 - [ ] Run the probe on codex-cli 0.142.2 (a few model turns — the maintainer's command), record each answer with the Codex version in the table of `design.md`, and adjust D4–D8 where an answer differs.
 
 Verify: `AIMOST_CODEX_PROBE=1 AIMOST_CODEX_PROBE_DIR=<dir> python3 -m unittest discover -s tests -t tests -k test_codex_probe` — the check must catch: an input without `session_id` or with one that differs from the rollout's `session_meta.id`, a blocking `Stop` that does not continue the turn, a `PostToolUse` marker the model never saw, an edit whose `tool_name` is not `apply_patch` or whose patch text is not where the parser reads it, a hook that did not inherit `AIMOST_ROLE`, and a design table row still `pending` after the run.
@@ -46,12 +47,12 @@ Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -k test_hook
 
 ## 5. The sandboxed default for Codex roles (red first)
 
-- [ ] Write the failing tests first: `tests/test_codex_setup.py` (Profile: written, owned file rewritten after a backup, never a bypass; Rules: the one prefix rule), `tests/test_setup.py` (CodexCheck: an entry with a bypass flag or `danger-full-access` named), `tests/test_adapters.py` (CodexAdapter: the hint names `-p aimost` and `-C <dir>`; Shadow: with `AIMOST_DEFAULT_ADAPTER=codex` the hint of an unlisted role names `-p aimost`).
-- [ ] Templates under `src/aimost/data/codex/`: `aimost.config.toml` (`approval_policy = "never"`, `sandbox_mode = "workspace-write"`) and `aimost.rules`; `aimost setup --codex` writes both under `$CODEX_HOME`, `--remove` removes both.
+- [ ] Write the failing tests first: `tests/test_codex_setup.py` (Profile: written, owned file rewritten after a backup, never a bypass; Rules: the one prefix rule in the role directory, the user's `rules` never written; Trust: table appended once after a backup, an owner's table kept, remove only what was added), `tests/test_setup.py` (CodexCheck: an entry with a bypass flag or `danger-full-access` named; a role directory without the rule or the trust named; a codex role without a pinned directory named), `tests/test_adapters.py` (CodexAdapter: the hint names `-p aimost` and `-C <dir>`; Shadow: with `AIMOST_DEFAULT_ADAPTER=codex` the hint of an unlisted role names `-p aimost`).
+- [ ] Templates under `src/aimost/data/codex/`: `aimost.config.toml` (`approval_policy = "never"`, `sandbox_mode = "workspace-write"`) and `aimost.rules`; `aimost setup --codex` writes the profile under `$CODEX_HOME` and, for each codex wake entry with `-C <dir>`, the rule to `<dir>/.codex/rules/aimost.rules` and the trust table to `$CODEX_HOME/config.toml` (backup first, listed in `<config>/codex/trusted-dirs`); `aimost wake add` of a codex role with `-C` writes the same; `--remove` removes the profile, the rules and the tables the bridge added; the user's `$CODEX_HOME/rules` is never written.
 - [ ] The `codex` adapter's `hint` (no other function of the adapter changes): `AIMOST_ROLE=<role> codex -p aimost` and `aimost wake add <role> --adapter codex --args -p --args aimost --args -C --args <dir>`.
 - [ ] `firstrun.check`: a codex wake entry whose `args` carry `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`, `--yolo` or `-s danger-full-access` is named with the line to fix it.
 
-Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -k test_codex_setup -k test_setup -k test_adapters` — the check must catch: a profile without `never` or `workspace-write`, any bypass or `danger-full-access` written by the bridge, a rule wider than the named `aimost` subcommands, a hint without the profile, and a bypassing entry that `--check` does not name.
+Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -k test_codex_setup -k test_setup -k test_adapters` — the check must catch: a profile without `never` or `workspace-write`, any bypass or `danger-full-access` written by the bridge, a rule wider than the named `aimost` subcommands, a write into `$CODEX_HOME/rules`, a trust table written twice or over an owner's, a removal that drops an owner's table, a role directory without the rule that `--check` does not name, a hint without the profile, and a bypassing entry that `--check` does not name.
 
 ## 6. A Codex session named by its role (red first)
 
@@ -66,7 +67,7 @@ Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -k test_code
 
 ## 7. Documentation
 
-- [ ] `README.md`: the Codex paragraph becomes `aimost setup --codex`, `/hooks`, `codex -p aimost`; `docs/codex.md`: how a role gets its name (`/rename`), what the block holds, the profile and the rule and why, how to remove, the probe and when to run it again (a new Codex release).
+- [ ] `README.md`: the Codex paragraph becomes `aimost setup --codex`, `/hooks`, `codex -p aimost`; `docs/codex.md`: how a role gets its name (`/rename`), what the block holds, the profile, the rule in the role's directory with its trust entry, and why, how to remove, the probe and when to run it again (a new Codex release).
 - [ ] Run `python3 -I bin/reformat-prose --check openspec docs README.md`.
 
 Verify: `python3 -m unittest discover -s tests -t tests -k test_glossary -k test_openspec_shape -k test_prose_lines` — the check must catch: a broken link, a requirement without its test line, and prose that is not one sentence per line.

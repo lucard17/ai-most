@@ -2,7 +2,7 @@
 
 Facts below were checked against codex-cli 0.142.2 on the maintainer's machine (`codex --help`, `codex exec --help`, `codex exec resume --help`, `codex app-server --help`, `codex features list`) and against the documentation and source cited inline.
 The adapter facts were read in main (`src/aimost/adapters/codex.py`, `src/aimost/hooks.py`) after `wake-adapters` was archived and `session-contract` was merged.
-What only a model turn can show is a probe question (P1–P12), answered by group 0 of the tasks before any code.
+What only a model turn can show is a probe question (P1–P12 and P14–P15), answered by group 0 of the tasks before any code.
 
 ## Facts the design rests on
 
@@ -16,7 +16,7 @@ What only a model turn can show is a probe question (P1–P12), answered by grou
 - Each handler has `additionalContextLimit`, a token threshold with default 2500; `0` passes the full context to the model (https://developers.openai.com/codex/config-reference).
 - `approval_policy` takes `on-request`, `never` or a granular table, `never` being the value for non-interactive runs; `sandbox_mode` takes `read-only`, `workspace-write`, `danger-full-access`; `[sandbox_workspace_write]` holds `writable_roots` and `network_access` (same page).
 - `workspace-write` keeps the network off unless the configuration turns it on, `never` works with every sandbox mode, and the bypass flag is "Elevated Risk … not recommended" (https://developers.openai.com/codex/agent-approvals-security).
-- A rules file `~/.codex/rules/<name>.rules` holds `prefix_rule(pattern=[…], decision="allow"|"prompt"|"forbidden")`, and `allow` runs the matching command outside the sandbox without prompting; the most restrictive matching rule wins (https://developers.openai.com/codex/rules).
+- A rules file `<layer>/rules/<name>.rules` holds `prefix_rule(pattern=[…], decision="allow"|"prompt"|"forbidden")`, and `allow` runs the matching command outside the sandbox without prompting; the most restrictive matching rule wins (https://developers.openai.com/codex/rules).
 - `codex exec -p <name>` layers `$CODEX_HOME/<name>.config.toml` on top of the user config; `codex exec resume [SESSION_ID] [PROMPT]` has no `--cd` and no `--sandbox` of its own, so the `codex` [adapter](../../../docs/glossary.md#adapter) passes `-C <dir>` to `exec` before `resume` (`codex exec --help`, `codex exec resume --help`).
 - The rollout file `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<uuid>.jsonl` opens with a `session_meta` record carrying `id`, `session_id` and `cwd` (read on this machine).
 
@@ -27,7 +27,7 @@ What only a model turn can show is a probe question (P1–P12), answered by grou
 `tests/probe/codex-hooks.sh` makes a throwaway git repository under `mktemp -d`, registers a recording hook for `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `Stop` through `-c hooks.<Event>=…` session flags — never in `~/.codex` — and runs `codex exec --dangerously-bypass-hook-trust -s workspace-write` with a short scripted prompt, then `codex exec resume` of the same session.
 The recording hook writes each input to `<probe dir>/<event>-<n>.json` and answers the first `Stop` with `{"decision": "block", "reason": "<marker>"}` and the first `PostToolUse` with an `additionalContext` marker the prompt asks the model to repeat.
 `tests/test_codex_probe.py` reads the records and checks P1–P5, P7 and P11; it is skipped unless `AIMOST_CODEX_PROBE=1`, so the suite never spends a model turn.
-P6, P8, P9, P10 and P12 need the interactive CLI, a rules file or the owner's own trust, and are a written checklist in the same script's header.
+P6, P8, P9, P10, P12, P14 and P15 need the interactive CLI, a rules file or the owner's own trust, and are a written checklist in the same script's header.
 The bypass flag is used by the probe alone, in its throwaway directory; nothing the [bridge](../../../docs/glossary.md#bridge) ships passes it.
 Alternative rejected: reading only the documentation — the maintainer's plan names "without this everything else is on faith", and P2, P6 and P8 are not documented.
 
@@ -84,8 +84,9 @@ P3 confirms the context reaches the model, P7 what Codex does above the limit.
 A role starts with `AIMOST_ROLE=<role> codex -p aimost`, and its wake entry carries `-p aimost` in `args` next to `-C <dir>`; the hint is the adapter's own, so the `codex` adapter's `hint` names both, and it reaches the owner wherever the adapter is asked for it — a closed role listed with `--adapter codex`, and an unlisted role or an entry naming no adapter on an installation with `AIMOST_DEFAULT_ADAPTER=codex`.
 `never` is the docs' value for runs nobody watches — a resumed role has no terminal to answer a prompt — and the sandbox, with the bridge's guards in front of every command, is what limits it.
 The bridge never writes `danger-full-access`, `--dangerously-bypass-approvals-and-sandbox` or `--dangerously-bypass-hook-trust` into any file or launch; `aimost setup --check` reads the role's wake entry and names one whose `args` carry either bypass flag or `-s danger-full-access`.
-`$CODEX_HOME/rules/aimost.rules` holds one `prefix_rule(pattern=["aimost", ["post", "inbox", "thread", "file", "confirm"]], decision="allow")`, so the session's own answers reach the chat and its inbox cursor moves, while every other command stays in the sandbox without network.
+The rule lives in the role's working directory, never in the user's `$CODEX_HOME/rules` and never in the profile (D10): `<role dir>/.codex/rules/aimost.rules` holds one `prefix_rule(pattern=["aimost", ["post", "inbox", "thread", "file", "confirm"]], decision="allow")`, so the session's own answers reach the chat and its inbox cursor moves, while every other command stays in the sandbox without network, and no other Codex session of the owner is touched.
 The guards still run on these commands in `PreToolUse`: the rule lifts the sandbox, not the peer or the confirmation guard.
+The profile stays for approval and sandbox settings only.
 Alternatives rejected: keys written into the owner's `config.toml` — the same TOML-writer problem as D2, and it would change every Codex session of the owner, not only the roles; `network_access = true` — it opens the network to every command of the turn; passing `-c` on each launch — it covers the bridge's resumes and not the owner's own start.
 P8 decides whether `allow` gives the network and the bridge's state directory and whether a shell chain rides on it; P10 whether `-p` and `-C` before `resume` apply to the resumed session.
 
@@ -124,6 +125,26 @@ The decision (maintainer, 05.12):
 Consequence to keep in view: the adapter requirement says a resume resolves through the bridge's map alone and a session that never spoke to the bridge is no session of that name; a name given by the owner is the one exception for `find`, stated by its own requirement; the resume itself stays by id.
 `session-contract` rewrites the adapter requirement, so this change adds a requirement and does not modify that one.
 
+### D10. The exec-policy rule lives in the role's working directory
+
+Probed 05–06.12, Codex 0.142.2, against a local model:
+
+- Rules are not read from a profile: `-p aimost` read `aimost.config.toml`, but rules placed next to it (`$CODEX_HOME/aimost.rules`, `$CODEX_HOME/aimost-rules/*.rules`, `$CODEX_HOME/aimost/rules/*.rules`) did not apply; the documentation says Codex scans `rules/` under every active config layer, and no config key moves the rules directory.
+- `$CODEX_HOME/rules/*.rules` applies to every session of that `CODEX_HOME`, with or without `-p`.
+- `<workdir>/.codex/rules/*.rules` applied in that directory once the directory was trusted, and not in another directory (documentation: project-local rules load only when the project `.codex/` layer is trusted).
+- Not probed: whether `codex exec` honours the project rules when the trust is set by `[projects."<dir>"] trust_level = "trusted"` in `config.toml` instead of the interactive prompt (P14); whether the pattern with a nested alternative list matches — the verified form was a literal list (P15).
+
+The decision (maintainer, 06.12, Q2):
+
+1. `aimost setup --codex` writes `<role dir>/.codex/rules/aimost.rules` for every codex wake entry that pins a directory with `-C <dir>`, and `aimost wake add` of a codex role with `-C <dir>` writes the same file for that role; the file is the bridge's own, written after a backup of a differing one and by atomic replace.
+2. The same step makes the directory trusted: it appends `[projects."<dir>"]` with `trust_level = "trusted"` to `$CODEX_HOME/config.toml` after a backup `config.toml.aimost-<UTC time>.bak`, only when the file has no table for that directory (an owner's own entry, trusted or not, is never touched) and only as an appended table — the bridge has no TOML writer that keeps the owner's layout (D2).
+   The directories whose trust the bridge added are listed in `<config>/codex/trusted-dirs`; `--remove` deletes the rule files of the wake entries and removes exactly those tables from `config.toml`, with a backup.
+3. Both steps are idempotent: a second run finds the rule equal and the table present and writes nothing.
+4. `aimost setup --check` names every codex role whose pinned directory lacks the rule or the trust, each with the command that fixes it; a codex role without a pinned directory is named as having no place for the rule.
+5. The user's `$CODEX_HOME/rules` is never written.
+Alternatives rejected: `$CODEX_HOME/rules` — it lifts the sandbox for every Codex session of the owner, roles or not; a rule beside the profile — Codex does not read it.
+If P14 shows that the config-set trust is not honoured by `codex exec`, the fallback is to name the directory in `--check` as needing the owner's one interactive trust, and to say so in the setup output.
+
 ## Probe questions (answered by group 0)
 
 | # | Question | Answer |
@@ -140,20 +161,22 @@ Consequence to keep in view: the adapter requirement says a resume resolves thro
 | P10 | Do `-p aimost` and `-C <dir>` given to `exec` before `resume` apply to the resumed session? | pending |
 | P11 | Does the hook process inherit `AIMOST_ROLE` from the Codex process, and does it run outside the sandbox (writes under the state directory)? | pending |
 | P12 | Does a hook keep its trust when the file its command runs changes but the command string does not (`trusted_content_hash`)? | pending |
+| P14 | Does `codex exec` load `<workdir>/.codex/rules/*.rules` when the directory is trusted only by `[projects."<dir>"] trust_level = "trusted"` in `config.toml`, with no interactive prompt, and does an allowed `aimost` command then run outside the sandbox? | pending |
+| P15 | Does `prefix_rule(pattern=["aimost", ["post", "inbox", "thread", "file", "confirm"]], …)` with the nested alternative list match `aimost post …` and each of the other four, and not `aimost wake add`? | pending |
 | P13 | Does a hook input carry the session's name? | not checked 05.12 (the name is read from the index by id, so the answer only simplifies D9) |
 
 ## Risks
 
 - The owner's own hooks after the bridge's lose their trust once when the bridge's block is removed; the removal names them.
 - An owner who starts a role without `-p aimost` runs it under their own Codex config; `--check` sees only the wake entry, not a session started by hand.
-- The prefix rule runs `aimost` outside the sandbox for every Codex session of the owner, roles or not; the guards still decide on each call.
+- The prefix rule runs `aimost` outside the sandbox only in a role's pinned directory, and the trust entry makes that directory's project layer load; a session the owner starts there by hand gets the rule too, and the guards still decide on each call.
 - A Codex release that changes the hook input, the trust key or the patch format breaks the guards quietly; the probe is the re-runnable check, and the turn label fails closed to the marks.
 - A prompt starting with the wake prefix typed by the owner labels the owner's turn `wake`, which is stricter than `owner`, never looser.
 
 ## Open questions for the maintainer
 
 - Q1. Is the profile `aimost.config.toml` with `-p aimost` the right home for the sandboxed default, rather than a line the owner adds to their own `config.toml`?
-- Q2. Is the prefix rule letting `aimost post|inbox|thread|file|confirm` run outside the sandbox acceptable for every Codex session of the owner, or should it wait for P8?
+- Q2. Answered 06.12 (D10): the rule lives in the role's working directory, with the trust entry for it in `config.toml`; never in `$CODEX_HOME/rules`.
 - Q3. Should a newer Codex session of a role replace the adapter map's entry (main keeps the first one), and through which command?
 - Q4. May the bridge's handlers carry `additionalContextLimit = 0`, or should a batch be cut to the default?
 - Q5. Should `--remove` refuse while the owner's groups follow the bridge's, instead of naming the re-trust they will need?

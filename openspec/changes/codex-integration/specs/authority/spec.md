@@ -45,15 +45,37 @@ Test: `tests/test_hooks.py` (CodexPeerGuard.test_patch_outside_scratch_refused) 
 Test: `tests/test_hooks.py` (CodexPeerGuard.test_move_out_of_scratch_refused) — NEW
 
 ### Requirement: A Codex role runs sandboxed without prompts, never bypassed by the bridge
-`aimost setup --codex` SHALL write the bridge's Codex profile `$CODEX_HOME/aimost.config.toml` with `approval_policy = "never"` and `sandbox_mode = "workspace-write"`, and the rules file `$CODEX_HOME/rules/aimost.rules` with one rule that lets only `aimost post`, `inbox`, `thread`, `file` and `confirm` run outside the sandbox; both files are the bridge's own, rewritten after a backup when they differ from the template, and removed by `--remove`.
+`aimost setup --codex` SHALL write the bridge's Codex profile `$CODEX_HOME/aimost.config.toml` with `approval_policy = "never"` and `sandbox_mode = "workspace-write"`, and, for every codex wake entry that pins a directory with `-C <dir>` (written by `aimost setup --codex` and by `aimost wake add` of such a role), the rules file `<dir>/.codex/rules/aimost.rules` with one rule that lets only `aimost post`, `inbox`, `thread`, `file` and `confirm` run outside the sandbox, and the trust of that directory as an appended `[projects."<dir>"]` table with `trust_level = "trusted"` in `$CODEX_HOME/config.toml`.
+The profile holds approval and sandbox settings only; the bridge MUST NOT write the user's `$CODEX_HOME/rules`; the profile and the rules files are the bridge's own, rewritten after a backup when they differ from the template; `config.toml` is backed up before a write, an existing table for the directory is never changed, and a second run writes nothing.
+`--remove` SHALL remove the profile, the rules files, and exactly the trust tables the bridge added, and `aimost setup --check` SHALL name a codex role whose pinned directory lacks the rule or the trust, and a codex role with no pinned directory.
 The `codex` [adapter](../../../../../docs/glossary.md#adapter)'s start hint SHALL name `AIMOST_ROLE=<role> codex -p aimost` and a wake entry with `-p aimost` and `-C <dir>` in its `args`.
 The [bridge](../../../../../docs/glossary.md#bridge) MUST NOT write `danger-full-access`, `--dangerously-bypass-approvals-and-sandbox`, `--yolo` or `--dangerously-bypass-hook-trust` into any file it writes or any launch it makes, and `aimost setup --check` SHALL name a codex wake entry whose `args` carry one of them, with the line that fixes it.
-The guards SHALL run on the commands the rule lets out of the sandbox exactly as on any other. Test: `tests/test_codex_setup.py` (Profile, Rules), `tests/test_setup.py` (CodexCheck.test_bypass_named), `tests/test_adapters.py` (CodexAdapter.test_hint_names_profile) — NEW
+The guards SHALL run on the commands the rule lets out of the sandbox exactly as on any other. Test: `tests/test_codex_setup.py` (Profile, Rules, Trust), `tests/test_setup.py` (CodexCheck.test_bypass_named, CodexCheck.test_rule_and_trust_named), `tests/test_adapters.py` (CodexAdapter.test_hint_names_profile) — NEW
 
 #### Scenario: setup writes the default
 - **WHEN** the owner runs `aimost setup --codex` on a machine without the profile
-- **THEN** `$CODEX_HOME/aimost.config.toml` holds `approval_policy = "never"` and `sandbox_mode = "workspace-write"`, `rules/aimost.rules` holds the one `aimost` rule, and neither file nor the output names a bypass
-Test: `tests/test_codex_setup.py` (Profile.test_written, Rules.test_one_rule) — NEW
+- **THEN** `$CODEX_HOME/aimost.config.toml` holds `approval_policy = "never"` and `sandbox_mode = "workspace-write"` and no rule, no file and no output names a bypass
+Test: `tests/test_codex_setup.py` (Profile.test_written) — NEW
+
+#### Scenario: the rule sits in the role's directory
+- **WHEN** a codex wake entry pins `-C /work/ops` and the owner runs `aimost setup --codex`
+- **THEN** `/work/ops/.codex/rules/aimost.rules` holds the one `aimost` rule, `$CODEX_HOME/config.toml` gains `[projects."/work/ops"]` with `trust_level = "trusted"` after a backup, `$CODEX_HOME/rules` is untouched, and a second run writes nothing
+Test: `tests/test_codex_setup.py` (Rules.test_one_rule_in_role_dir, Trust.test_table_appended_once, Rules.test_user_rules_never_written) — NEW
+
+#### Scenario: the owner's own trust entry
+- **WHEN** `config.toml` already has `[projects."/work/ops"]`, whatever its `trust_level`
+- **THEN** the table is left byte-identical, and `--remove` does not remove it
+Test: `tests/test_codex_setup.py` (Trust.test_owner_table_kept) — NEW
+
+#### Scenario: removal
+- **WHEN** the owner runs `aimost setup --codex --remove`
+- **THEN** the profile, the rules file of each codex role directory and the trust tables the bridge added are gone, with a backup of `config.toml`, and everything else in it is unchanged
+Test: `tests/test_codex_setup.py` (Trust.test_remove_only_added) — NEW
+
+#### Scenario: a role whose directory lacks the rule
+- **WHEN** a codex role's pinned directory has no rule file or no trust and the owner runs `aimost setup --check`
+- **THEN** a failure line names the role and the directory, with the command that fixes it; nothing is written
+Test: `tests/test_setup.py` (CodexCheck.test_rule_and_trust_named) — NEW
 
 #### Scenario: an entry that bypasses the sandbox
 - **WHEN** a codex wake entry carries `--dangerously-bypass-approvals-and-sandbox` in its `args` and the owner runs `aimost setup --check`
