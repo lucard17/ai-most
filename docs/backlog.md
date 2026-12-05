@@ -35,3 +35,4 @@ An idea becomes a change only through its own proposal; rejected ideas are not k
 - 2026-12-06 — the `sessions()` row carries `session_id` beyond the six named fields (the waiting reminder keys and finds its transcript by it): name it in the interface or drop the lookup.
 - 2026-12-06 — `botadmin` and `web` still read the raw Claude Code session list (`dispatch.agents_list`) instead of the default adapter's `sessions()` rows.
 - 2026-12-05 — Codex adapter over `codex app-server`: name (`thread/name/set`), state (`thread/list`, `thread/status/changed`) and nudge, replacing pane typing and the session_index write.
+- 2026-12-06 — `aimost mcp`: an MCP server with post/ask/inbox tools for every harness, so a sandboxed session reaches the chat without an exec-policy rule and without the bot token in its reach (prior art: talon, claude-channel-mattermost; codex-slack keeps the token from Codex entirely).
