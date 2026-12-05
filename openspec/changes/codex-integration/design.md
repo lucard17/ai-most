@@ -1,6 +1,7 @@
 # Design: Codex hooks from setup, the Codex turn source, the sandboxed default
 
 Facts below were checked against codex-cli 0.142.2 on the maintainer's machine (`codex --help`, `codex exec --help`, `codex exec resume --help`, `codex app-server --help`, `codex features list`) and against the documentation and source cited inline.
+The adapter facts were read in main (`src/aimost/adapters/codex.py`, `src/aimost/hooks.py`) after `wake-adapters` was archived and `session-contract` was merged.
 What only a model turn can show is a probe question (P1–P12), answered by group 0 of the tasks before any code.
 
 ## Facts the design rests on
@@ -80,7 +81,7 @@ P3 confirms the context reaches the model, P7 what Codex does above the limit.
 ### D7. The sandboxed default lives in a profile the bridge owns
 
 `aimost setup --codex` writes `$CODEX_HOME/aimost.config.toml` — `approval_policy = "never"`, `sandbox_mode = "workspace-write"` — as a whole file the bridge owns, rewritten when its content differs from the template after a backup of the old one.
-A role starts with `AIMOST_ROLE=<role> codex -p aimost`, and its wake entry carries `-p aimost` in `args` next to `-C <dir>`; the `codex` adapter's hint names both.
+A role starts with `AIMOST_ROLE=<role> codex -p aimost`, and its wake entry carries `-p aimost` in `args` next to `-C <dir>`; the hint is the adapter's own, so the `codex` adapter's `hint` names both, and it reaches the owner wherever the adapter is asked for it — a closed role listed with `--adapter codex`, and an unlisted role or an entry naming no adapter on an installation with `AIMOST_DEFAULT_ADAPTER=codex`.
 `never` is the docs' value for runs nobody watches — a resumed role has no terminal to answer a prompt — and the sandbox, with the bridge's guards in front of every command, is what limits it.
 The bridge never writes `danger-full-access`, `--dangerously-bypass-approvals-and-sandbox` or `--dangerously-bypass-hook-trust` into any file or launch; `aimost setup --check` reads the role's wake entry and names one whose `args` carry either bypass flag or `-s danger-full-access`.
 `$CODEX_HOME/rules/aimost.rules` holds one `prefix_rule(pattern=["aimost", ["post", "inbox", "thread", "file", "confirm"]], decision="allow")`, so the session's own answers reach the chat and its inbox cursor moves, while every other command stays in the sandbox without network.
@@ -88,11 +89,13 @@ The guards still run on these commands in `PreToolUse`: the rule lifts the sandb
 Alternatives rejected: keys written into the owner's `config.toml` — the same TOML-writer problem as D2, and it would change every Codex session of the owner, not only the roles; `network_access = true` — it opens the network to every command of the turn; passing `-c` on each launch — it covers the bridge's resumes and not the owner's own start.
 P8 decides whether `allow` gives the network and the bridge's state directory and whether a shell chain rides on it; P10 whether `-p` and `-C` before `resume` apply to the resumed session.
 
-### D8. What remains of the session id and the resume
+### D8. The adapter capabilities stay as main has them
 
-The session id comes from the hook input — the wake-adapters change already writes it into the adapter's map on the first hook event, and the schema makes `session_id` required.
-If P1 finds an input without it, the fallback reads the newest rollout file whose `session_meta.cwd` equals the input's `cwd` and whose start is after the process's start, never the newest rollout alone; otherwise no fallback is built.
-The resume command, the map and the "nobody to wake" path stay as wake-adapters ships them; this change adds only the profile to the hint and the entry.
+`session-contract` names six capabilities of an adapter, every one optional: `live`, `sessions`, `nudge`, `wake`, `find`, `hint`.
+The bundled `codex` adapter has `find`, `hint` and `wake` today (`adapters/codex.py`), and the map written by `note_session` from the first hook event; this change keeps all of them and adds none of `live`, `sessions`, `nudge`.
+A Codex role is fire-and-forget: closed, it is brought back by `wake` (`codex exec resume`), and open, it reads its inbox at the next `UserPromptSubmit`, on `PostToolUse` (D6) and at `Stop` through its hooks.
+The change touches `hint` only (D7).
+The session id, the map, the resume and the "nobody to wake" path are main's and unchanged; P1 only verifies that the hook input carries `session_id`, which the map relies on.
 
 ## Probe questions (answered by group 0)
 
@@ -123,7 +126,7 @@ The resume command, the map and the "nobody to wake" path stay as wake-adapters 
 
 - Q1. Is the profile `aimost.config.toml` with `-p aimost` the right home for the sandboxed default, rather than a line the owner adds to their own `config.toml`?
 - Q2. Is the prefix rule letting `aimost post|inbox|thread|file|confirm` run outside the sandbox acceptable for every Codex session of the owner, or should it wait for P8?
-- Q3. Should a newer Codex session of a role replace the adapter map's entry (wake-adapters keeps the first one), and through which command?
+- Q3. Should a newer Codex session of a role replace the adapter map's entry (main keeps the first one), and through which command?
 - Q4. May the bridge's handlers carry `additionalContextLimit = 0`, or should a batch be cut to the default?
 - Q5. Should `--remove` refuse while the owner's groups follow the bridge's, instead of naming the re-trust they will need?
 - Q6. Should `--check` read `hooks.state` to tell trusted from untrusted, which needs a TOML read the bridge has only on Python 3.11 and later?
