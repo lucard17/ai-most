@@ -135,7 +135,7 @@ Consequence to keep in view: the adapter requirement says a resume resolves thro
 | P5 | Does the Stop continuation fire `UserPromptSubmit`, and is its `prompt` the reason verbatim? | pending |
 | P6 | Does a message the owner types into a running TUI turn fire `UserPromptSubmit`, and under which `turn_id`? | pending |
 | P7 | What reaches the model when a handler's context exceeds `additionalContextLimit`? | pending |
-| P8 | Does a command allowed by the `aimost` prefix rule get the network and write the bridge's state directory, and does `aimost post … && <other>` run `<other>` outside the sandbox? | pending |
+| P8 | Does a command allowed by the `aimost` prefix rule get the network and write the bridge's state directory, and does `aimost post … && <other>` run `<other>` outside the sandbox? | probed 05.12 (Codex 0.142.2, `workspace-write`, a rule allowing `touch <dir>/allowed` outside the workspace): the allowed command alone ran outside the sandbox; the same command chained with `&& touch <dir>/chained` ran whole inside the sandbox (the first `touch` failed read-only, the second never ran) — a chain does not ride on the rule. The network of an allowed command was not probed. |
 | P9 | Do trusted hooks run in `codex exec resume`, and are untrusted ones skipped silently or with a line on stderr? | pending |
 | P10 | Do `-p aimost` and `-C <dir>` given to `exec` before `resume` apply to the resumed session? | pending |
 | P11 | Does the hook process inherit `AIMOST_ROLE` from the Codex process, and does it run outside the sandbox (writes under the state directory)? | pending |
