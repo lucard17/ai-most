@@ -8,12 +8,16 @@ A document links a term at its first occurrence and uses plain words after that.
 The bridge-side knowledge of one harness: how to launch a named session again and, when the harness can say it, whether that session is live; the bridge bundles adapters for the harnesses it ships support for, and anyone can add one without touching the bridge.
 Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.md).
 
+### bot
+A chat account the server flags as a bot, or that a connection lists among its bots: a role's bot, the relay, a shared one; a bot never acts as the owner, and its posts, edits and files are never evidence of the owner's word.
+Defined in: [`openspec/specs/authority/spec.md`](../openspec/specs/authority/spec.md).
+
 ### bot prefix
 A short name token a person claims once, so the bots they order from then on are named `<prefix>-<role>` instead of `<login>-<role>`; it is held while they own a live bot carrying it, and it never renames a live bot.
 Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.md).
 
 ### bridge
-The owner's own process on the owner's machine; it talks to the chat server over outbound connections only, and it is the only place the owner's secrets live.
+The owner's own process on the owner's machine; it talks to the chat server over outbound connections only, and the owner's secrets live in its configuration, which the owner's own sessions can read.
 Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.md).
 
 ### command kind
@@ -53,7 +57,7 @@ Whose request an admin action is, as the edge recorded it at formation — for c
 Defined in: [`openspec/specs/admin/spec.md`](../openspec/specs/admin/spec.md).
 
 ### owner
-The human whose machine, bot and permissions a bridge serves; the only person whose words count as the owner's.
+The human whose machine, bot and permissions a bridge serves, identified by the chat account id the connection remembers; the only account whose words count as the owner's, and only as the chat server attests them.
 Defined in: [`openspec/specs/authority/spec.md`](../openspec/specs/authority/spec.md).
 
 ### person
