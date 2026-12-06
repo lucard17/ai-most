@@ -1,0 +1,40 @@
+## ADDED Requirements
+
+### Requirement: Setup writes the Codex hooks next to the owner's own
+`aimost setup --codex` SHALL write the [bridge](../../../../../docs/glossary.md#bridge)'s hooks into Codex's user hooks file `$CODEX_HOME/hooks.json`: `inbox` for `UserPromptSubmit` and `Stop`, `confirm-guard` and `quote-guard` for `PreToolUse` of `Bash`, and `peer-guard` for `PreToolUse` of `Bash` and `apply_patch`, each calling the bridge's shim `<config>/codex/aimost-hook`, whose command does not change when the bridge is updated.
+The bridge's groups SHALL be appended after the [owner](../../../../../docs/glossary.md#owner)'s own for each event; every key, group and handler that is not the bridge's MUST keep its content and its position, because Codex keys a hook's trust by its position.
+A run that finds the bridge's handlers present and current SHALL write nothing and say so; one that finds them stale SHALL rewrite only the bridge's groups.
+Every write SHALL be preceded by a copy `hooks.json.aimost-<UTC time>.bak` and done by atomic replace; a file that is not valid JSON MUST NOT be rewritten, and while the user's `config.toml` declares inline `[hooks]` the write SHALL be refused with the same block printed as TOML for the owner to add.
+`aimost setup --codex --remove` SHALL remove only the bridge's handlers and the groups that leaves empty, with the same backup, naming the owner's groups whose position shifted.
+The bridge MUST NOT write hook trust and MUST NOT configure `--dangerously-bypass-hook-trust`; the result and `aimost setup --check` SHALL name `/hooks` in Codex as the step that trusts the block.
+Where `codex` is on `PATH` or `$CODEX_HOME` exists, `aimost setup --check` SHALL report the block as current, stale, partly present or missing, and `features.hooks` turned off, each with the command that fixes it. Test: `tests/test_codex_setup.py` (HooksFile), `tests/test_setup.py` (CodexCheck) — NEW
+
+#### Scenario: the owner already has a hook
+- **WHEN** `hooks.json` holds the owner's `PreToolUse` group with matcher `^Bash$` and their own command, and the owner runs `aimost setup --codex`
+- **THEN** the owner's group is byte-identical and still first under `PreToolUse`, the bridge's groups follow it, a `.bak` copy of the old file exists, and the output names `/hooks` in Codex
+Test: `tests/test_codex_setup.py` (HooksFile.test_owner_entries_kept) — NEW
+
+#### Scenario: run twice
+- **WHEN** `aimost setup --codex` runs a second time on the file it wrote
+- **THEN** nothing is written, no new backup appears, and the output says the block is current
+Test: `tests/test_codex_setup.py` (HooksFile.test_twice_is_a_no_op) — NEW
+
+#### Scenario: a file the bridge cannot read
+- **WHEN** `hooks.json` is not valid JSON, or the user's `config.toml` has a `[[hooks.Stop]]` table
+- **THEN** the write is refused naming the parse error, or the inline table with the block printed as TOML; the file is unchanged
+Test: `tests/test_codex_setup.py` (HooksFile.test_invalid_json_refused, HooksFile.test_inline_hooks_refused) — NEW
+
+#### Scenario: remove
+- **WHEN** the owner runs `aimost setup --codex --remove` and one of their `Stop` groups follows the bridge's
+- **THEN** only the bridge's handlers are gone, the owner's groups are unchanged in content, and the output names the `Stop` group whose position shifted and says `/hooks` asks to trust it again
+Test: `tests/test_codex_setup.py` (HooksFile.test_remove_keeps_owner_entries) — NEW
+
+#### Scenario: an update does not ask for trust again
+- **WHEN** the plugin is updated and `aimost setup --fix` runs
+- **THEN** `<config>/codex/code-root` names the new code and the hook commands in `hooks.json` and the shim's content are unchanged
+Test: `tests/test_codex_setup.py` (HooksFile.test_update_keeps_commands) — NEW
+
+#### Scenario: Codex installed, block missing
+- **WHEN** `codex` is on `PATH`, `hooks.json` has no bridge handler, and the owner runs `aimost setup --check`
+- **THEN** a failure line names `aimost setup --codex`; on a machine without Codex no Codex line is printed
+Test: `tests/test_setup.py` (CodexCheck.test_missing_block, CodexCheck.test_no_codex) — NEW

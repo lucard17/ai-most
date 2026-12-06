@@ -1,0 +1,45 @@
+## ADDED Requirements
+
+### Requirement: A Codex turn carries its source from the bridge's own prompt hook
+On a Codex `UserPromptSubmit` the inbox hook SHALL label the turn, before it hands any event, in `<marks>/<role>.turn` with the input's `turn_id`: `wake` when the prompt starts with the dispatcher's wake prefix for this role, `continuation` (keeping the turn's source) when the prompt equals the reason the hook itself returned on the session's last blocking `Stop`, and `owner` for any other prompt.
+The events handed in a turn not labelled `owner` SHALL raise its label — `chat` for the [owner](../../../../../docs/glossary.md#owner)'s chat message, `peer` for a peer's post — and a label MUST NOT go down within a turn.
+An `owner` turn SHALL clear the peer and chat marks set before it, and a peer's post text MUST NOT be handed into it: only the events before the first peer post and one line about the rest, the post itself waiting for a turn of its own.
+For Codex the peer guard and the confirmation guard SHALL decide on the label whose `turn_id` equals the input's — `peer` read-only, `chat` chat-started — and, when no such label exists, on the marks exactly as for a turn without a label today. Test: `tests/test_hooks.py` (CodexTurnSource) — NEW
+
+#### Scenario: the owner types after a peer's turn
+- **WHEN** a Codex role's last turn was started by a peer's post, its peer mark is still set, and the owner types a prompt in the terminal
+- **THEN** the turn is labelled `owner` with its `turn_id`, the peer mark is gone, and `git commit` in that turn passes the peer guard
+Test: `tests/test_hooks.py` (CodexTurnSource.test_owner_prompt_clears_peer_mark) — NEW
+
+#### Scenario: a wake with a peer's post
+- **WHEN** the dispatcher resumes a Codex role with its wake prompt and the batch holds a peer's post
+- **THEN** the turn is labelled `wake`, then `peer` once the post is handed, and `git push` in it is refused with the hint to `aimost confirm`
+Test: `tests/test_hooks.py` (CodexTurnSource.test_wake_raised_to_peer) — NEW
+
+#### Scenario: the bridge's own continuation
+- **WHEN** the inbox hook blocked `Stop` with a batch holding a peer's post, and Codex submits that reason as the next prompt
+- **THEN** the prompt is recognized as the continuation, the label stays `peer`, and the peer mark is not cleared
+Test: `tests/test_hooks.py` (CodexTurnSource.test_continuation_keeps_source) — NEW
+
+#### Scenario: no peer text in the owner's turn
+- **WHEN** the owner types a prompt while the inbox holds the owner's chat message and then a peer's post
+- **THEN** the turn gets the owner's message and one line naming the peer's post as waiting; the post's text is not in the turn
+Test: `tests/test_hooks.py` (CodexTurnSource.test_owner_turn_gets_no_peer_text) — NEW
+
+#### Scenario: no label for this turn
+- **WHEN** the label holds another `turn_id`, or there is none, and the peer mark is set
+- **THEN** the peer guard refuses a write as it does today
+Test: `tests/test_hooks.py` (CodexTurnSource.test_no_label_falls_back_on_marks) — NEW
+
+### Requirement: The peer guard reads Codex file edits
+In a Codex turn the peer guard SHALL treat `apply_patch` as a file write: every path the patch adds, updates, deletes or moves to, resolved against the input's `cwd`, MUST be inside the scratch directories for the call to pass, and a patch whose paths cannot be read SHALL be refused. Test: `tests/test_hooks.py` (CodexPeerGuard) — NEW
+
+#### Scenario: a peer's turn patches the repository
+- **WHEN** a Codex turn is labelled `peer` and the session calls `apply_patch` updating `src/app.py` of its repository
+- **THEN** refused with exit code 2 and the reason naming the scratch directories; the same patch into `/tmp/x.py` passes
+Test: `tests/test_hooks.py` (CodexPeerGuard.test_patch_outside_scratch_refused) — NEW
+
+#### Scenario: a move out of scratch
+- **WHEN** in a peer turn a patch updates `/tmp/x.py` with `*** Move to: src/x.py`
+- **THEN** refused, because the move target is outside the scratch directories
+Test: `tests/test_hooks.py` (CodexPeerGuard.test_move_out_of_scratch_refused) — NEW

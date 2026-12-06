@@ -1,0 +1,92 @@
+# Design: Codex hooks from setup and the Codex turn source
+
+Facts below were checked against codex-cli 0.142.2 on the maintainer's machine (`codex --help`, `codex exec --help`, `codex features list`) and against the documentation and source cited inline.
+The hook code was read in main (`src/aimost/hooks.py`) after `wake-adapters` was archived and `session-contract` was merged.
+What only a model turn can show is a probe question (P1–P8), answered by group 0 of the tasks before any code.
+
+## Facts the design rests on
+
+- Hooks live in `hooks.json` next to each config layer — the user's is `$CODEX_HOME/hooks.json`, default `~/.codex/hooks.json` — or inline under `[hooks]` in that layer's `config.toml`; Codex warns at startup when one layer uses both (https://developers.openai.com/codex/hooks).
+- A non-managed hook runs only once the [owner](../../../docs/glossary.md#owner) trusted it with `/hooks` in the CLI; trust is tied to the hook's current hash, so a new or changed hook is skipped until trusted again; `--dangerously-bypass-hook-trust` skips the check for one invocation (same page; `codex exec --help`).
+- Trust is stored in the user's `config.toml` as `hooks.state."<key>".trusted_hash`, and the key of a hook from a file is positional — `file:<path>:<event>:<group index>:<handler index>` (https://github.com/openai/codex/blob/main/codex-rs/hooks/src/config_rules.rs, https://github.com/openai/codex/blob/main/codex-rs/app-server/src/effective_plugin_change.rs).
+- The input of every turn-scoped hook carries `session_id`, `turn_id`, `transcript_path`, `cwd`, `hook_event_name`, `model` and `permission_mode`; `UserPromptSubmit` adds `prompt`, `Stop` adds `stop_hook_active` and `last_assistant_message`, `PreToolUse` adds `tool_name`, `tool_use_id`, `tool_input`; `session_id` is a required field of all three (https://github.com/openai/codex/tree/main/codex-rs/hooks/schema/generated).
+- A `Stop` answer `{"decision": "block", "reason": …}` keeps Codex going: the reason becomes a continuation prompt that acts like a new user prompt (https://developers.openai.com/codex/hooks).
+- `UserPromptSubmit` takes plain stdout or `hookSpecificOutput.additionalContext` as developer context; a `PreToolUse` refusal is exit code 2 with the reason on stderr or `permissionDecision: "deny"` (same page and the output schemas).
+- File edits reach `PreToolUse` with `tool_name` `apply_patch`; a matcher `Edit` or `Write` also matches it (https://github.com/openai/codex/blob/main/codex-rs/hooks/src/events/pre_tool_use.rs, the hooks page).
+- The rollout file `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<uuid>.jsonl` opens with a `session_meta` record carrying `id`, `session_id` and `cwd` (read on this machine).
+
+## Decisions
+
+### D1. The probe is a script and a checker, run by the maintainer
+
+`tests/probe/codex-hooks.sh` makes a throwaway git repository under `mktemp -d`, registers a recording hook for `UserPromptSubmit`, `PreToolUse` and `Stop` through `-c hooks.<Event>=…` session flags — never in `~/.codex` — and runs `codex exec --dangerously-bypass-hook-trust -s workspace-write` with a short scripted prompt, then `codex exec resume` of the same session.
+The recording hook writes each input to `<probe dir>/<event>-<n>.json` and answers the first `Stop` with `{"decision": "block", "reason": "<marker>"}`.
+`tests/test_codex_probe.py` reads the records and checks P1–P4 and P7; it is skipped unless `AIMOST_CODEX_PROBE=1`, so the suite never spends a model turn.
+P5, P6 and P8 need the interactive CLI or the owner's own trust, and are a written checklist in the same script's header.
+The bypass flag is used by the probe alone, in its throwaway directory; nothing the [bridge](../../../docs/glossary.md#bridge) ships passes it.
+Alternative rejected: reading only the documentation — the maintainer's plan names "without this everything else is on faith", and P2, P5 and P8 are not documented.
+
+### D2. The hooks go into `$CODEX_HOME/hooks.json`, appended, never touching the owner's entries
+
+`aimost setup --codex` reads `$CODEX_HOME/hooks.json` (absent is an empty file), and for each event appends the bridge's matcher groups after the owner's own: `UserPromptSubmit` and `Stop` → `inbox`; `PreToolUse` → `confirm-guard` and `quote-guard` (matcher `^Bash$`) and `peer-guard` (matcher `^(Bash|apply_patch)$`).
+A handler is the bridge's when its `command` starts with the shim's absolute path (D3); every other key, group and handler is the owner's and is written back unchanged and in place.
+Appending is what keeps the owner's trust: the trust key is positional, so a group inserted before theirs would shift their indices and Codex would skip their hooks until trusted again.
+A run that finds the bridge's handlers already present and equal writes nothing and says so; one that finds them stale (a changed matcher or hook list) rewrites only the bridge's groups, in their positions.
+Every write is preceded by a copy `hooks.json.aimost-<UTC time>.bak` and done by atomic replace; a file that is not valid JSON, or whose `hooks` is not an object, is refused, naming the parse error, and never rewritten.
+When the user layer's `config.toml` declares an inline `[hooks]` table (a line-level scan for `[hooks` and `[[hooks.`), the write is refused — Codex warns on a layer with both forms — and the exact `[[hooks.<Event>]]` TOML is printed for the owner to add there.
+`aimost setup --codex --remove` drops only the bridge's handlers, and a group left empty by that, with the same backup; it names the owner's groups that sat after the bridge's, because their indices shift and Codex asks to trust them again.
+`aimost setup --check` reports the block whenever `codex` is on `PATH` or `$CODEX_HOME` exists: present and current, stale, partly present, or missing, each with the command that fixes it, and always the line that `/hooks` in Codex trusts the block; it also names `features.hooks` off, read from `codex features list`.
+Alternatives rejected: inline `[hooks]` in `config.toml` — the bridge has no TOML writer that keeps an owner's comments and layout, and the file holds their trust table; a separate profile layer for the hooks — whether a profile layer's hooks are discovered and trusted like the user layer's is not documented, and the README's existing block already lives in the user layer; writing under `--fix` — `--fix` writes no harness settings by its own requirement, so this stays an explicit command.
+
+### D3. A stable shim keeps the hook commands, and their trust, across updates
+
+The hooks call `<config>/codex/aimost-hook <name>`, a two-line shell script whose content never changes: it reads the code root from `<config>/codex/code-root` and execs that root's `bin/aimost-hook`.
+`aimost setup --codex` writes both; `aimost setup --fix` and the `units` hook after a plugin update rewrite `code-root` the way they move the service units, and never the shim.
+A command that pointed into the plugin cache would change with every release, and a changed hook is skipped until trusted again (P8 checks that a rewritten `code-root` keeps the trust).
+The shim keeps `bin/aimost-hook`'s silence: where the bridge is not set up it exits at once, printing nothing.
+
+### D4. The turn source is a label the bridge's own `UserPromptSubmit` writes
+
+On a Codex `UserPromptSubmit` the inbox hook classifies the `prompt` before it hands any event, and writes `<marks>/<role>.turn` = `{"turn_id", "source"}` by atomic replace:
+
+- `wake` — the prompt starts with the dispatcher's wake prefix for this role (`aimost dispatch → <role>:`), as the adapter's resume and a `cmd` wake send it;
+- `continuation` — the prompt equals the reason the inbox hook itself returned on this session's last blocking `Stop` (its hash recorded in `<marks>/<role>.stop-reason` when the hook blocks); the turn keeps the source it had;
+- `owner` — any other prompt: typed into the terminal or given to a launch by the owner, since a post in the chat reaches a session only through the bridge's hooks and never as a prompt.
+
+The events handed afterwards raise the label of a non-owner turn as the marks do today: `chat` when the owner's chat message is among them, `peer` when a peer's post is; a label never goes down within a turn.
+An `owner` turn clears the `.peer` and `.chat` marks set before it, and in it the hook hands only the events before the first peer post with the one line about the rest — the rule a Claude Code turn the owner started already follows — so a peer's text never enters a turn labelled `owner`.
+The peer guard refuses by the label when the input's `turn_id` equals the label's: `peer` is read-only, `owner` and `wake` pass; the confirmation guard treats `chat` as a chat-started turn.
+With no label for the current `turn_id` — the hook block not trusted, an older bridge, a failed write — both guards decide on the marks exactly as today, which fails closed.
+A Codex `turn_id` is per turn, so an interrupted turn that never reached `Stop` leaves a label of an older turn that no guard reads.
+Alternative rejected: reading the rollout file like a Claude transcript — its records are another format the bridge would track release by release, and the hook input already carries the prompt.
+P4 and P5 decide two edges: whether a Stop continuation fires `UserPromptSubmit` at all, and whether a message the owner types into a running turn does.
+
+### D5. `apply_patch` in the peer guard
+
+In a turn whose source is `peer`, the peer guard reads the target paths from the patch text in `tool_input` (the `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` headers of the patch format) and refuses unless every path is inside the scratch directories, resolved against `cwd`.
+A patch the guard cannot parse is refused — no path known, no write allowed.
+P3 records the exact `tool_input` shape; the parser is written against the recorded sample.
+
+## Probe questions (answered by group 0)
+
+| # | Question | Answer |
+| --- | --- | --- |
+| P1 | Does every `UserPromptSubmit`, `PreToolUse` and `Stop` input of `exec` and of `exec resume` carry `session_id`, equal to the rollout's `session_meta.id`? | pending |
+| P2 | Does a `Stop` answer `{"decision": "block", "reason": …}` start a continuation whose next `Stop` has `stop_hook_active: true`, and under which `turn_id`? | pending |
+| P3 | What `tool_name` and `tool_input` does a file edit carry in `PreToolUse` — the patch text under which key? | pending |
+| P4 | Does the Stop continuation fire `UserPromptSubmit`, and is its `prompt` the reason verbatim? | pending |
+| P5 | Does a message the owner types into a running TUI turn fire `UserPromptSubmit`, and under which `turn_id`? | pending |
+| P6 | Do trusted hooks run in `codex exec resume`, and are untrusted ones skipped silently or with a line on stderr? | pending |
+| P7 | Does the hook process inherit `AIMOST_ROLE` from the Codex process, and does it run outside the sandbox (writes under the state directory)? | pending |
+| P8 | Does a hook keep its trust when the file its command runs changes but the command string does not (`trusted_content_hash`)? | pending |
+
+## Risks
+
+- The owner's own hooks after the bridge's lose their trust once when the bridge's block is removed; the removal names them.
+- A Codex release that changes the hook input, the trust key or the patch format breaks the guards quietly; the probe is the re-runnable check, and the turn label fails closed to the marks.
+- A prompt starting with the wake prefix typed by the owner labels the owner's turn `wake`, which is stricter than `owner`, never looser.
+
+## Open questions for the maintainer
+
+- Q1. Should `--remove` refuse while the owner's groups follow the bridge's, instead of naming the re-trust they will need?
+- Q2. Should `--check` read `hooks.state` to tell trusted from untrusted, which needs a TOML read the bridge has only on Python 3.11 and later?
