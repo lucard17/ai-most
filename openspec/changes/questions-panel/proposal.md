@@ -1,0 +1,30 @@
+# The "Waiting for you" panel — the open cards of a person in one place
+
+## Why
+
+A session asks the *[owner](../../../docs/glossary.md#owner)* a question in the thread where the work goes on, and a long thread buries it.
+On 08.12 a question of a session waited in such a thread of a direct message; the *owner* was notified and still could not tell where to look.
+The pinned "Waiting for you" post lists the open questions as links, one connection's *[bot](../../../docs/glossary.md#bot)* keeps it, and it cannot be answered from.
+Since 0.2.0 every *[card](../../../docs/glossary.md#card)* is a post of the *[edge account](../../../docs/glossary.md#edge-account)* with its kind, its asker and its state in the post's properties, so the chat server alone knows every open *card* — no *[bridge](../../../docs/glossary.md#bridge)* has to be asked.
+
+## What changes
+
+- A Mattermost plugin in this repository, `mattermost-plugin/`, with one feature: the "Waiting for you" panel.
+- A button with a counter in the channel header, in every channel: how many *cards* wait for the person who looks.
+- The button opens a right-hand panel: every open *card* addressed to that person, in every channel they belong to, the oldest first — the session that asked, how long ago, where, the question's text and its buttons.
+- A button pressed in the panel is a press on the *card* itself: the panel sends Mattermost's own post action for that *card*, the *[edge](../../../docs/glossary.md#edge)* receives and records it exactly as a click in the thread.
+  A link opens the *card* in its thread.
+- A *card* leaves the panel and the counter goes down the moment it is answered, declined, cancelled, confirmed or expired, wherever that happened.
+- The plugin only reads: it never writes a post, never presses, never changes a *card*.
+  The *bridge* and the *edge* work the same with the plugin installed or not, and the pinned "Waiting for you" post stays for servers without it.
+
+## Out of scope
+
+- "Who read a post" — a separate plugin in its own repository, not part of ai-most.
+
+## Impact
+
+- Affected specs: a new capability `panel`.
+- Affected code: new `mattermost-plugin/` (a Go server half, a plain-JS web half with no bundler, `build.sh`, `plugin.json`); `.github/workflows/test.yml` (a Go job when `mattermost-plugin/` moves); the *bridge* and the *edge* are not changed.
+- Deployment: optional, per server — a system admin uploads the plugin bundle and sets the *edge account*'s login and the properties' prefix in its settings.
+  On the author's server — by the author's word; on another server — by its admin.
