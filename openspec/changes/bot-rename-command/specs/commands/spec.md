@@ -1,11 +1,27 @@
 ## ADDED Requirements
 
 ### Requirement: A person renames their own bots with `/bot rename`
-`/bot rename` SHALL be an `edge` command callable by `owner` and `person` and registered by `aimost commands register`, in three forms: `--all <old prefix> <new prefix>`, which forms a `bot-prefix-rename` request moving every *[bot](../../../../../docs/glossary.md#bot)* of the caller under the old prefix; `<old login> <new login>`, which forms a `bot-rename` request; and `<login> --drop-prefix`, which forms a `bot-rename` request with `drop_prefix`.
-The caller SHALL be the request's *[origin](../../../../../docs/glossary.md#origin)* and its *[bot owner](../../../../../docs/glossary.md#bot-owner)*, both taken from the command callback; no argument names another person, and the *[edge](../../../../../docs/glossary.md#edge)* forms the request with its own code, as for `/bot prefix`.
-A valid call SHALL answer the caller ephemerally that the request is recorded, naming it and every pair the dry run lists; a malformed call, a refused dry run, an origin not allowed for the action by `EDGE_ADMIN_ORIGINS`, and a new prefix the caller does not hold — with the hint `/bot prefix <new>` — SHALL be refused ephemerally with the reason and no *request card*.
-The result SHALL reach the caller as one post of the *edge* account in its direct message with the caller, naming the pairs and the command that moves the local state on a machine with a *[bridge](../../../../../docs/glossary.md#bridge)*.
-`/bot rename` with no arguments SHALL answer the help line, and `/bot rename status` SHALL list the caller's rename requests and their states from the *edge*'s *[journal](../../../../../docs/glossary.md#journal)*. Test: `tests/test_commands.py` (BotRename) — NEW
+`/bot rename` SHALL be an `edge` command callable by `owner` and `person` and registered by `aimost commands register`, in three forms:
+- `--all <old prefix> <new prefix>` forms a `bot-prefix-rename` request moving every *[bot](../../../../../docs/glossary.md#bot)* of the caller under the old prefix;
+- `<old login> <new login>` forms a `bot-rename` request;
+- `<login> --drop-prefix` forms a `bot-rename` request with `drop_prefix`.
+
+**Who.** The caller SHALL be the request's *[origin](../../../../../docs/glossary.md#origin)* and its *[bot owner](../../../../../docs/glossary.md#bot-owner)*, both taken from the command callback.
+No argument names another person; the *[edge](../../../../../docs/glossary.md#edge)* forms the request with its own code, as for `/bot prefix`.
+
+**The answer.** A valid call SHALL answer the caller ephemerally that the request is recorded, naming it and every pair the dry run lists.
+The call SHALL be refused ephemerally, with the reason and no *request card*, when:
+- it is malformed;
+- the dry run refuses it;
+- `EDGE_ADMIN_ORIGINS` does not allow the origin for the action;
+- the caller does not hold the new prefix — with the hint `/bot prefix <new>`.
+
+**The result** SHALL reach the caller as one post of the *edge* account in its direct message with the caller, naming the pairs and the command that moves the local state on a machine with a *[bridge](../../../../../docs/glossary.md#bridge)*.
+
+**Help and status.** `/bot rename` with no arguments SHALL answer the help line.
+`/bot rename status` SHALL list the caller's rename requests and their states from the *edge*'s *[journal](../../../../../docs/glossary.md#journal)*.
+
+Test: `tests/test_commands.py` (BotRename) — NEW
 
 #### Scenario: a person moves their bots to their claimed prefix
 - **WHEN** Ivan, who claimed `ep` and owns @ivan-review and @ivan-deploy, types `/bot rename --all ivan ep`, and a *[confirmer](../../../../../docs/glossary.md#confirmer)* presses ✅ on the *[request card](../../../../../docs/glossary.md#request-card)*
