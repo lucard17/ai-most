@@ -14,7 +14,7 @@ Every string passes ``redact`` before it is written; the reader below is the one
 
 from __future__ import annotations
 
-import fcntl
+from . import oslock
 import json
 import os
 import re
@@ -271,7 +271,7 @@ def _rotate(d: Path, p: Path, cap: int) -> None:
     fd = os.open(str(d / ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            oslock.flock(fd, oslock.LOCK_EX | oslock.LOCK_NB)
         except OSError:
             return                                 # another process is rotating: append and go on
         try:
@@ -285,7 +285,7 @@ def _rotate(d: Path, p: Path, cap: int) -> None:
                     os.replace(one, d / "decisions.jsonl.2")
                 os.replace(p, one)
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            oslock.flock(fd, oslock.LOCK_UN)
     finally:
         os.close(fd)
 
@@ -299,7 +299,7 @@ def _append(line: bytes) -> None:
     d = paths.trace_dir()
     p = d / "decisions.jsonl"
     cap = _cap()
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         size = os.stat(p).st_size
     except FileNotFoundError:

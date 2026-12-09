@@ -15,7 +15,7 @@ here — the owner takes one with ``/bot-token <bot>`` (commands spec); the admi
 from __future__ import annotations
 
 import contextlib
-import fcntl
+from . import oslock
 import io
 import json
 import os
@@ -611,7 +611,7 @@ def _inbox_moves(old: str, new: str, res: Dict[str, str]) -> None:
     held, had_lock = None, lock.exists()
     if had_lock or any((ib / f"{old}.{e}").exists() for e in INBOX_EXT):
         held = open(lock, "a")
-        fcntl.flock(held, fcntl.LOCK_EX)
+        oslock.flock(held, oslock.LOCK_EX)
     try:
         for e in INBOX_EXT:
             res["inbox log" if e == "jsonl" else f"inbox .{e}"] = _move(ib / f"{old}.{e}", ib / f"{new}.{e}", e == "jsonl")
@@ -621,7 +621,7 @@ def _inbox_moves(old: str, new: str, res: Dict[str, str]) -> None:
             mode.unlink()
     finally:
         if held:
-            fcntl.flock(held, fcntl.LOCK_UN)
+            oslock.flock(held, oslock.LOCK_UN)
             held.close()
     res["inbox lock"] = "removed" if had_lock or lock.exists() and held else "not there"
     if lock.exists():
@@ -1221,7 +1221,7 @@ def _batch_lock(old: str):
     paths.private_dir(p.parent)
     fd = os.open(p, os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        oslock.flock(fd, oslock.LOCK_EX | oslock.LOCK_NB)
     except OSError:
         os.close(fd)
         raise Refused(1, f"another run of the prefix rename `{old}` is under way on this machine — wait for it, "

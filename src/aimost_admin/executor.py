@@ -1147,7 +1147,7 @@ class Admin:
             return
         rec.update(fields)
         tmp = self._record_file(uid) + ".tmp"
-        fd = os.open(tmp, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        fd = os.open(tmp, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(rec, f)
         os.replace(tmp, self._record_file(uid))
@@ -1768,7 +1768,7 @@ class Admin:
         try:
             d = os.path.join(self.state, INVITE_HELD)
             os.makedirs(d, exist_ok=True)
-            fd = os.open(os.path.join(d, pid + ".json"), os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            fd = os.open(os.path.join(d, pid + ".json"), os.O_CREAT | os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump({"login": login, "by": user, "at": self.clock(), "password": password}, f)
             return True
@@ -2891,7 +2891,7 @@ class Admin:
                 try:
                     os.makedirs(os.path.join(self.state, HELD), exist_ok=True)
                     d = os.open(os.path.join(self.state, HELD, ctx["post"] + ".json"),
-                                os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                                os.O_CREAT | os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
                     with os.fdopen(d, "w", encoding="utf-8") as fh:
                         json.dump(self.held, fh, ensure_ascii=False)
                     self.journal(action=action, target=ctx["post"], origin=req.get("origin"), result="held",

@@ -28,7 +28,7 @@ State — ``AIMOST_ACTIVITY_DIR`` (``<state>/activity``, 0700): ``<role>.json`` 
 
 from __future__ import annotations
 
-import fcntl
+from . import oslock
 import json
 import os
 import re
@@ -86,7 +86,7 @@ class Locked:
     def __enter__(self) -> "Locked":
         paths.private_dir(activity_dir())
         self.fd = open(str(_path(self.role)) + ".lock", "w")
-        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        oslock.flock(self.fd, oslock.LOCK_EX)
         try:
             self.st = json.loads(_path(self.role).read_text())
         except (OSError, ValueError):

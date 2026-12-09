@@ -36,8 +36,8 @@ and keeps a per-command ledger of what has run — a hand-written mark has no re
 
 from __future__ import annotations
 
-import fcntl
 import math
+from . import oslock
 import json
 import urllib.error
 import os
@@ -343,7 +343,7 @@ def ledger_update(role: str, change: Callable[[Dict[str, List[str]]], None]) -> 
     p = ledger_path(role)
     paths.private_dir(p.parent)
     with open(p.with_name("." + p.name + ".lock"), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        oslock.flock(lock, oslock.LOCK_EX)
         d = ledger_read(role)
         change(d)
         ledger_write(role, d)
@@ -487,7 +487,7 @@ def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[st
     except OSError:
         return "missing"
     with f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+        oslock.flock(f, oslock.LOCK_EX)
         try:
             rec = json.loads(f.read() or "{}")
         except ValueError:
@@ -547,7 +547,7 @@ def withdraw(role: str, cid: str, why: str, now: Optional[float] = None) -> Tupl
         _journal_withdrawal(role, cid, why)
         return "withdrawn", []
     with open(p, "r+", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+        oslock.flock(f, oslock.LOCK_EX)
         try:
             rec = json.loads(f.read() or "{}")
         except ValueError:
@@ -953,7 +953,7 @@ def _pending_dir(role: str) -> Path:
 def _lock(role: str):
     """An exclusive lock on the role's records: a settle reads and writes under it, so one outcome wins."""
     f = open(paths.private_dir(_pending_dir(role)) / ".lock", "a")
-    fcntl.flock(f, fcntl.LOCK_EX)
+    oslock.flock(f, oslock.LOCK_EX)
     return f
 
 

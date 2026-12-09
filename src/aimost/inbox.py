@@ -20,7 +20,7 @@ peer's turn, ``peers``; its ``role`` is its weight, with or without ``via``. Spe
 
 from __future__ import annotations
 
-import fcntl
+from . import oslock
 import glob
 import json
 import os
@@ -97,11 +97,11 @@ class Inbox:
     @contextmanager
     def _locked(self) -> Iterator[None]:
         with open(self._f(".lock"), "a") as lk:
-            fcntl.flock(lk, fcntl.LOCK_EX)
+            oslock.flock(lk, oslock.LOCK_EX)
             try:
                 yield
             finally:
-                fcntl.flock(lk, fcntl.LOCK_UN)
+                oslock.flock(lk, oslock.LOCK_UN)
 
     def _lines(self) -> List[str]:
         try:

@@ -17,7 +17,7 @@ gate over the lines (``_legacy_line``); a file that passes neither is shape ``ne
 
 from __future__ import annotations
 
-import fcntl
+from . import oslock
 import os
 import re
 import tempfile
@@ -457,7 +457,7 @@ def lock(path: PathLike) -> Iterator[None]:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(target) + ".lock", os.O_CREAT | os.O_RDWR, 0o644)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        oslock.flock(fd, oslock.LOCK_EX)
         yield
     finally:
         os.close(fd)   # closing drops the flock

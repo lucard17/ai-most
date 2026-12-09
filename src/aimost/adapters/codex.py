@@ -16,7 +16,7 @@ keeps it through ``codex app-server``) is a live session, not a failed wake: the
 
 from __future__ import annotations
 
-import fcntl
+from .. import oslock
 import json
 import os
 import shutil
@@ -110,7 +110,7 @@ def _read() -> Dict[str, str]:
 def _locked() -> Iterator[None]:
     d = paths.private_dir(map_file().parent)
     with open(d / "codex-sessions.lock", "a") as lf:
-        fcntl.flock(lf, fcntl.LOCK_EX)
+        oslock.flock(lf, oslock.LOCK_EX)
         yield
 
 
