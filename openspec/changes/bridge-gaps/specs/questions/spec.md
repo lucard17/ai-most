@@ -1,16 +1,16 @@
 ## ADDED Requirements
 
 ### Requirement: A reply that waits on someone becomes a tracked wait
-`aimost post --awaiting <who> [--remind <duration>]` SHALL record a wait of the posting role on `<who>` — a login of a [person](../../../../../docs/glossary.md#person) or a bot, or `owner` for the connection [owner](../../../../../docs/glossary.md#owner) — in the post's thread, with the post's last line as its note and a deadline of `--remind`, or `AIMOST_WAIT_REMIND` (2 h) when not given; a deadline under 15 minutes or over 7 days MUST be refused with exit code 2 and nothing posted.
-A post without `--awaiting` whose last non-empty line matches a wait phrase (built-in patterns plus `<config>/wait-patterns`) and mentions exactly one `@login` other than the role's own bot SHALL record the same wait with the default deadline, and the CLI's output SHALL say so with the command that closes it; `--no-wait` SHALL skip it, and a wait phrase with no mention or with several SHALL record nothing and print a hint to `--awaiting`.
+`aimost post --awaiting <who> [--remind <duration>]` SHALL record a wait of the posting role on `<who>` — a login of a *[person](../../../../../docs/glossary.md#person)* or a *[bot](../../../../../docs/glossary.md#bot)*, or `owner` for the connection *[owner](../../../../../docs/glossary.md#owner)* — in the post's thread, with the post's last line as its note and a deadline of `--remind`, or `AIMOST_WAIT_REMIND` (2 h) when not given; a deadline under 15 minutes or over 7 days MUST be refused with exit code 2 and nothing posted.
+A post without `--awaiting` whose last non-empty line matches a wait phrase (built-in patterns plus `<config>/wait-patterns`) and mentions exactly one `@login` other than the role's own *bot* SHALL record the same wait with the default deadline, and the CLI's output SHALL say so with the command that closes it; `--no-wait` SHALL skip it, and a wait phrase with no mention or with several SHALL record nothing and print a hint to `--awaiting`.
 A role SHALL have at most one open wait per thread: a new one replaces it.
-At the deadline the bridge SHALL post one reminder in the thread mentioning the awaited one, with the role, the time the wait began and its note, and put a `wait-due` event into the role's inbox; at twice the deadline it SHALL post one more reminder that also mentions the owner; after that it MUST NOT remind again.
+At the deadline the *[bridge](../../../../../docs/glossary.md#bridge)* SHALL post one reminder in the thread mentioning the awaited one, with the role, the time the wait began and its note, and put a `wait-due` event into the role's inbox; at twice the deadline it SHALL post one more reminder that also mentions the *owner*; after that it MUST NOT remind again.
 The wait SHALL close on the awaited one's post in the thread after the wait began, on `aimost post --wait-done <id|thread>`, or on a new wait in the same thread; a closed wait MUST NOT remind.
 `aimost post --open-waits` SHALL list the role's open waits with their deadlines. Test: `tests/test_waits.py`, `tests/test_post.py` (Waits) — NEW
 
 #### Scenario: a wait with a reminder
 - **WHEN** role review posts in thread `t1` the reply whose last line is "Waiting for @ann to confirm the column names", with `--awaiting ann --remind 1h` at 10:00, and ann does not post in `t1`
-- **THEN** at 11:00 `t1` gets "⏰ @ann — review is waiting on you since 10:00: Waiting for @ann to confirm the column names", and review's inbox gets `wait-due`; at 12:00 one more reminder mentioning the owner too; none after that
+- **THEN** at 11:00 `t1` gets "⏰ @ann — review is waiting on you since 10:00: Waiting for @ann to confirm the column names", and review's inbox gets `wait-due`; at 12:00 one more reminder mentioning the *owner* too; none after that
 Test: `tests/test_waits.py` (Remind.test_deadline_then_twice_then_silence) — NEW
 
 #### Scenario: the phrase records the wait by itself
