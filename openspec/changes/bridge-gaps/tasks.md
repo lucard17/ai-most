@@ -21,13 +21,13 @@ Verify: `AIMOST_IT=0 python3 -m unittest tests.test_hooks tests.test_activity te
 
 ## 3. Tracked waits (red first)
 
-- [ ] Write the failing tests first: `tests/test_post.py` (Waits: flag records, phrase records a wait, two mentions only hint, deadline bounds, `--no-wait`, `--wait-done`, `--open-waits`), `tests/test_waits.py` (Remind: deadline then twice then silence; Close: awaited post closes, new wait replaces; the `wait-due` event).
+- [ ] Write the failing tests first: `tests/test_post.py` (Waits: flag records, phrase records a wait, two mentions only hint, `--remind` bounds, `--no-wait`, `--wait-done`, `--open-waits`), `tests/test_waits.py` (Remind: the schedule grows, the owner from the third, silence after the maximum age; Close: awaited post closes, new wait replaces; the `wait-due` event).
 - [ ] A new `src/aimost/waits.py`: the store `<state>/waits/<role>.jsonl`, record, replace per thread, close, list, due.
 - [ ] `cli_post`/`post`: `--awaiting`, `--remind`, `--no-wait`, `--wait-done`, `--open-waits`; the wait phrase on the last non-empty line, built-in patterns plus `<config>/wait-patterns`; exit code 2 out of bounds.
 - [ ] `link`: a tick hook for the reminders and the `wait-due` event; the awaited one's post in the thread closes the wait.
 - [ ] `waiting`: a wait on the owner is a line in the section "Waits" of "Waiting for you", gone when the wait closes.
 
-Verify: `AIMOST_IT=0 python3 -m unittest tests.test_waits tests.test_post tests.test_link -v` — the check must catch: a wait recorded from a phrase with two mentions or the role's own bot, a deadline out of bounds that posts, a third reminder, a reminder after the awaited one posted or after `--wait-done`, two open waits in one thread, and a reminder without the `wait-due` event.
+Verify: `AIMOST_IT=0 python3 -m unittest tests.test_waits tests.test_post tests.test_link -v` — the check must catch: a wait recorded from a phrase with two mentions or the role's own bot, a `--remind` out of bounds that posts, a reminder off the schedule or after the maximum age, the owner mentioned before the third, a reminder after the awaited one posted or after `--wait-done`, two open waits in one thread, and a reminder without the `wait-due` event.
 
 ## 4. Told failures (red first)
 
