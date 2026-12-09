@@ -13,7 +13,7 @@ A move to a prefix the caller has not claimed is refused with the hint `/bot pre
 
 Every other *[admin action](../../../docs/glossary.md#admin-action)* is pressed by a *[confirmer](../../../docs/glossary.md#confirmer)* on the *[request card](../../../docs/glossary.md#request-card)* in the log channel; the rename alone was pressed by the *bot owner*, because the only asker was the *[owner](../../../docs/glossary.md#owner)*'s own *bot*.
 A person cannot see the log channel, and the maintainer settled it on 09.12: such actions are approved by admins, and the person's command is their consent.
-`EDGE_ADMIN_BOT_PRESS=confirmer` (the default) makes a rename, a prefix rename and their rollbacks pressed by a *confirmer*, whatever way the request came; `owner` keeps the old rule.
+`EDGE_ADMIN_BOT_PRESS=confirmer` (the default) makes a rename, a prefix rename, `bot-delete`, `bot-enable` and their rollbacks pressed by a *confirmer*, whatever way the request came; `owner` keeps the old rule (the maintainer extended it to retiring and enabling on 09.12).
 A *bot owner* who is a *confirmer* presses once.
 
 ### D3. Where the answers go

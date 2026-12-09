@@ -122,14 +122,14 @@ Test: `tests/test_admin.py` (BotPrefixRename.test_rollback, BotPrefixRename.test
 `bot-delete` SHALL retire the asker's own *bot* as the server itself deletes *bots* — `POST /bots/{id}/disable` (Mattermost 12 has no delete endpoint over REST): the *bot*'s live tokens SHALL be revoked before disabling and re-checked, since the server leaves them active and they would work again after an enable.
 The account and its posts SHALL stay.
 A rollback SHALL enable the *bot* back within 24 h but MUST NOT bring the tokens back — the *bot owner* takes a new one with `/bot-token`; the confirmation post and the rollback post SHALL say so.
-The press of `bot-delete`, of `bot-enable` and of their rollbacks SHALL count by `EDGE_ADMIN_BOT_PRESS`, as the press of a rename does: by a *[confirmer](../../../../../docs/glossary.md#confirmer)* by default, the asker's request being the *bot owner*'s consent; only by the *bot owner* with `owner`.
+The press of `bot-delete`, of `bot-enable` and of their rollbacks SHALL count by `EDGE_ADMIN_BOT_PRESS`, as the press of a rename does: by a *[confirmer](../../../../../docs/glossary.md#confirmer)* by default, the asker's request being the *bot owner*'s consent; only by the *bot owner* with `owner`. Test: `tests/test_admin.py` (BotDelete.test_the_press_follows_the_setting, BotEnable.test_the_press_follows_the_setting) — NEW
 
 #### Scenario: retire and roll back
 - **WHEN** a request retires ann's *bot* with two live tokens, a *confirmer* presses, and later the *owner* asks for a rollback
 - **THEN** the dry run lists the *bot*, "Live tokens: 2 — revoked", the press revokes both and disables the *bot* (`include_deleted` shows `delete_at`), the posts of the *bot* are untouched; the rollback enables the *bot*, the tokens stay revoked and the post says the *owner* takes a new one with `/bot-token`
-NEW. Test: `tests/test_admin.py` (BotDelete.test_retire_and_rollback)
+Test: `tests/test_admin.py` (BotDelete.test_retire_and_rollback) — NEW
 
 #### Scenario: a retired bot is not retired twice
 - **WHEN** a request retires a *bot* that is already disabled
 - **THEN** "already retired", no buttons
-NEW. Test: `tests/test_admin.py` (BotDelete.test_already_retired)
+Test: `tests/test_admin.py` (BotDelete.test_already_retired) — NEW
