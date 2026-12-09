@@ -58,6 +58,11 @@ class IsolatedTest(unittest.TestCase):
                 os.environ[k] = v
         self._tmp.cleanup()
 
+    def assertMode(self, st: os.stat_result, mode: int, msg: str = None) -> None:
+        """POSIX permission bits of a stat result; Windows has none to check (ACLs, not modes)."""
+        if os.name != "nt":
+            self.assertEqual(st.st_mode & 0o777, mode, msg)
+
     def shadow_claude(self, source: str) -> dict:
         """A ``claude`` adapter of the owner's own in the adapters directory (discovery prefers it to the bundled one):
         the dispatcher asks it and no ``claude`` program. Returns the env for a subprocess too."""

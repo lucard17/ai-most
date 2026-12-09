@@ -119,7 +119,7 @@ class AdminChain(Chain):
         # the bot is real, owned by the asker, and its token answers
         tokf = self.tmp / "config" / "bots" / "itworld" / role
         tok = tokf.read_text().strip()
-        self.assertEqual(oct(tokf.stat().st_mode)[-3:], "600")
+        self.assertMode(tokf.stat(), 0o600)
         me = mattermost.api(self.conn, "GET", "/users/me", token=tok)
         self.assertEqual(me["username"], bot)
         self.assertIn(role, (self.tmp / "config" / "connections" / "itworld.env").read_text(), "SESSIONS admits it")

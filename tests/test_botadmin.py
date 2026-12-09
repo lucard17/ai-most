@@ -106,8 +106,8 @@ class Real(IsolatedTest):
         tp = self.tmp / "config" / "bots" / "it" / "scout"
         tok = tp.read_text()
         self.assertNotIn(tok, r.stdout + r.stderr)
-        self.assertEqual(stat.S_IMODE(tp.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(tp.parent.stat().st_mode), 0o700)
+        self.assertMode(tp.stat(), 0o600)
+        self.assertMode(tp.parent.stat(), 0o700)
         self.assertIn("SESSIONS=x,scout", self.env_file.read_text())
         u = self.owner("GET", f"/users/username/{name}")
         self.assertEqual(self.owner("GET", f"/bots/{u['id']}")["description"], "finds things")
@@ -189,7 +189,7 @@ class Real(IsolatedTest):
         self.assertEqual(e.exception.code, 404)
         self.assertFalse((bots / "scout").exists(), "the token file moved with the role")
         self.assertEqual((bots / "finder").read_text().strip(), tok)
-        self.assertEqual(stat.S_IMODE((bots / "finder").stat().st_mode), 0o600)
+        self.assertMode((bots / "finder").stat(), 0o600)
         sessions = self.env_file.read_text().split("SESSIONS=")[1].split("\n")[0].split(",")
         self.assertIn("finder", sessions)
         self.assertNotIn("scout", sessions)
@@ -1078,7 +1078,7 @@ class RenameLocal(RenameBase):
                          {"probe:ai-delegate": ["x", "t"], "probe:review": ["y", "u"]})
         self.assertEqual(json.loads(self.at("activity/waiting.json").read_text()),
                          {"sess-1": {"since": 1}, "probe:review": {"since": 2}})
-        self.assertEqual(stat.S_IMODE(botadmin.token_path(self.conn, "ai-delegate").stat().st_mode), 0o600)
+        self.assertMode(botadmin.token_path(self.conn, "ai-delegate").stat(), 0o600)
         self.assertIn("inbox log: moved", out)
         self.assertIn("activity: moved", out)
 

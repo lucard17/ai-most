@@ -51,8 +51,8 @@ class Record(IsolatedTest):
 
     def test_files_are_private(self):
         trace.record("routed", src="link", role="a")
-        self.assertEqual(stat.S_IMODE(os.stat(paths.trace_dir()).st_mode), 0o700)
-        self.assertEqual(stat.S_IMODE(os.stat(log_path()).st_mode), 0o600)
+        self.assertMode(os.stat(paths.trace_dir()), 0o700)
+        self.assertMode(os.stat(log_path()), 0o600)
 
     def test_trace_dir_follows_the_env(self):
         self.assertEqual(paths.trace_dir(), paths.state_dir() / "trace")
@@ -298,7 +298,7 @@ class Rotation(IsolatedTest):
         self.assertEqual(posts, sorted(posts), "oldest first across the files")
         self.assertEqual(posts, [f"{i:026d}" for i in range(int(posts[0]), 120)], "no hole in the kept tail")
         self.assertLess(len(posts), 120, "the oldest are gone")
-        self.assertEqual(stat.S_IMODE(os.stat(paths.trace_dir() / "decisions.jsonl.1").st_mode), 0o600)
+        self.assertMode(os.stat(paths.trace_dir() / "decisions.jsonl.1"), 0o600)
 
     def test_a_writer_that_cannot_take_the_lock_appends_and_goes_on(self):
         from aimost import oslock as fcntl

@@ -519,7 +519,7 @@ class Start(IsolatedTest):
         self.addCleanup(os.environ.pop, "CLAUDE_CODE_OAUTH_TOKEN", None)
         p = wakecourier.start()
         f = wakecourier.settings_path()
-        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
+        self.assertMode(f.stat(), 0o600)
         self.assertEqual(f.parent, Path(os.environ["AIMOST_STATE_DIR"]) / "wake")
         raw = f.read_text()
         self.assertNotIn("real-", raw)

@@ -43,8 +43,8 @@ class InboxBasics(IsolatedTest):
     def test_files_are_private(self):
         inbox.Inbox("harness").put("x")
         d = paths.inbox_dir()
-        self.assertEqual(os.stat(d).st_mode & 0o777, 0o700)
-        self.assertEqual(os.stat(d / "harness.jsonl").st_mode & 0o777, 0o600)
+        self.assertMode(os.stat(d), 0o700)
+        self.assertMode(os.stat(d / "harness.jsonl"), 0o600)
 
     def test_event_fields(self):
         e = inbox.Inbox("r").put("hi", sender="u", via="work", role="owner", channel="c1", thread="t1", post="p1")

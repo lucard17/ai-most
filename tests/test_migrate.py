@@ -76,8 +76,8 @@ class Migrate(IsolatedTest):
         for rel in ("marks/deployer.chat", "link/work.snooze.json", "asks/deployer.jsonl"):
             self.assertTrue((st / rel).is_file(), rel)
         tok = self.tmp / "config" / "bots" / "work" / "deployer"
-        self.assertEqual(stat.S_IMODE(tok.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(tok.parent.stat().st_mode), 0o700)
+        self.assertMode(tok.stat(), 0o600)
+        self.assertMode(tok.parent.stat(), 0o700)
 
     def test_existing_files_kept(self):
         (self.tmp / "config").mkdir()
