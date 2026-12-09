@@ -9,7 +9,7 @@ The request SHALL be formed by the asking role's *bot* or by `/bot rename` (comm
 Ownership and *[origin](../../../../../docs/glossary.md#origin)* SHALL follow `bot-delete`:
 - "own" is checked against the server and never taken from the request;
 - an origin `*` acts only on the asker's own *bot*;
-- a person named in the list may also rename a *bot* of the *edge* *[owner](../../../../../docs/glossary.md#owner)*.
+- a person named for this action in `EDGE_ADMIN_ORIGINS` by name, not through `*`, may also rename a *bot* of the *[edge owner](../../../../../docs/glossary.md#edge-owner)* (`EDGE_OWNER`).
 
 **The press** SHALL count by `EDGE_ADMIN_BOT_PRESS`:
 - `confirmer` (the default) — a *[confirmer](../../../../../docs/glossary.md#confirmer)* presses, as for every other action; the asker's request is the *bot owner*'s consent;
@@ -78,7 +78,7 @@ Test: `tests/test_admin.py` (BotRename.test_refusals)
 Test: `tests/test_admin_it.py` (BotRename.test_rename_on_a_real_server)
 
 #### Scenario: roll back
-- **WHEN** the *owner* asks for a rollback of the rename within 24 h
+- **WHEN** the *bot owner* asks for a rollback of the rename within 24 h
 - **THEN** the *bot* answers its old login again; when the old login was taken meanwhile, the rollback is refused naming its holder and nothing is patched
 Test: `tests/test_admin.py` (BotRename.test_rollback, BotRename.test_rollback_name_taken, BotRename.test_the_rollback_press_follows_the_setting)
 
@@ -98,7 +98,7 @@ Test: `tests/test_admin.py` (BotRename.test_drop_prefix_refusals)
 Test: `tests/test_admin.py` (BotRename.test_drop_last_bot_frees_the_claim)
 
 #### Scenario: roll back a drop
-- **WHEN** the *owner* asks for a rollback of a drop within 24 h
+- **WHEN** the *bot owner* asks for a rollback of a drop within 24 h
 - **THEN** the *bot* answers its prefixed login again and the post names the *bridge* restart
 Test: `tests/test_admin.py` (BotRename.test_drop_prefix_rollback)
 
@@ -120,7 +120,7 @@ Test: `tests/test_admin.py` (BotRename.test_any_free_name_follows_the_setting) �
 ### Requirement: A prefix rename moves all of an owner's bots by one press
 `bot-prefix-rename` SHALL take `{"owner", "prefix", "new_prefix"}` and rename every *bot* of the batch from `<prefix>-<rest>` to `<new_prefix>-<rest>`, by the patch and the read-back of `bot-rename`.
 
-**Who.** The target's `owner` — the *bot owner* of the batch — SHALL be the asker, or the *edge* *owner* for a person named in the list.
+**Who.** The target's `owner` — the *bot owner* of the batch — SHALL be the asker, or the *edge owner* for a person named for this action in `EDGE_ADMIN_ORIGINS` by name.
 The press SHALL count as for `bot-rename`, by `EDGE_ADMIN_BOT_PRESS`: by a *confirmer* by default, only by that person with `owner`.
 
 **The batch.** The *edge* SHALL derive the batch from the server and never take it from the request.
@@ -157,7 +157,7 @@ There is no hold period, and nothing SHALL be written for it; a later claim of i
 
 **The rollback.** A rollback within 24 h, once, SHALL rename every renamed pair back, in the reverse order.
 It SHALL be refused as a whole, writing nothing, when any old login is held by anyone by then.
-The rollback post SHALL name `aimost bot rename --all <new_prefix> <prefix> --local --apply` for the *owner*'s local state.
+The rollback post SHALL name `aimost bot rename --all <new_prefix> <prefix> --local --apply` for the *bot owner*'s local state.
 The rollback's press SHALL count as the batch's press does.
 
 Test: `tests/test_admin.py` (BotPrefixRename), `tests/test_admin_it.py` (BotPrefixRename, on the disposable Mattermost)
@@ -206,8 +206,8 @@ The press of `bot-delete`, of `bot-enable` and of their rollbacks SHALL count by
 Test: `tests/test_admin.py` (BotDelete.test_the_press_follows_the_setting, BotEnable.test_the_press_follows_the_setting) — NEW
 
 #### Scenario: retire and roll back
-- **WHEN** a request retires ann's *bot* with two live tokens, a *confirmer* presses, and later the *owner* asks for a rollback
-- **THEN** the dry run lists the *bot*, "Live tokens: 2 — revoked", the press revokes both and disables the *bot* (`include_deleted` shows `delete_at`), the posts of the *bot* are untouched; the rollback enables the *bot*, the tokens stay revoked and the post says the *owner* takes a new one with `/bot-token`
+- **WHEN** a request retires ann's *bot* with two live tokens, a *confirmer* presses, and later the *bot owner* asks for a rollback
+- **THEN** the dry run lists the *bot*, "Live tokens: 2 — revoked", the press revokes both and disables the *bot* (`include_deleted` shows `delete_at`), the posts of the *bot* are untouched; the rollback enables the *bot*, the tokens stay revoked and the post says the *bot owner* takes a new one with `/bot-token`
 Test: `tests/test_admin.py` (BotDelete.test_retire_and_rollback) — NEW
 
 #### Scenario: a retired bot is not retired twice
