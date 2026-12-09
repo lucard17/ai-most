@@ -29,7 +29,8 @@ The registry (``paths.wake_list()``, TOML; the old line format is still read) is
 fields this bridge does not know is not woken and the owner is told. When an adapter's ``live`` does not answer, that
 harness's roles are left alone for the pass (never resumed blind) while ``cmd`` and other-adapter wakes go on.
 
-A session is woken at most once per AIMOST_WAKE_MIN_S (120 s) and only for inbox lines that arrived since the last wake —
+A session is woken at most once per AIMOST_WAKE_MIN_S (120 s) unless it has read its inbox since the last wake, and only for
+inbox lines that arrived since the last wake —
 except a closed session of a harness that reports its end, with unread events, that was last woken by a message (it ended
 meanwhile): it is resumed, a repeated resume at most every AIMOST_RESUME_RETRY_S (900 s); a fire-and-forget role is
 re-fired only per batch of new events. A session in CLI mode is woken only for an unread local peer message and only when it is live and idle (never launched). A wake that failed to launch is retried on
@@ -971,6 +972,18 @@ def _peer_lines(box: inbox.Inbox) -> List[int]:
             if e.get("kind", "message") == "message" and not e.get("via") and not e.get("held")]
 
 
+def _floor(box: inbox.Inbox, last: int, now: int) -> bool:
+    """The wake floor holds: less than AIMOST_WAKE_MIN_S since the last wake, and the session has not read its inbox since
+    that wake. The floor keeps an unread nudge from being repeated; a session that read the wake and went idle is woken
+    for the next event at once — the owner waits for an answer, not for a timer."""
+    if now - last >= _env_f("AIMOST_WAKE_MIN_S", 120):
+        return False
+    try:
+        return int(box._f(".cursor").stat().st_mtime) <= last   # a read in the wake's own second is not after it
+    except OSError:
+        return True
+
+
 def _cli_peer_wake(box: inbox.Inbox, peers: List[int], ask, source: str = "") -> None:
     """A `cli` session with unread local peer events: woken only when it is live and idle — never launched, resumed or
     reported as an orphan (a hand-started session that is closed is normal). ``ask(prev, now)`` is the role's adapter's
@@ -979,7 +992,7 @@ def _cli_peer_wake(box: inbox.Inbox, peers: List[int], ask, source: str = "") ->
     w = _read(box.dir / f"{name}.woke")
     prev, last = (int(w[0]) if w else 0), (int(w[1]) if len(w) > 1 else 0)
     now = int(time.time())
-    if now - last < _env_f("AIMOST_WAKE_MIN_S", 120) or max(peers) <= prev:
+    if _floor(box, last, now) or max(peers) <= prev:
         return
     st, mod, aname = ask(prev, now)
     if st == "silent":
@@ -1023,7 +1036,7 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
     prev, last, wmode = (int(w[0]) if w else 0), (int(w[1]) if len(w) > 1 else 0), (w[2] if len(w) > 2 else "")
     now = int(time.time())
     woke = box.dir / f"{name}.woke"
-    if now - last < _env_f("AIMOST_WAKE_MIN_S", 120):
+    if _floor(box, last, now):
         return
     cmd = entry.get("argv")   # a black-box entry: its own command, no liveness, no adapter
     registered = bool(entry.get("listed"))   # an adapter entry of the registry

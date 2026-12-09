@@ -572,6 +572,25 @@ class Wake(DispatchTest):
         self.once()
         self.assertEqual(self.n("-p --model"), 1)
 
+    def test_a_session_that_read_the_last_wake_is_woken_again_at_once(self):
+        """The floor holds an unread nudge back; an idle session that read its inbox gets the owner's next post at once."""
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
+        self.once()
+        self.assertEqual(self.n("-p --model"), 1)
+        self.clear_calls()
+        self.box.unread(ack=True)                      # the session read the wake, a moment later
+        later = time.time() + 2
+        os.utime(self.box._f(".cursor"), (later, later))
+        self.box.put("two")
+        self.once(AIMOST_WAKE_MIN_S="120")
+        self.assertEqual(self.n("-p --model"), 1, "read since the last wake: no floor")
+        self.clear_calls()
+        earlier = time.time() - 5                      # its last read was before this wake
+        os.utime(self.box._f(".cursor"), (earlier, earlier))
+        self.box.put("three")                          # and the wake is not read
+        self.once(AIMOST_WAKE_MIN_S="120")
+        self.assertEqual(self.calls(), "", "an unread wake keeps the floor")
+
     def test_ended_after_message_is_resumed_with_retry_window(self):
         self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
         self.once()
