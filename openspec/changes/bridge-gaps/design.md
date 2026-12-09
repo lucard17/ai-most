@@ -51,7 +51,7 @@ The class is one of a closed list: `usage-limit`, `rate-limit`, `auth`, `context
 A wake is a launch in the background (`claude --bg`, or the *adapter*'s own command), so the launch tells only what fails before the turn starts: the class comes from the launch's exit code (124 `timeout`, 127 `not-found`), the *adapter*'s own classification where it offers one (`adapter` for a wake it could not build), then built-in patterns over the last `AIMOST_WAKE_STDERR_LINES` (20) lines of the launch's stderr kept next to the log (`auth`, `rate-limit`); a launch whose turn read nothing is `not-read` by the cursor verdict the dispatcher already keeps; anything else is `unknown`.
 What kills the turn inside the session — a usage limit, a full context — the launch never sees: the session's own turn-failure hook tells it (below) and names the class the harness reports.
 The retry statement is what the dispatcher will do: `rate-limit`, `timeout`, `not-read` and `unknown` — the time of the next attempt by the existing rules; `usage-limit`, `auth`, `context-full`, `not-found` and `adapter` — "no retry until <the fix>": the dispatcher parks that kind for the role until a new event arrives, the role's wake entry changes, `AIMOST_WAKE_PARK_S` (3600 s) pass, or a reset time the harness named passes.
-Rejected: retrying every class and saying so — launches that cannot succeed, and a line that tells the person nothing.
+Rejected: retrying every class and saying so — launches that cannot succeed, and a line that tells the person nothing (the maintainer chose the park, 09.12).
 The line goes into the thread of the newest unread event that has a post, from the role's *[bot](../../../docs/glossary.md#bot)*, or into the *owner*'s direct message through the relay when the role has no *bot*; one line per role and thread per episode, edited by later failures (attempts, next time) and closed by "✅ <role> woke at HH:MM".
 No stderr text reaches the chat; the log keeps it.
 A turn that ends on an error is told the same way when the harness reports it — for Claude Code the `StopFailure` hook, whose name and input fields the first task of its group probes — for a chat turn and for a turn a wake started (the activity file and the wake record name the thread), never for a turn the *owner* typed in the terminal; the retry statement then says whether unread events remain for the dispatcher to wake the role again.
@@ -89,7 +89,6 @@ The groups are independent of each other; each probe sits in the group that need
 
 ## Open questions for the maintainer
 
-- Q1. Should parked failure classes stop retries (D5), or should every class keep today's retries and only the line change?
-- Q2. Should the failure line carry one masked stderr line, as agent-harness does, or the class only?
-- Q3. Should the resume line carry the *owner*'s wake flags (`AIMOST_WAKE_ARGS`, a provider's settings) without bypass flags, so the terminal resumes on the same provider?
-- Q4. Should owned channels be able to show the resume line at all (`RESUME_HEADER=channels`), or only the *owner*'s direct messages?
+- Q1. Should the failure line carry one masked stderr line, as agent-harness does, or the class only?
+- Q2. Should the resume line carry the *owner*'s wake flags (`AIMOST_WAKE_ARGS`, a provider's settings) without bypass flags, so the terminal resumes on the same provider?
+- Q3. Should owned channels be able to show the resume line at all (`RESUME_HEADER=channels`), or only the *owner*'s direct messages?
