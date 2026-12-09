@@ -1,0 +1,77 @@
+"""Starting programs on Windows the way POSIX does.
+
+On POSIX a program is any executable file: a binary or a script with a ``#!`` line. Windows starts only ``.exe`` (and,
+through ``cmd``, ``.cmd``/``.bat``), and finds ``claude.cmd`` for ``claude`` only through ``PATHEXT``. ``install()`` —
+called once at import of the package, on Windows only — makes every ``subprocess`` launch of the bridge resolve its
+program the POSIX way: a name or path is looked up with ``PATHEXT``; a script with a ``#!`` line runs under Git Bash
+(``AIMOST_BASH``, else the ``bash.exe`` of the Git for Windows on ``PATH``, else its default install). Never the
+``bash.exe`` of ``System32``: that one is WSL, another machine. On POSIX nothing changes.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from typing import List, Optional
+
+_WIN_EXT = (".exe", ".com", ".cmd", ".bat")
+_bash: Optional[str] = None
+
+
+def bash() -> Optional[str]:
+    """Git Bash's ``bash.exe``, None when there is none."""
+    global _bash
+    if _bash:
+        return _bash
+    cands = [os.environ.get("AIMOST_BASH")]
+    git = shutil.which("git")
+    if git:   # …\Git\cmd\git.exe → …\Git\bin\bash.exe
+        cands.append(os.path.join(os.path.dirname(os.path.dirname(git)), "bin", "bash.exe"))
+    cands += [os.path.join(os.environ.get(v) or "", "Git", "bin", "bash.exe") for v in ("ProgramW6432", "ProgramFiles")]
+    for c in cands:
+        if c and os.path.isfile(c) and "system32" not in c.lower():
+            _bash = c
+            return c
+    return None
+
+
+def _is_script(path: str) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(2) == b"#!"
+    except OSError:
+        return False
+
+
+def resolve(argv: List[str]) -> List[str]:
+    """The argv Windows can start for a POSIX-style one; unchanged when it is not a program we can place."""
+    if not argv or not isinstance(argv[0], (str, os.PathLike)):
+        return argv
+    prog = os.fspath(argv[0])
+    if prog.lower().endswith(_WIN_EXT):
+        return argv
+    found = shutil.which(prog) or (prog if os.path.isfile(prog) else None)
+    if not found:
+        return argv
+    if found.lower().endswith(_WIN_EXT):
+        return [found, *argv[1:]]
+    if _is_script(found):
+        b = bash()
+        if b:
+            return [b, found, *argv[1:]]
+    return argv
+
+
+def install() -> None:
+    """Route every ``subprocess.Popen`` (``run`` and friends use it) through ``resolve``. Windows only; idempotent."""
+    if os.name != "nt" or getattr(subprocess.Popen, "_aimost_winexec", False):
+        return
+    orig = subprocess.Popen.__init__
+
+    def init(self, args, *a, **kw):
+        if not kw.get("shell") and isinstance(args, (list, tuple)):
+            args = resolve(list(args))
+        orig(self, args, *a, **kw)
+
+    subprocess.Popen.__init__ = init
+    subprocess.Popen._aimost_winexec = True

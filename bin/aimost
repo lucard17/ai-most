@@ -9,4 +9,5 @@ case "$root" in
     newest=$(for d in "$(dirname "$root")"/*/src/aimost; do [ -d "$d" ] && echo "${d%/src/aimost}"; done | sort -V 2>/dev/null | tail -1)
     [ -n "$newest" ] && root=$newest ;;
 esac
-PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec "${AIMOST_PYTHON:-python3}" -m aimost "$@"
+# UTF-8 on every OS: on Windows a pipe would otherwise carry the code page (cp1251), and Claude Code reads UTF-8
+PYTHONUTF8=1 PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec "${AIMOST_PYTHON:-python3}" -m aimost "$@"

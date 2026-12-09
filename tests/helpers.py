@@ -19,7 +19,7 @@ SRC = str(Path(__file__).resolve().parent.parent / "src")
 if SRC not in sys.path:
     sys.path.insert(0, SRC)
 
-ENV_KEYS = ("HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "AIMOST_CONFIG_DIR", "AIMOST_STATE_DIR", "AIMOST_INBOX_DIR",
+ENV_KEYS = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "AIMOST_CONFIG_DIR", "AIMOST_STATE_DIR", "AIMOST_INBOX_DIR",
             "AIMOST_MARKS_DIR", "AIMOST_LINK_STATE_DIR", "AIMOST_WAKE_LIST", "AIMOST_ROLE", "AIMOST_URGENT_KINDS",
             "AIMOST_EVENT_MAX", "AIMOST_PLUGINS", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR",
             "AIMOST_CLAUDE_HOME", "AIMOST_CLAUDE_SETTINGS", "AIMOST_UNIT_DIR", "AIMOST_LAUNCHD_DIR",
@@ -37,6 +37,7 @@ class IsolatedTest(unittest.TestCase):
         for k in ENV_KEYS:
             os.environ.pop(k, None)
         os.environ["HOME"] = str(self.tmp / "home")
+        os.environ["USERPROFILE"] = os.environ["HOME"]   # Windows: expanduser("~") reads USERPROFILE, never HOME
         os.environ["AIMOST_STATE_DIR"] = str(self.tmp / "state")
         os.environ["AIMOST_CONFIG_DIR"] = str(self.tmp / "config")
         os.environ["AIMOST_CODEX_BIN"] = str(self.tmp / "no-codex")   # the machine's own Codex is not this test's
@@ -76,5 +77,6 @@ class IsolatedTest(unittest.TestCase):
         return {"AIMOST_CLAUDE_BIN": str(fake)}
 
     def aimost(self, *args: str, env: dict = None, input: str = None) -> subprocess.CompletedProcess:
-        e = dict(os.environ, PYTHONPATH=SRC, **(env or {}))
-        return subprocess.run([sys.executable, "-m", "aimost", *args], capture_output=True, text=True, env=e, input=input)
+        e = dict(os.environ, PYTHONPATH=SRC, PYTHONUTF8="1", **(env or {}))
+        return subprocess.run([sys.executable, "-m", "aimost", *args], capture_output=True, text=True, encoding="utf-8",
+                              env=e, input=input)

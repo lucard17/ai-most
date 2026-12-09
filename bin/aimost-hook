@@ -14,4 +14,5 @@ esac
 command -v "${AIMOST_PYTHON:-python3}" >/dev/null 2>&1 || exit 0
 root=$(cd "$(dirname "$0")/.." && pwd)
 if [ "$1" = gitlab ]; then set -- gitlab hook; else set -- hook "$@"; fi
-PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec "${AIMOST_PYTHON:-python3}" -m aimost "$@"
+# UTF-8 on every OS: on Windows a pipe would otherwise carry the code page (cp1251), and Claude Code reads UTF-8
+PYTHONUTF8=1 PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec "${AIMOST_PYTHON:-python3}" -m aimost "$@"
