@@ -35,10 +35,11 @@ Verify: `AIMOST_IT=0 python3 -m unittest tests.test_waits tests.test_post tests.
 - [ ] Write the failing tests first: `tests/test_dispatch.py` (FailureLine: not-read is told and closed, permanent class parks the kind, adapter class, a failed post does not stop the pass), `tests/test_hooks.py` (TurnFailure: usage limit in a woken turn, terminal turn is not told).
 - [ ] The launch classifier: exit code, the adapter's classification, built-in patterns over the last `AIMOST_WAKE_STDERR_LINES` (20) lines of the launch's stderr kept next to the log, the cursor verdict (`not-read`), else `unknown`.
 - [ ] The line: the thread of the newest unread event with a post, from the role's bot or through the relay; one per role and thread per episode, edited on later failures, closed on success; the episode state next to `wake-failures.json`.
+- [ ] `AIMOST_FAILURE_DETAIL=class|line|dm` (default `class`): the masker of tokens and paths for `line` and `dm`.
 - [ ] The park of `usage-limit`, `auth`, `context-full`, `not-found` and `adapter` until a new event, a changed entry, `AIMOST_WAKE_PARK_S` or the named reset.
 - [ ] The turn-failure hook body: a chat turn or a woken one, never a terminal turn; the thread from the activity file or the wake record; the retry statement from the unread count.
 
-Verify: `AIMOST_IT=0 python3 -m unittest tests.test_dispatch tests.test_hooks -v` — the check must catch: stderr text in a posted line, a second line in the same thread for one episode, a line not closed by the success, a parked kind attempted before its release, a transient class parked, a terminal turn told in the chat, and a failed post that stops the dispatcher.
+Verify: `AIMOST_IT=0 python3 -m unittest tests.test_dispatch tests.test_hooks -v` — the check must catch: stderr text in a posted line under the default `class`, an unmasked token under `line` or `dm`, error text in the thread under `dm`, a second line in the same thread for one episode, a line not closed by the success, a parked kind attempted before its release, a transient class parked, a terminal turn told in the chat, and a failed post that stops the dispatcher.
 
 ## 5. The resume line (red first)
 

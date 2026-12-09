@@ -33,7 +33,7 @@ When a wake of a role fails, the dispatcher SHALL post one line from the role's 
 The class SHALL be one of `usage-limit`, `rate-limit`, `auth`, `context-full`, `not-found`, `timeout`, `not-read`, `adapter`, `unknown`.
 For `rate-limit`, `timeout`, `not-read` and `unknown` the line SHALL name the time of the next attempt by the dispatcher's rules; for `usage-limit`, `auth`, `context-full`, `not-found` and `adapter` it SHALL say "no retry until" the fix, and the dispatcher MUST NOT attempt that kind of wake for the role again until a new event arrives, the role's wake entry changes, `AIMOST_WAKE_PARK_S` (3600 s) pass, or a reset time the harness named passes.
 Further failures of the same episode SHALL edit that line (attempts, next attempt), and the first success SHALL close it with "✅ <role> woke at HH:MM"; one line per role and thread per episode.
-The line MUST NOT carry the harness's error text; the log keeps it.
+What the line says of the error SHALL follow `AIMOST_FAILURE_DETAIL`: `class` (the default) — the class only, the harness's error text stays in the log; `line` — one line of the error text added, tokens and paths masked; `dm` — the class in the thread, and the masked line in the *owner*'s direct message with the role's *bot*.
 Failing to post the line MUST NOT stop the dispatcher; the *owner*'s streak alert ("A streak of the same wake failure alerts the *owner* once") is unchanged. Test: `tests/test_dispatch.py` (FailureLine) — NEW
 
 #### Scenario: the provider's rate limit
@@ -53,7 +53,7 @@ Test: `tests/test_dispatch.py` (FailureLine.test_adapter_class) — NEW
 
 ### Requirement: A chat or woken turn that ends on an error is told in its thread
 When the harness reports that a turn ended on an error (for Claude Code its turn-failure hook), and the turn is a chat turn or one a wake started, the *[bridge](../../../../../docs/glossary.md#bridge)* SHALL post one line from the role's *bot* into the turn's thread naming the role, the class of the failure out of the same list as a failed wake, and whether a retry follows: the time the dispatcher wakes the role again when unread events remain, otherwise "no automatic retry — write again".
-The line MUST NOT carry the harness's error text.
+What the line says of the error SHALL follow the same `AIMOST_FAILURE_DETAIL`.
 A turn started in the terminal MUST NOT be told in the chat. Test: `tests/test_hooks.py` (TurnFailure) — NEW
 
 #### Scenario: the usage limit mid-turn
