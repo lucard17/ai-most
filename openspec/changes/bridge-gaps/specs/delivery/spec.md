@@ -1,12 +1,22 @@
 ## ADDED Requirements
 
 ### Requirement: Messages of one turn are handed over as one block, the newest governs
-A hand-over of the inbox — mid-turn after a tool call, at the end of a turn, at the start of a Codex turn, or `aimost inbox unread --ack` — that carries two or more `message` events or free-text answers of people SHALL open with one line naming their number and the rule: where they conflict, the newest governs, and the *[owner](../../../../../docs/glossary.md#owner)*'s word governs over anyone else's whatever its time.
-Inside the block the events SHALL keep their arrival order, the newest message of each sender marked "(newest)".
-A later hand-over within the same turn SHALL open with "continues the block handed at HH:MM", naming the earlier hand-overs of the turn; a new turn starts a new block.
-A peer's or another person's message MUST NOT be presented as governing over the *owner*'s; a button answer is outside the rule, it answers its own question.
-Mid-turn, the hand-over SHALL wait while the newest unread message is younger than `AIMOST_COALESCE_S` (4 s by default), but not after the oldest unread one is `AIMOST_COALESCE_MAX_S` (20 s by default) old; both are settings of the *bridge*'s environment, not fixed in code; the end of a turn MUST NOT wait.
-The rules on peers' posts in an *owner*'s turn, on held events and on the `cli` mode stay as they are. Test: `tests/test_hooks.py` (Block), `tests/test_inbox.py` (Block) — NEW
+A hand-over of the inbox that carries two or more `message` events or free-text answers of people SHALL open with one line naming their number and the rule: where they conflict, the newest governs, and the *[owner](../../../../../docs/glossary.md#owner)*'s word governs over anyone else's whatever its time.
+A hand-over is any of: mid-turn after a tool call, at the end of a turn, at the start of a Codex turn, or `aimost inbox unread --ack`.
+
+**Inside the block.** The events SHALL keep their arrival order, the newest message of each sender marked "(newest)".
+A peer's or another person's message MUST NOT be presented as governing over the *owner*'s.
+A button answer is outside the rule: it answers its own question.
+
+**Several hand-overs in one turn.** A later hand-over within the same turn SHALL open with "continues the block handed at HH:MM", naming the earlier hand-overs of the turn; a new turn starts a new block.
+
+**The wait before a mid-turn hand-over.** Mid-turn, the hand-over SHALL wait while the newest unread message is younger than `AIMOST_COALESCE_S` (4 s by default), but not after the oldest unread one is `AIMOST_COALESCE_MAX_S` (20 s by default) old.
+Both are settings of the *bridge*'s environment, not fixed in code.
+The end of a turn MUST NOT wait.
+
+The rules on peers' posts in an *owner*'s turn, on held events and on the `cli` mode stay as they are.
+
+Test: `tests/test_hooks.py` (Block), `tests/test_inbox.py` (Block) — NEW
 
 #### Scenario: two contradicting posts during a turn
 - **WHEN** the session works on the *owner*'s task, and the *owner* posts "deploy to stage" at 14:00:01 and "no, wait — do not deploy" at 14:00:05 in the same thread
@@ -29,12 +39,23 @@ Test: `tests/test_hooks.py` (Block.test_owner_governs_over_a_later_person) — N
 Test: `tests/test_hooks.py` (Block.test_window_is_capped) — NEW
 
 ### Requirement: A failed wake is told in the thread that waits
-When a wake of a role fails, the dispatcher SHALL post one line from the role's *[bot](../../../../../docs/glossary.md#bot)* into the thread of the newest unread event that has a post — or into the *owner*'s direct message through the relay when the role has no *bot* — naming the role, the class of the failure and whether a retry follows.
-The class SHALL be one of `usage-limit`, `rate-limit`, `auth`, `context-full`, `not-found`, `timeout`, `not-read`, `adapter`, `unknown`.
-For `rate-limit`, `timeout`, `not-read` and `unknown` the line SHALL name the time of the next attempt by the dispatcher's rules; for `usage-limit`, `auth`, `context-full`, `not-found` and `adapter` it SHALL say "no retry until" the fix, and the dispatcher MUST NOT attempt that kind of wake for the role again until a new event arrives, the role's wake entry changes, `AIMOST_WAKE_PARK_S` (3600 s) pass, or a reset time the harness named passes.
-Further failures of the same episode SHALL edit that line (attempts, next attempt), and the first success SHALL close it with "✅ <role> woke at HH:MM"; one line per role and thread per episode.
-What the line says of the error SHALL follow `AIMOST_FAILURE_DETAIL`: `class` (the default) — the class only, the harness's error text stays in the log; `line` — one line of the error text added, tokens and paths masked; `dm` — the class in the thread, and the masked line in the *owner*'s direct message with the role's *bot*.
-Failing to post the line MUST NOT stop the dispatcher; the *owner*'s streak alert ("A streak of the same wake failure alerts the *owner* once") is unchanged. Test: `tests/test_dispatch.py` (FailureLine) — NEW
+When a wake of a role fails, the dispatcher SHALL post one line from the role's *[bot](../../../../../docs/glossary.md#bot)*, naming the role, the class of the failure and whether a retry follows.
+The line goes into the thread of the newest unread event that has a post, or into the *owner*'s direct message through the relay when the role has no *bot*.
+
+**Classes and retries.** The class SHALL be one of `usage-limit`, `rate-limit`, `auth`, `context-full`, `not-found`, `timeout`, `not-read`, `adapter`, `unknown`.
+- `rate-limit`, `timeout`, `not-read`, `unknown` — the line SHALL name the time of the next attempt by the dispatcher's rules.
+- `usage-limit`, `auth`, `context-full`, `not-found`, `adapter` — the line SHALL say "no retry until" the fix, and the dispatcher MUST NOT attempt that kind of wake for the role again until one of: a new event arrives, the role's wake entry changes, `AIMOST_WAKE_PARK_S` (3600 s) pass, or a reset time the harness named passes.
+
+**One line per episode.** Further failures of the same episode SHALL edit that line (attempts, next attempt), and the first success SHALL close it with "✅ <role> woke at HH:MM"; one line per role and thread per episode.
+
+**How much of the error.** What the line says of the error SHALL follow `AIMOST_FAILURE_DETAIL`:
+- `class` (the default) — the class only; the harness's error text stays in the log;
+- `line` — one line of the error text added, tokens and paths masked;
+- `dm` — the class in the thread, and the masked line in the *owner*'s direct message with the role's *bot*.
+
+Failing to post the line MUST NOT stop the dispatcher; the *owner*'s streak alert ("A streak of the same wake failure alerts the *owner* once") is unchanged.
+
+Test: `tests/test_dispatch.py` (FailureLine) — NEW
 
 #### Scenario: the provider's rate limit
 - **WHEN** a person's post waits for role review, and the background launch of review's wake starts, but the session reads nothing within the verdict window
@@ -67,10 +88,19 @@ Test: `tests/test_hooks.py` (TurnFailure.test_usage_limit_in_a_woken_turn) — N
 Test: `tests/test_hooks.py` (TurnFailure.test_terminal_turn_is_not_told) — NEW
 
 ### Requirement: The resume command is in the header of the role's direct messages
-The *bridge* SHALL keep one line starting "▶ resume:" in the header of the direct-message channel between the *owner* and the role's *bot*, with the command that continues the role's session in a terminal as the role's *[adapter](../../../../../docs/glossary.md#adapter)* builds it (`resume_hint`), for every role whose *adapter* names a session.
-With `AIMOST_RESUME_FLAGS=on` (the default) the command SHALL carry the role's wake flags (the model, the provider's settings, `AIMOST_WAKE_ARGS`), with `off` none; it MUST NOT carry a permission bypass flag in either case.
-Only that line SHALL be written: the rest of the header stays as it is, the line is rewritten only when the command changes, at most every `AIMOST_RESUME_HEADER_S` (600 s), and removed when the *adapter* names no session; a header that would pass the server's length limit SHALL be left untouched and named in the log.
-With `RESUME_HEADER=channels` on the connection the line SHALL also be kept in the header of each channel the role owns; with `RESUME_HEADER=off` in none. Test: `tests/test_link.py` (ResumeHeader) — NEW
+The *bridge* SHALL keep one line starting "▶ resume:" in the header of the direct-message channel between the *owner* and the role's *bot*, for every role whose *[adapter](../../../../../docs/glossary.md#adapter)* names a session.
+The line carries the command that continues the role's session in a terminal, as the role's *adapter* builds it (`resume_hint`).
+
+**Flags.** With `AIMOST_RESUME_FLAGS=on` (the default) the command SHALL carry the role's wake flags (the model, the provider's settings, `AIMOST_WAKE_ARGS`), with `off` none.
+It MUST NOT carry a permission bypass flag in either case.
+
+**Writing the header.** Only that line SHALL be written; the rest of the header stays as it is.
+The line is rewritten only when the command changes, at most every `AIMOST_RESUME_HEADER_S` (600 s), and removed when the *adapter* names no session.
+A header that would pass the server's length limit SHALL be left untouched and named in the log.
+
+**Where.** With `RESUME_HEADER=channels` on the connection the line SHALL also be kept in the header of each channel the role owns; with `RESUME_HEADER=off` in none.
+
+Test: `tests/test_link.py` (ResumeHeader) — NEW
 
 #### Scenario: a role resumed in the terminal
 - **WHEN** role review has the Claude Code session `<id>` in `~/p/review`, and the *owner*'s direct messages with review's *bot* carry the header "Code review *bot*"

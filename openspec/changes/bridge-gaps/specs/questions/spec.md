@@ -1,13 +1,31 @@
 ## ADDED Requirements
 
 ### Requirement: A reply that waits on someone becomes a tracked wait
-`aimost post --awaiting <who> [--remind <duration>]` SHALL record a wait of the posting role on `<who>` — a login of a *[person](../../../../../docs/glossary.md#person)* or a *[bot](../../../../../docs/glossary.md#bot)*, or `owner` for the connection *[owner](../../../../../docs/glossary.md#owner)* — in the post's thread, with the post's last line as its note; the reminders follow the schedule `AIMOST_WAIT_REMINDERS` — the pauses between them (`15m,30m,2h` by default), then every `AIMOST_WAIT_REPEAT` (24 h by default) — and stop when the wait is `AIMOST_WAIT_MAX_AGE` (7 days by default) old; `--remind <duration>` replaces the first pause, and one under 15 minutes or over the maximum age MUST be refused with exit code 2 and nothing posted.
-A post without `--awaiting` whose last non-empty line matches a wait phrase (built-in patterns plus `<config>/wait-patterns`) and mentions exactly one `@login` other than the role's own *bot* SHALL record the same wait with the default schedule, and the CLI's output SHALL say so with the command that closes it; `--no-wait` SHALL skip it, and a wait phrase with no mention or with several SHALL record nothing and print a hint to `--awaiting`.
+`aimost post --awaiting <who> [--remind <duration>]` SHALL record a wait of the posting role on `<who>` in the post's thread, with the post's last line as its note.
+`<who>` is a login of a *[person](../../../../../docs/glossary.md#person)* or a *[bot](../../../../../docs/glossary.md#bot)*, or `owner` for the connection *[owner](../../../../../docs/glossary.md#owner)*.
+
+**The schedule.** The reminders SHALL follow `AIMOST_WAIT_REMINDERS` — the pauses between them (`15m,30m,2h` by default) — then come every `AIMOST_WAIT_REPEAT` (24 h by default), and stop when the wait is `AIMOST_WAIT_MAX_AGE` (7 days by default) old.
+`--remind <duration>` replaces the first pause; one under 15 minutes or over the maximum age MUST be refused with exit code 2 and nothing posted.
+
+**A wait from the text.** A post without `--awaiting` SHALL record the same wait with the default schedule when its last non-empty line matches a wait phrase (built-in patterns plus `<config>/wait-patterns`) and mentions exactly one `@login` other than the role's own *bot*.
+The CLI's output SHALL say so, with the command that closes it; `--no-wait` SHALL skip it.
+A wait phrase with no mention or with several SHALL record nothing and print a hint to `--awaiting`.
+
 A role SHALL have at most one open wait per thread: a new one replaces it.
-At each point of the schedule the *[bridge](../../../../../docs/glossary.md#bridge)* SHALL post one reminder in the thread mentioning the awaited one, with the role, the time the wait began and its note, and put a `wait-due` event into the role's inbox; from the reminder number `AIMOST_WAIT_OWNER_FROM` (3 by default) on, each reminder SHALL also mention the *owner*; past the maximum age it MUST NOT remind again.
-The wait SHALL close on the awaited one's post in the thread after the wait began, on `aimost post --wait-done <id|thread>`, or on a new wait in the same thread; a closed wait MUST NOT remind.
-A wait on the *owner* SHALL also be one line in "Waiting for you", in its own section "Waits": the role, the note and a link to the thread; the line SHALL go when the wait closes, and the *owner*'s post in the thread closes it as any awaited one's does.
-`aimost post --open-waits` SHALL list the role's open waits with their next reminder. Test: `tests/test_waits.py`, `tests/test_post.py` (Waits) — NEW
+
+**Reminders.** At each point of the schedule the *[bridge](../../../../../docs/glossary.md#bridge)* SHALL post one reminder in the thread mentioning the awaited one, with the role, the time the wait began and its note, and put a `wait-due` event into the role's inbox.
+From the reminder number `AIMOST_WAIT_OWNER_FROM` (3 by default) on, each reminder SHALL also mention the *owner*.
+Past the maximum age it MUST NOT remind again.
+
+**Closing.** The wait SHALL close on any of: the awaited one's post in the thread after the wait began, `aimost post --wait-done <id|thread>`, or a new wait in the same thread.
+A closed wait MUST NOT remind.
+
+**When the owner is awaited.** A wait on the *owner* SHALL also be one line in "Waiting for you", in its own section "Waits": the role, the note and a link to the thread.
+The line SHALL go when the wait closes; the *owner*'s post in the thread closes it as any awaited one's does.
+
+`aimost post --open-waits` SHALL list the role's open waits with their next reminder.
+
+Test: `tests/test_waits.py`, `tests/test_post.py` (Waits) — NEW
 
 #### Scenario: a wait with a reminder
 - **WHEN** role review posts in thread `t1` at 12:00 the reply whose last line is "Waiting for @ann to confirm the column names", with the default schedule, and ann does not post in `t1`
