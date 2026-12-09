@@ -50,9 +50,10 @@ A *bot* whose name carries no such prefix SHALL be refused with the reason "has 
 
 **The rollback.** A rollback within 24 h, once, SHALL rename the *bot* back to the old login and display name from the copy.
 It SHALL be refused, writing nothing, when the old login is held by anyone by then.
+The rollback's press SHALL count as the rename's press does, by `EDGE_ADMIN_BOT_PRESS`.
+
 The rollback post SHALL say that the *bot owner*'s local state is moved back by `aimost bot rename <new> <old>`.
 For a drop it SHALL also say that the *[bridge](../../../../../docs/glossary.md#bridge)* must be restarted to learn the login back, and that `BOT_SERVICE`, if it names the login, is changed by hand.
-The rollback's press SHALL count as the rename's press does, by `EDGE_ADMIN_BOT_PRESS`.
 
 Test: `tests/test_admin.py` (BotRename), `tests/test_admin_it.py` (BotRename, on the disposable Mattermost)
 

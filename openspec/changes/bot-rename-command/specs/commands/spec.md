@@ -48,7 +48,11 @@ Test: `tests/test_commands.py` (BotRename.test_status) — NEW
 ### Requirement: A claimed bot prefix replaces the login in future bot names
 When the caller of `/bot add` holds a confirmed *[bot prefix](../../../../../docs/glossary.md#bot-prefix)* claim, the *bot* SHALL be named `<prefix>-<role>` — the prefix being the caller's latest confirmed claim — and the recording answer SHALL echo the full name the *bot* will get; with no claim the name stays `<caller login>-<role>`.
 A claim or a later re-claim MUST NOT by itself change the name of any live *bot*.
-The *[owner](../../../../../docs/glossary.md#owner)*'s live *bots* move to a new prefix by the prefix rename (status spec, "The *owner* moves all their *bots* to a new prefix in one operation"; admin spec, `bot-prefix-rename`) — every *bot* of the *owner* under the old prefix by one operation — or one by one by `bot-rename` to any free name, as `EDGE_ADMIN_RENAME_NAMES` allows (admin spec, "Renaming a *bot* keeps its account"); `/bot rename` asks for either from the chat.
+The *[owner](../../../../../docs/glossary.md#owner)*'s live *bots* move to a new prefix in one of two ways, and `/bot rename` asks for either from the chat:
+- all at once, by the prefix rename — every *bot* of the *owner* under the old prefix by one operation (status spec, "The *owner* moves all their *bots* to a new prefix in one operation"; admin spec, `bot-prefix-rename`);
+- one by one, by `bot-rename` to any free name, as `EDGE_ADMIN_RENAME_NAMES` allows (admin spec, "Renaming a *bot* keeps its account").
+
+
 Once the last of them moved, the old prefix SHALL be held by nobody at once — no hold period — even though mentions of the old logins may then reach a *bot* of whoever claims it next.
 
 #### Scenario: the handle is what was promised
