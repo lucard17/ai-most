@@ -25,6 +25,7 @@ Verify: `AIMOST_IT=0 python3 -m unittest tests.test_hooks tests.test_activity te
 - [ ] A new `src/aimost/waits.py`: the store `<state>/waits/<role>.jsonl`, record, replace per thread, close, list, due.
 - [ ] `cli_post`/`post`: `--awaiting`, `--remind`, `--no-wait`, `--wait-done`, `--open-waits`; the wait phrase on the last non-empty line, built-in patterns plus `<config>/wait-patterns`; exit code 2 out of bounds.
 - [ ] `link`: a tick hook for the reminders and the `wait-due` event; the awaited one's post in the thread closes the wait.
+- [ ] `waiting`: a wait on the owner is a line in the section "Waits" of "Waiting for you", gone when the wait closes.
 
 Verify: `AIMOST_IT=0 python3 -m unittest tests.test_waits tests.test_post tests.test_link -v` — the check must catch: a wait recorded from a phrase with two mentions or the role's own bot, a deadline out of bounds that posts, a third reminder, a reminder after the awaited one posted or after `--wait-done`, two open waits in one thread, and a reminder without the `wait-due` event.
 

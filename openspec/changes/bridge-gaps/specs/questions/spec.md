@@ -6,6 +6,7 @@ A post without `--awaiting` whose last non-empty line matches a wait phrase (bui
 A role SHALL have at most one open wait per thread: a new one replaces it.
 At the deadline the *[bridge](../../../../../docs/glossary.md#bridge)* SHALL post one reminder in the thread mentioning the awaited one, with the role, the time the wait began and its note, and put a `wait-due` event into the role's inbox; at `AIMOST_WAIT_SECOND_X` times the deadline (2 by default) it SHALL post one more reminder that also mentions the *owner*; after that it MUST NOT remind again.
 The wait SHALL close on the awaited one's post in the thread after the wait began, on `aimost post --wait-done <id|thread>`, or on a new wait in the same thread; a closed wait MUST NOT remind.
+A wait on the *owner* SHALL also be one line in "Waiting for you", in its own section "Waits": the role, the note and a link to the thread; the line SHALL go when the wait closes, and the *owner*'s post in the thread closes it as any awaited one's does.
 `aimost post --open-waits` SHALL list the role's open waits with their deadlines. Test: `tests/test_waits.py`, `tests/test_post.py` (Waits) — NEW
 
 #### Scenario: a wait with a reminder
@@ -32,3 +33,8 @@ Test: `tests/test_waits.py` (Close.test_awaited_post_closes) — NEW
 - **WHEN** a post carries `--awaiting ann --remind 5m`
 - **THEN** exit code 2, nothing posted, no wait recorded
 Test: `tests/test_post.py` (Waits.test_deadline_bounds) — NEW
+
+#### Scenario: a role waits on the owner
+- **WHEN** role review posts "waiting for @*owner* to pick the schema" in a thread
+- **THEN** "Waiting for you" gets a line under "Waits" naming review, the note and the thread; when the *owner* answers in that thread, the line goes
+Test: `tests/test_waits.py` (Waiting.test_a_wait_on_the_owner_is_a_line_until_answered) — NEW

@@ -40,6 +40,7 @@ Only the hook knows that a turn is running at the moment; the *bridge*'s own vie
 The deadline is `--remind` or `AIMOST_WAIT_REMIND` (2 h), between `AIMOST_WAIT_REMIND_MIN` (15 min) and `AIMOST_WAIT_REMIND_MAX` (7 days); one open wait per role and thread, a new one replaces it.
 A post without `--awaiting` whose last non-empty line matches a wait phrase (built-in English patterns such as "waiting for", "waiting on", "I'll wait", plus `<config>/wait-patterns`) and mentions exactly one `@login` other than the role's own *bot* records the wait by itself, and the CLI's output says so with the command to close it; `--no-wait` skips that; a phrase with no mention or with several prints a hint and records nothing.
 The *bridge*'s tick reminds: at the deadline a post in the thread mentioning the awaited one, and a `wait-due` event in the role's inbox; at `AIMOST_WAIT_SECOND_X` (2) times the deadline one more post that also mentions the *owner*; nothing after that, the wait stays open in `aimost post --open-waits`.
+A wait on the *owner* is also one line in "Waiting for you", in its own section "Waits", until the wait closes (the maintainer, 09.12).
 The wait closes on the awaited one's post in the thread after the wait began, on `aimost post --wait-done <id|thread>`, or on a new wait in the same thread.
 Rejected: a directive in the post text stripped by the *bridge*, as agent-harness does — sessions post through the CLI here, a flag is its native form, and a directive that fails to be stripped lands in the chat.
 Rejected: reading the wait from the transcript at Stop — the transcript is harness-specific.
@@ -88,9 +89,8 @@ The groups are independent of each other; each probe sits in the group that need
 
 ## Open questions for the maintainer
 
-- Q1. Should a wait on the *owner* also show in "Waiting for you" — the pinned list today, the questions panel of the chat plugin later — next to the button questions?
-- Q2. Are 2 h by default, 15 min to 7 days, and the second reminder at twice the deadline the right defaults for a wait?
-- Q3. Should parked failure classes stop retries (D5), or should every class keep today's retries and only the line change?
-- Q4. Should the failure line carry one masked stderr line, as agent-harness does, or the class only?
-- Q5. Should the resume line carry the *owner*'s wake flags (`AIMOST_WAKE_ARGS`, a provider's settings) without bypass flags, so the terminal resumes on the same provider?
-- Q6. Should owned channels be able to show the resume line at all (`RESUME_HEADER=channels`), or only the *owner*'s direct messages?
+- Q1. Are 2 h by default, 15 min to 7 days, and the second reminder at twice the deadline the right defaults for a wait?
+- Q2. Should parked failure classes stop retries (D5), or should every class keep today's retries and only the line change?
+- Q3. Should the failure line carry one masked stderr line, as agent-harness does, or the class only?
+- Q4. Should the resume line carry the *owner*'s wake flags (`AIMOST_WAKE_ARGS`, a provider's settings) without bypass flags, so the terminal resumes on the same provider?
+- Q5. Should owned channels be able to show the resume line at all (`RESUME_HEADER=channels`), or only the *owner*'s direct messages?
