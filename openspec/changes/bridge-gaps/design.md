@@ -60,7 +60,7 @@ The *owner*'s streak alert of the canon stays as it is.
 ### D6. The resume line
 
 The *[adapter](../../../docs/glossary.md#adapter)* offers an optional `resume_hint(role)` returning the argv and the directory of the command that continues the role's session in a terminal, or nothing; `claude` gives `claude --resume <session id>` in the session's directory, `codex` gives `codex resume <id>` in the session's directory.
-The line carries no wake flags and never a permission bypass flag.
+With `AIMOST_RESUME_FLAGS=on` (the default) the line carries the role's wake flags — the model, the provider's settings, `AIMOST_WAKE_ARGS` — so the terminal resumes on the same model and provider; `off` leaves the bare resume command; a permission bypass flag is dropped in either case (the maintainer, 09.12).
 The *bridge*'s tick keeps one line starting "▶ resume:" in the header of the direct-message channel between the *owner* and the role's *bot*, replacing only that line and only on change, at most every `AIMOST_RESUME_HEADER_S` (600 s); the line is removed when the *adapter* names no session; a header that would pass the server's length limit is left untouched and the log says so.
 `RESUME_HEADER=dm|channels|off` on the connection, default `dm`; `channels` adds the channels the role owns (`CHANNEL_OWNERS`), whose members then see the *owner*'s directory path.
 Threads have no header in Mattermost; a post per thread was rejected as noise that goes stale in every thread.
@@ -89,5 +89,4 @@ The groups are independent of each other; each probe sits in the group that need
 
 ## Open questions for the maintainer
 
-- Q1. Should the resume line carry the *owner*'s wake flags (`AIMOST_WAKE_ARGS`, a provider's settings) without bypass flags, so the terminal resumes on the same provider?
-- Q2. Should owned channels be able to show the resume line at all (`RESUME_HEADER=channels`), or only the *owner*'s direct messages?
+- Q1. Should owned channels be able to show the resume line at all (`RESUME_HEADER=channels`), or only the *owner*'s direct messages?

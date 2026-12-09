@@ -44,7 +44,7 @@ Verify: `AIMOST_IT=0 python3 -m unittest tests.test_dispatch tests.test_hooks -v
 ## 5. The resume line (red first)
 
 - [ ] Probe: a bot patches the header of its direct-message channel with the owner (`PATCH /channels/{id}/patch`), and the server's header length limit; record them in `design.md` D6.
-- [ ] Write the failing tests first: `tests/test_adapters.py` (`resume_hint` of `claude` and `codex`, never a bypass flag), `tests/test_link.py` (ResumeHeader: line kept and replaced, channels only by opt-in, removed without a session, too long left untouched).
+- [ ] Write the failing tests first: `tests/test_adapters.py` (`resume_hint` of `claude` and `codex`: the wake flags under `AIMOST_RESUME_FLAGS=on`, none under `off`, never a bypass flag), `tests/test_link.py` (ResumeHeader: line kept and replaced, channels only by opt-in, removed without a session, too long left untouched).
 - [ ] The optional `resume_hint(role)` in the adapter seam and the two bundled adapters.
 - [ ] A link tick hook: the managed "▶ resume:" line, written on change only, at most every `AIMOST_RESUME_HEADER_S`; `RESUME_HEADER=dm|channels|off`.
 

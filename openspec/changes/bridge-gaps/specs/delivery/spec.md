@@ -68,7 +68,7 @@ Test: `tests/test_hooks.py` (TurnFailure.test_terminal_turn_is_not_told) — NEW
 
 ### Requirement: The resume command is in the header of the role's direct messages
 The *bridge* SHALL keep one line starting "▶ resume:" in the header of the direct-message channel between the *owner* and the role's *bot*, with the command that continues the role's session in a terminal as the role's *[adapter](../../../../../docs/glossary.md#adapter)* builds it (`resume_hint`), for every role whose *adapter* names a session.
-The command MUST NOT carry a permission bypass flag.
+With `AIMOST_RESUME_FLAGS=on` (the default) the command SHALL carry the role's wake flags (the model, the provider's settings, `AIMOST_WAKE_ARGS`), with `off` none; it MUST NOT carry a permission bypass flag in either case.
 Only that line SHALL be written: the rest of the header stays as it is, the line is rewritten only when the command changes, at most every `AIMOST_RESUME_HEADER_S` (600 s), and removed when the *adapter* names no session; a header that would pass the server's length limit SHALL be left untouched and named in the log.
 With `RESUME_HEADER=channels` on the connection the line SHALL also be kept in the header of each channel the role owns; with `RESUME_HEADER=off` in none. Test: `tests/test_link.py` (ResumeHeader) — NEW
 
