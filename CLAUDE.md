@@ -24,6 +24,10 @@ Proposal hygiene (02.12): a proposal's "Out of scope" names only what a reader w
 hole — no reasoning, no history, no rejected alternatives. Deferred ideas live in `docs/backlog.md` (one dated line
 each); ideas set aside for good are named nowhere — git and the archives remember them.
 
+Requirements read in short paragraphs (09.12): at most four sentences in a paragraph, no sentence over 350
+characters; cases and refusals go into lists, a long requirement gets bold lead-ins — a requirement rendered as one
+wall of text is unreadable. `tests/test_openspec_shape.py` enforces it on active changes.
+
 Terminology (02.12): backticks mark only things that exist in code — commands, CLI, API fields, kind values. Domain
 words stay plain prose with their definite article; the domain vocabulary and its single owning definition per term
 live in `docs/glossary.md`, and a document links a term at its first occurrence. A term is set in italics wherever it

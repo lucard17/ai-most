@@ -229,13 +229,16 @@ class SessionCwd(Conf):
             for _ in range(120):
                 f.write(chunk)
             f.write(json.dumps({"type": "custom-title", "customTitle": "big"}, separators=(",", ":")) + "\n")
+        # the growth of the peak over the lookup, not the absolute peak: the interpreter and the imports alone reach
+        # 50-60 MB on some runners (python 3.13 on CI), which made an absolute bound flaky; a loaded transcript adds 120+
         code = ("import resource, sys; sys.path.insert(0, sys.argv[1]); from aimost import connections as c; "
-                "print(c.session_cwd('big'), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)")
+                "r = lambda: resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024; before = r(); "
+                "print(c.session_cwd('big'), r() - before)")
         from helpers import SRC
         out = subprocess.run([sys.executable, "-c", code, SRC], capture_output=True, text=True, env=dict(os.environ)).stdout
-        cwd, peak_mb = out.split()
+        cwd, grown_mb = out.split()
         self.assertEqual(cwd, "/big")
-        self.assertLess(int(peak_mb), 60, f"peak {peak_mb} MB with a 120 MB transcript")
+        self.assertLess(int(grown_mb), 30, f"the peak grew {grown_mb} MB over the lookup of a 120 MB transcript")
 
 
 class People(Conf):
