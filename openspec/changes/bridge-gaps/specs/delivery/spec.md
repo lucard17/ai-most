@@ -5,16 +5,16 @@ A hand-over of the inbox — mid-turn after a tool call, at the end of a turn, a
 Inside the block the events SHALL keep their arrival order, the newest message of each sender marked "(newest)".
 A later hand-over within the same turn SHALL open with "continues the block handed at HH:MM", naming the earlier hand-overs of the turn; a new turn starts a new block.
 A peer's or another person's message MUST NOT be presented as governing over the *owner*'s; a button answer is outside the rule, it answers its own question.
-Mid-turn, the hand-over SHALL wait while the newest unread message is younger than `AIMOST_COALESCE_S` (8 s), but not after the oldest unread one is `AIMOST_COALESCE_MAX_S` (30 s) old; the end of a turn MUST NOT wait.
+Mid-turn, the hand-over SHALL wait while the newest unread message is younger than `AIMOST_COALESCE_S` (4 s by default), but not after the oldest unread one is `AIMOST_COALESCE_MAX_S` (20 s by default) old; both are settings of the *bridge*'s environment, not fixed in code; the end of a turn MUST NOT wait.
 The rules on peers' posts in an *owner*'s turn, on held events and on the `cli` mode stay as they are. Test: `tests/test_hooks.py` (Block), `tests/test_inbox.py` (Block) — NEW
 
 #### Scenario: two contradicting posts during a turn
 - **WHEN** the session works on the *owner*'s task, and the *owner* posts "deploy to stage" at 14:00:01 and "no, wait — do not deploy" at 14:00:05 in the same thread
-- **THEN** after the next tool call past 14:00:13 both are handed over in one block that opens "2 messages arrived while you were working — where they conflict, the newest governs", the second marked "(newest)"
+- **THEN** after the next tool call past 14:00:09 both are handed over in one block that opens "2 messages arrived while you were working — where they conflict, the newest governs", the second marked "(newest)"
 Test: `tests/test_hooks.py` (Block.test_burst_is_one_block_newest_governs) — NEW
 
 #### Scenario: the block continues later in the turn
-- **WHEN** a block was handed over at 14:00:13, and the *owner* posts again at 14:03 in the same turn
+- **WHEN** a block was handed over at 14:00:09, and the *owner* posts again at 14:03 in the same turn
 - **THEN** that hand-over opens with "continues the block handed at 14:00"; the first hand-over of the next turn has no such line
 Test: `tests/test_hooks.py` (Block.test_later_hand_over_continues_the_block) — NEW
 
@@ -24,8 +24,8 @@ Test: `tests/test_hooks.py` (Block.test_later_hand_over_continues_the_block) —
 Test: `tests/test_hooks.py` (Block.test_owner_governs_over_a_later_person) — NEW
 
 #### Scenario: a steady stream is not held for ever
-- **WHEN** a person posts every 5 s during a turn
-- **THEN** no message waits more than 30 s past its arrival for a tool call to hand it over
+- **WHEN** a person posts every 3 s during a turn
+- **THEN** no message waits more than 20 s (the default cap) past its arrival for a tool call to hand it over
 Test: `tests/test_hooks.py` (Block.test_window_is_capped) — NEW
 
 ### Requirement: A failed wake is told in the thread that waits

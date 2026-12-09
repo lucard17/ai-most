@@ -9,6 +9,8 @@ What is taken is the user-facing behaviour; the mechanics follow this repo's sha
 
 ## Decisions
 
+Every number below — a window, a cap, a deadline, a bound, a period, a count — is a setting of the *bridge*'s environment with the default named next to it; none is fixed in code (the maintainer, 09.12).
+
 ### D1. The block and "the newest governs"
 
 Every hand-over (PostToolUse, Stop, the Codex UserPromptSubmit, `aimost inbox unread --ack`) that carries two or more `message` events, or free-text answers, of people opens with one line that names their number, the rule "where they conflict, the newest governs", and that the *[owner](../../../docs/glossary.md#owner)*'s word governs over anyone else's: "N messages arrived while you were working — where they conflict, the newest governs; the *owner*'s word governs over anyone else's."
@@ -20,7 +22,7 @@ Rejected: the *bridge* dropping an older message it judges overridden — confli
 
 ### D2. The coalescing window
 
-At PostToolUse the hook hands over nothing while the newest unread `message` is younger than `AIMOST_COALESCE_S` (8 s) and the oldest unread is younger than `AIMOST_COALESCE_MAX_S` (30 s); the next tool call or the end of the turn hands them over together.
+At PostToolUse the hook hands over nothing while the newest unread `message` is younger than `AIMOST_COALESCE_S` (4 s) and the oldest unread is younger than `AIMOST_COALESCE_MAX_S` (20 s); the next tool call or the end of the turn hands them over together.
 Stop never waits: the end of a turn hands over what is there.
 The inbox is one cursor, so the window holds the whole batch, button answers included; the delay is bounded by the cap.
 
@@ -35,9 +37,9 @@ Only the hook knows that a turn is running at the moment; the *bridge*'s own vie
 ### D4. Tracked waits — the flag, and the phrase
 
 `aimost post --awaiting <who> [--remind <duration>]` records a wait in `<state>/waits/<role>.jsonl`: id, role, who (a login of a *[person](../../../docs/glossary.md#person)* or a *bot*, or `owner`), connection, channel, thread, the post, the post's last line as the note, the time and the deadline.
-The deadline is `--remind` or `AIMOST_WAIT_REMIND` (2 h), between 15 min and 7 days; one open wait per role and thread, a new one replaces it.
+The deadline is `--remind` or `AIMOST_WAIT_REMIND` (2 h), between `AIMOST_WAIT_REMIND_MIN` (15 min) and `AIMOST_WAIT_REMIND_MAX` (7 days); one open wait per role and thread, a new one replaces it.
 A post without `--awaiting` whose last non-empty line matches a wait phrase (built-in English patterns such as "waiting for", "waiting on", "I'll wait", plus `<config>/wait-patterns`) and mentions exactly one `@login` other than the role's own *bot* records the wait by itself, and the CLI's output says so with the command to close it; `--no-wait` skips that; a phrase with no mention or with several prints a hint and records nothing.
-The *bridge*'s tick reminds: at the deadline a post in the thread mentioning the awaited one, and a `wait-due` event in the role's inbox; at twice the deadline one more post that also mentions the *owner*; nothing after that, the wait stays open in `aimost post --open-waits`.
+The *bridge*'s tick reminds: at the deadline a post in the thread mentioning the awaited one, and a `wait-due` event in the role's inbox; at `AIMOST_WAIT_SECOND_X` (2) times the deadline one more post that also mentions the *owner*; nothing after that, the wait stays open in `aimost post --open-waits`.
 The wait closes on the awaited one's post in the thread after the wait began, on `aimost post --wait-done <id|thread>`, or on a new wait in the same thread.
 Rejected: a directive in the post text stripped by the *bridge*, as agent-harness does — sessions post through the CLI here, a flag is its native form, and a directive that fails to be stripped lands in the chat.
 Rejected: reading the wait from the transcript at Stop — the transcript is harness-specific.
@@ -45,7 +47,7 @@ Rejected: reading the wait from the transcript at Stop — the transcript is har
 ### D5. The failure line — classes, retry, place
 
 The class is one of a closed list: `usage-limit`, `rate-limit`, `auth`, `context-full`, `not-found`, `timeout`, `not-read`, `adapter`, `unknown`.
-A wake is a launch in the background (`claude --bg`, or the *adapter*'s own command), so the launch tells only what fails before the turn starts: the class comes from the launch's exit code (124 `timeout`, 127 `not-found`), the *adapter*'s own classification where it offers one (`adapter` for a wake it could not build), then built-in patterns over the last 20 lines of the launch's stderr kept next to the log (`auth`, `rate-limit`); a launch whose turn read nothing is `not-read` by the cursor verdict the dispatcher already keeps; anything else is `unknown`.
+A wake is a launch in the background (`claude --bg`, or the *adapter*'s own command), so the launch tells only what fails before the turn starts: the class comes from the launch's exit code (124 `timeout`, 127 `not-found`), the *adapter*'s own classification where it offers one (`adapter` for a wake it could not build), then built-in patterns over the last `AIMOST_WAKE_STDERR_LINES` (20) lines of the launch's stderr kept next to the log (`auth`, `rate-limit`); a launch whose turn read nothing is `not-read` by the cursor verdict the dispatcher already keeps; anything else is `unknown`.
 What kills the turn inside the session — a usage limit, a full context — the launch never sees: the session's own turn-failure hook tells it (below) and names the class the harness reports.
 The retry statement is what the dispatcher will do: `rate-limit`, `timeout`, `not-read` and `unknown` — the time of the next attempt by the existing rules; `usage-limit`, `auth`, `context-full`, `not-found` and `adapter` — "no retry until <the fix>": the dispatcher parks that kind for the role until a new event arrives, the role's wake entry changes, `AIMOST_WAKE_PARK_S` (3600 s) pass, or a reset time the harness named passes.
 Rejected: retrying every class and saying so — launches that cannot succeed, and a line that tells the person nothing.
@@ -86,10 +88,9 @@ The groups are independent of each other; each probe sits in the group that need
 
 ## Open questions for the maintainer
 
-- Q1. Are 8 s for the coalescing window and 30 s for its cap right?
-- Q2. Should a wait on the *owner* also show in "Waiting for you" — the pinned list today, the questions panel of the chat plugin later — next to the button questions?
-- Q3. Are 2 h by default and 15 min to 7 days right for a wait's deadline?
-- Q4. Should parked failure classes stop retries (D5), or should every class keep today's retries and only the line change?
-- Q5. Should the failure line carry one masked stderr line, as agent-harness does, or the class only?
-- Q6. Should the resume line carry the *owner*'s wake flags (`AIMOST_WAKE_ARGS`, a provider's settings) without bypass flags, so the terminal resumes on the same provider?
-- Q7. Should owned channels be able to show the resume line at all (`RESUME_HEADER=channels`), or only the *owner*'s direct messages?
+- Q1. Should a wait on the *owner* also show in "Waiting for you" — the pinned list today, the questions panel of the chat plugin later — next to the button questions?
+- Q2. Are 2 h by default, 15 min to 7 days, and the second reminder at twice the deadline the right defaults for a wait?
+- Q3. Should parked failure classes stop retries (D5), or should every class keep today's retries and only the line change?
+- Q4. Should the failure line carry one masked stderr line, as agent-harness does, or the class only?
+- Q5. Should the resume line carry the *owner*'s wake flags (`AIMOST_WAKE_ARGS`, a provider's settings) without bypass flags, so the terminal resumes on the same provider?
+- Q6. Should owned channels be able to show the resume line at all (`RESUME_HEADER=channels`), or only the *owner*'s direct messages?

@@ -7,7 +7,7 @@ The groups ship alone, in any order (design D7).
 - [ ] Write the failing tests first: `tests/test_hooks.py` (Block: burst is one block newest governs, later hand-over continues the block, owner governs over a later person, window is capped), `tests/test_inbox.py` (Block: the head line and the "(newest)" marks from `format_event`).
 - [ ] The block head in `hooks._format` for two or more people's `message` events or free-text answers; "(newest)" on each sender's newest message; the owner's precedence in the head.
 - [ ] The turn record `<marks>/<role>.turn-handed`: written at each hand-over, read for "continues the block handed at HH:MM", removed by `clear_turn_marks`.
-- [ ] The coalescing window at PostToolUse: `AIMOST_COALESCE_S` (8) and `AIMOST_COALESCE_MAX_S` (30); Stop never waits.
+- [ ] The coalescing window at PostToolUse: `AIMOST_COALESCE_S` (4) and `AIMOST_COALESCE_MAX_S` (20), read from the environment; Stop never waits.
 
 Verify: `AIMOST_IT=0 python3 -m unittest tests.test_hooks tests.test_inbox -v` — the check must catch: a burst handed over in pieces within the window, a head missing on two messages or present on one, a later hand-over in the same turn without "continues", a head carried into the next turn, a person's message presented as governing over the owner's, a Stop that waits, a message held past the cap, and a peer's post handed into an owner's turn.
 
@@ -32,7 +32,7 @@ Verify: `AIMOST_IT=0 python3 -m unittest tests.test_waits tests.test_post tests.
 
 - [ ] Probe a live Claude Code: the turn-failure hook's name (`StopFailure`), its input fields and the error kinds it names; record them in `design.md` D5.
 - [ ] Write the failing tests first: `tests/test_dispatch.py` (FailureLine: not-read is told and closed, permanent class parks the kind, adapter class, a failed post does not stop the pass), `tests/test_hooks.py` (TurnFailure: usage limit in a woken turn, terminal turn is not told).
-- [ ] The launch classifier: exit code, the adapter's classification, built-in patterns over the last 20 lines of the launch's stderr kept next to the log, the cursor verdict (`not-read`), else `unknown`.
+- [ ] The launch classifier: exit code, the adapter's classification, built-in patterns over the last `AIMOST_WAKE_STDERR_LINES` (20) lines of the launch's stderr kept next to the log, the cursor verdict (`not-read`), else `unknown`.
 - [ ] The line: the thread of the newest unread event with a post, from the role's bot or through the relay; one per role and thread per episode, edited on later failures, closed on success; the episode state next to `wake-failures.json`.
 - [ ] The park of `usage-limit`, `auth`, `context-full`, `not-found` and `adapter` until a new event, a changed entry, `AIMOST_WAKE_PARK_S` or the named reset.
 - [ ] The turn-failure hook body: a chat turn or a woken one, never a terminal turn; the thread from the activity file or the wake record; the retry statement from the unread count.
