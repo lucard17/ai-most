@@ -9,6 +9,7 @@ import os
 import threading
 import time
 import unittest
+from unittest import mock
 import uuid
 
 import json
@@ -303,6 +304,29 @@ class RequestAttested(ChatWorld, IsolatedTest):
     def press(self, post, uid, answer="yes"):
         """The edge's own handler, with the button the card carries."""
         return self.press_button(post, "✅ Confirm" if answer == "yes" else "❌ Cancel", uid)
+
+    def test_a_card_without_commands_counts_whether_the_record_says_null_or_empty(self):
+        """(09.12, live) a confirmation with no commands: the edge's record of the press may carry ``block: null`` where
+        the asking side computes ``[]`` — both mean "no commands", and the press counts."""
+        real = attest.presses
+        for shown in (None, []):
+            out = {}
+
+            def go():
+                try:
+                    out["id"] = confirm.request("deployer", dict(SPEC, commands=[]), via="t", timeout=5)
+                except confirm.ConfirmError as e:
+                    out["code"], out["why"] = e.code, str(e)
+            with mock.patch.object(confirm.attest, "presses",
+                                   lambda *a, **k: [dict(r, block=shown) for r in real(*a, **k)]):
+                t = threading.Thread(target=go)
+                t.start()
+                post = self.post()
+                self.press(post, self.ann)
+                t.join(20)
+            self.assertIn("id", out, (shown, out))
+            for p in list(self.cards()):
+                self.chat.posts.pop(p["id"], None)
 
     def test_a_bot_patches_its_confirmation_to_name_the_owner(self):
         t, out = self.run_request(timeout=1.5)

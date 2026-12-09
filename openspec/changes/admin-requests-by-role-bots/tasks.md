@@ -20,7 +20,7 @@ Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -k test_bota
 ## 3. Rollout
 
 - [x] The integration stand (`tests/integration/up.sh`, `edge-up.sh`) without the admin bot.
-- [ ] Edge and bridge of the owner's server updated together; one `bot add --wait` end to end; then the `admin` bot on that server retired with `bot-delete` (Q1), and the two settings removed from the edge's environment.
+- [x] Edge and bridge of the owner's server updated together; one `bot add --wait` end to end; then the `admin` bot on that server retired with `bot-delete` (Q1), and the two settings removed from the edge's environment.
 - [ ] 24 hours after the retirement, with no rollback, the server's system admin erases the `admin` account with `mmctl user delete` (Q1); its old posts in the log channel go with it.
 
 Verify: `AIMOST_IT=1 python3 -m unittest tests.test_admin_it` on the stand without the admin bot, then on the owner's server `aimost bot add <probe role> --desc "probe" --wait` — the check must catch: a stand that still needs the admin bot, and a request on the server that reaches no request card or no status line.

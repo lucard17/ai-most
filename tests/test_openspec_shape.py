@@ -30,6 +30,39 @@ CANON_UNKEPT = {
 }
 
 REQUIREMENT = re.compile(r"^### Requirement: (.+)$", re.M)
+
+# A requirement reads in short paragraphs (l17 09.12: a requirement rendered as one wall of text is unreadable).
+# Lines are sentences (bin/reformat-prose); a paragraph is a run of non-blank lines that are not list items.
+PARA_MAX_SENTENCES = 4
+SENTENCE_MAX_CHARS = 350   # link targets not counted
+LINK_TARGET = re.compile(r"\]\([^)]*\)")
+# frozen: open changes written before the rule; remove an entry when its change is reworked or archived.
+WALLS_FROZEN = {"admin-requests-by-role-bots", "session-address", "telegram-personal-mentions"}
+
+
+def walls(text: str) -> list:
+    """(line number, reason) for each over-long paragraph or sentence in the requirement bodies of a delta."""
+    found, body, para = [], False, 0
+    for n, line in enumerate(text.split("\n"), 1):
+        if line.startswith("### Requirement:"):
+            body, para = True, 0
+            continue
+        if line.startswith("#"):
+            body = False
+            continue
+        s = line.strip()
+        if not body or not s or s.startswith(("Test:", "Oracle:")):
+            para = 0
+            continue
+        if s.startswith(("- ", "* ")) or re.match(r"\d+\. ", s):
+            para = 0
+        else:
+            para += 1
+        if para == PARA_MAX_SENTENCES + 1:
+            found.append((n, f"a paragraph of more than {PARA_MAX_SENTENCES} sentences — split it, or make a list"))
+        if len(LINK_TARGET.sub("]", s)) > SENTENCE_MAX_CHARS:
+            found.append((n, f"a sentence over {SENTENCE_MAX_CHARS} characters — split it, or make a list"))
+    return found
 KEPT = re.compile(r"^(?:Test:|Oracle:)", re.M)
 
 
@@ -128,6 +161,24 @@ class OpenspecShape(unittest.TestCase):
                     title = REQUIREMENT.match(block).group(1)
                     if not KEPT.search(block):
                         self.fail(f"{rel}: requirement «{title}» names no Test:/Oracle: line")
+
+    def test_requirements_read_in_short_paragraphs(self):
+        """A delta requirement is short paragraphs and lists, never one wall of text."""
+        bad = []
+        for name, path in _active_changes():
+            if name in WALLS_FROZEN:
+                continue
+            for spec in _spec_files(path):
+                rel = os.path.relpath(spec, ROOT)
+                bad += [f"{rel}:{n}: {why}" for n, why in walls(_read(spec))]
+        self.assertFalse(bad, "\n".join(bad))
+
+    def test_walls_are_found(self):
+        long = "A " + "word " * 80 + "SHALL end."
+        text = "### Requirement: R\n" + "\n".join(["One SHALL be."] * 5) + "\n\n" + long + "\n- " + long + \
+            "\n\n#### Scenario: s\n" + "\n".join(["- x"] * 6) + "\n"
+        self.assertEqual([n for n, _ in walls(text)], [6, 8, 9])
+        self.assertEqual(walls("### Requirement: R\nOne.\nTwo.\n\nThree.\n- a\n- b\nFour.\n"), [])
 
     def test_canon_requirements_are_kept_or_frozen(self):
         """Canon requirements carry Test:/Oracle: — or are the known frozen port-era list, which never grows."""

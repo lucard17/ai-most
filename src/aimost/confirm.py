@@ -279,7 +279,7 @@ def verify(role: str, mark: dict, cid: str, now: float, budget_s: float = attest
         return "used or older than 15 minutes"
     if rec.get("hash") != attest.text_hash(strip_outcome(post.get("message") or "")):
         return "not attested"
-    if rec.get("block") != listed_commands(mark.get("commands") or []) \
+    if list(rec.get("block") or []) != listed_commands(mark.get("commands") or []) \
             or rec.get("rule") != rule_line(mark.get("merges") or []):
         return "not attested"
     allrecs = attest.records(posts, edge, pid)
@@ -572,7 +572,8 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
                 raise ConfirmError("❌ declined", 1, {"id": cid, "answer": "no", "by": done.get("by"),
                                                      "user_id": done.get("user_id")})
             if done.get("author") != edge or done.get("requester") != me \
-                    or (done.get("hash"), done.get("block"), done.get("rule"), done.get("buttons")) != seen:
+                    or (done.get("hash"), list(done.get("block") or []), done.get("rule"), done.get("buttons")) != seen:
+                # ``block`` null and [] both say "no commands" (a record without commands read back as null, 09.12)
                 raise ConfirmError("the post was not what this confirmation sent when it was pressed — not counted", 2)
             save(role, {"id": cid, "action": action, "details": details, "by": done.get("by"), "at": time.time(),
                         "used": False, "mrs": spec.get("mrs") or [], "merges": spec.get("merges") or [],

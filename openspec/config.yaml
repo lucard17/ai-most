@@ -27,3 +27,7 @@ rules:
     - 'Every ### Requirement in a delta or in the canon carries a Test: (or Oracle:, or NEW for behaviour with no
       test yet — closed at close-out) line naming the tests that keep it. tests/test_openspec_shape.py enforces the
       shape on active changes and holds the canon at its current list.'
+    - 'A requirement reads in short paragraphs: one sentence per line, at most four sentences in a paragraph, no
+      sentence over 350 characters (link targets not counted); a run of cases, conditions or refusals is a list, and a
+      long requirement gets bold lead-ins ("**The press.**"). tests/test_openspec_shape.py enforces it on active
+      changes.'
