@@ -9,20 +9,21 @@ Example: Ivan, who claimed `ep`, types `/bot rename --all ivan ep` → "recorded
 
 ## Why
 
-A person's *bots* carry the person's login until they move them, and the move is an *admin action* the *edge* already performs with a dry run, a fingerprint, a journal line and a rollback; only the way in from the chat is missing.
+A person's *bots* carry the person's login until they move them, and the move is an *admin action* the *edge* already performs with a dry run, a fingerprint and a journal line; only the way in from the chat is missing.
 An *admin action* is approved by an admin: today the rename alone is pressed by the *[bot owner](../../../docs/glossary.md#bot-owner)*, so the person would have to see a *[card](../../../docs/glossary.md#card)* in the admin log channel, which they cannot.
 
 ## What changes
 
 - A new `edge` *[command kind](../../../docs/glossary.md#command-kind)* `/bot rename` (*[trigger](../../../docs/glossary.md#trigger)* `bot`), open to `owner` and `person`, in the three forms of the command line: `--all <old prefix> <new prefix>`, `<old login> <new login>`, and `<login> --drop-prefix`; its handler forms a `bot-prefix-rename` or `bot-rename` *[admin action](../../../docs/glossary.md#admin-action)* request with the *[origin](../../../docs/glossary.md#origin)* the server's callback carried, and `/bot rename status` lists the caller's rename requests.
-- The press of every action on a person's *bot* — a rename, a prefix rename, retiring and enabling, and their rollbacks — counts by a *confirmer*, as for every other action: the person's request is their consent.
-  The setting `EDGE_ADMIN_BOT_PRESS` keeps the old rule within reach: `confirmer` (the default) or `owner`.
-- One *bot* may take any free name — @ivan-review to @code-helper, or to @ep-review under a prefix the person holds — never a name under another person's prefix; `EDGE_ADMIN_RENAME_NAMES=any` (the default) or `prefix`, the old rule that keeps the prefix.
+- Every action on a person's *bot* — a rename, a prefix rename, retiring and enabling — is pressed by a *confirmer*, as every other action: the person's request is their consent.
+- One *bot* may take any free name — @ivan-review to @code-helper.
+  The guard is the *card*, not a rule in code: it says what the person wants and what a *confirmer* should know (a name under another person's prefix, a prefix the person does not hold), and the *confirmer* decides.
+- These four actions lose their rollback: each is undone by the reverse action, which the result post names — `/bot rename code-helper ivan-review` — and which a *confirmer* presses like the first.
 - The result reaches the person in their direct message with the *edge* account, with the one command that moves the local state on a machine that runs a *bridge*.
 
 ## Impact
 
-- Affected specs: `commands` (a new requirement; "A claimed *[bot prefix](../../../docs/glossary.md#bot-prefix)* replaces the login in future *bot* names" modified: one *bot* may move), `admin` ("Renaming a *bot* keeps its account" modified: who presses and which names; "A prefix rename moves all of an *[owner](../../../docs/glossary.md#owner)*'s *bots* by one press" modified: who presses; "Retiring a *bot* revokes its tokens first" modified: who presses, for `bot-delete` and `bot-enable`).
-- Affected code: `src/aimost/edgecmds.py` (the handler, its help and status), `src/aimost/commands.py` (the registry entry), `src/aimost_admin/executor.py` (the press rule and its setting, the result to the asker), `tests/test_commands.py`, `tests/test_admin.py`, `tests/test_admin_it.py`.
-- Affected docs: `docs/admin-relay.md` (the ways to ask, the setting), `README.md` (the command list).
+- Affected specs: `commands` (a new requirement; "A claimed *[bot prefix](../../../docs/glossary.md#bot-prefix)* replaces the login in future *bot* names" modified: one *bot* may move), `admin` ("A copy before, a check after, a rollback" and "A closed action list and an API path list" modified: the *bot* actions have no rollback; "Renaming a *bot* keeps its account" and "A prefix rename moves all of an *[owner](../../../docs/glossary.md#owner)*'s *bots* by one press" modified: who presses, any free name, the *card* explains; "Retiring a *bot* revokes its tokens first" modified: who presses, `bot-enable` instead of a rollback).
+- Affected code: `src/aimost/edgecmds.py` (the handler, its help and status), `src/aimost/commands.py` (the registry entry), `src/aimost_admin/executor.py` (the press, the explaining *card*, the reverse request in the result, the *bot* rollbacks removed), `tests/test_commands.py`, `tests/test_admin.py`, `tests/test_admin_it.py`.
+- Affected docs: `docs/admin-relay.md` (the ways to ask, the explaining *card*, undo by the reverse action), `README.md` (the command list).
 - Deployment: the *edge* of a server is updated; who may ask is the `bot-rename` and `bot-prefix-rename` entries of `EDGE_ADMIN_ORIGINS`, by default the *edge owner* only — a server that wants every person to move their own *bots* sets `*` for both.
