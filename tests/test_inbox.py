@@ -445,7 +445,7 @@ class Trace(IsolatedTest):
 
     @staticmethod
     def _lock_free(box):
-        import fcntl
+        from aimost import oslock as fcntl
         with open(box._f(".lock"), "a") as lk:
             try:
                 fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)

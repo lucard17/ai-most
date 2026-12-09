@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import fcntl
 import json
 import os
 import stat
@@ -15,6 +14,7 @@ from itenv import IT, requires_mattermost
 
 from aimost import botadmin, cli_bot, dispatch, linkctx, services
 from aimost import mattermost as mm
+from aimost import oslock as fcntl
 
 
 class Names(IsolatedTest):
@@ -1170,14 +1170,13 @@ class RenameLocal(RenameBase):
         self.assertEqual(botadmin.token_path(self.conn, "review").read_text(), "tok-review")
 
     def test_inbox_moved_under_the_old_lock(self):
-        import fcntl
         held = []
         real = fcntl.flock
 
         def spy(fd, op):
             held.append((getattr(fd, "name", fd), op))
             return real(fd, op)
-        with mock.patch.object(botadmin.fcntl, "flock", spy):
+        with mock.patch.object(botadmin.oslock, "flock", spy):
             self.rename(apply=True)
         self.assertTrue(any(str(n).endswith("ext-ai.lock") and op == fcntl.LOCK_EX for n, op in held), held)
 

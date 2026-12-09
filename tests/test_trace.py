@@ -301,7 +301,7 @@ class Rotation(IsolatedTest):
         self.assertEqual(stat.S_IMODE(os.stat(paths.trace_dir() / "decisions.jsonl.1").st_mode), 0o600)
 
     def test_a_writer_that_cannot_take_the_lock_appends_and_goes_on(self):
-        import fcntl
+        from aimost import oslock as fcntl
         os.environ["AIMOST_TRACE_MAX_BYTES"] = "1000"
         trace.record("routed", src="link", post="0" * 26, why="w" * 450)
         trace.record("routed", src="link", post="1" * 26, why="w" * 450)       # over the cap now
