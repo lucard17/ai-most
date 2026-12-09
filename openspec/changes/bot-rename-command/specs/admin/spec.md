@@ -2,7 +2,7 @@
 
 ### Requirement: Renaming a bot keeps its account
 `bot-rename` SHALL change the login of the asker's own *[bot](../../../../../docs/glossary.md#bot)* in place — `PUT /bots/{id}` with the new `username`, and the new `display_name` only when the display name equals the old login — so that the *bot* keeps its user id, *[bot owner](../../../../../docs/glossary.md#bot-owner)*, tokens, posts, threads and channel memberships; `description` MUST NOT be sent.
-The target SHALL be `{"username", "new_username"}` and MAY carry `"drop_prefix": true`; ownership, *[origin](../../../../../docs/glossary.md#origin)* and the press SHALL follow `bot-delete`: "own" is checked against the server and never taken from the request, an origin `*` acts only on the asker's own *bot*, a person named in the list may also rename a *bot* of the *edge* *[owner](../../../../../docs/glossary.md#owner)*; the request SHALL be formed by the asking role's *bot* or by `/bot rename` (commands spec), and the press SHALL count by `EDGE_ADMIN_RENAME_PRESS`: `confirmer` (the default) — by a *[confirmer](../../../../../docs/glossary.md#confirmer)*, as for every other action, the asker's request being the *bot owner*'s consent; `owner` — only by the *bot owner*, when a *confirmer* who is not the *bot owner*, pressing ✅ or ❌, is refused and spends neither the *[card](../../../../../docs/glossary.md#card)*'s nonce nor the *card* (the *bot owner*'s own ❌ ends the *card*); a *bot owner* who is a *confirmer* presses once.
+The target SHALL be `{"username", "new_username"}` and MAY carry `"drop_prefix": true`; ownership, *[origin](../../../../../docs/glossary.md#origin)* and the press SHALL follow `bot-delete`: "own" is checked against the server and never taken from the request, an origin `*` acts only on the asker's own *bot*, a person named in the list may also rename a *bot* of the *edge* *[owner](../../../../../docs/glossary.md#owner)*; the request SHALL be formed by the asking role's *bot* or by `/bot rename` (commands spec), and the press SHALL count by `EDGE_ADMIN_BOT_PRESS`: `confirmer` (the default) — by a *[confirmer](../../../../../docs/glossary.md#confirmer)*, as for every other action, the asker's request being the *bot owner*'s consent; `owner` — only by the *bot owner*, when a *confirmer* who is not the *bot owner*, pressing ✅ or ❌, is refused and spends neither the *[card](../../../../../docs/glossary.md#card)*'s nonce nor the *card* (the *bot owner*'s own ❌ ends the *card*); a *bot owner* who is a *confirmer* presses once.
 The dry run SHALL refuse, with a `refused` *[journal](../../../../../docs/glossary.md#journal)* line and no buttons: a person's account, a *bot* owned by someone else, a disabled *bot* ("enable it first"), a new name equal to the old one, a new name outside the server's username rule (1 to 64 of `a-z0-9._-`, not `all`, `channel`, `matterbot` or `system`), a new name any user or *bot* already holds, and, without `drop_prefix`, a new name under another person's prefix — one that starts with `<p>-` where `<p>` is another person's login or a *[bot prefix](../../../../../docs/glossary.md#bot-prefix)* another person holds.
 Which new names a rename without `drop_prefix` may take SHALL follow `EDGE_ADMIN_RENAME_NAMES`: `any` (the default) — any free name the rules above allow, under the *bot owner*'s own prefix, under none, or under another prefix the *bot owner* holds; `prefix` — only a name that keeps the old one's `<p>-`, where `<p>` is the *bot owner*'s login or a prefix the *bot owner* holds, a *bot* whose name carries no such prefix being refused ("rename it with an admin token").
 With `EDGE_ADMIN_RENAME_NAMES=any` one *bot* may change its prefix by `bot-rename`; `bot-prefix-rename` below moves all of the *bot owner*'s *bots* under a prefix at once, and `drop_prefix` removes the prefix and nothing else.
@@ -10,7 +10,7 @@ With `drop_prefix` the new name SHALL be exactly the old name without `<p>-`, wh
 The dry run SHALL list the old and the new login, whether the display name changes, what stays (id, tokens, posts, threads, channels, *bot owner*), that old posts keep the text `@<old>`, and the *[edge](../../../../../docs/glossary.md#edge)*'s own settings that name the old login as residue for its admin.
 After the patch the *edge* SHALL read again and record `done` only when `GET /users/{id}` answers the new login and `GET /users/username/<old>` answers 404 — not found.
 A rollback within 24 h, once, SHALL rename the *bot* back to the old login and display name from the copy, and SHALL be refused, writing nothing, when the old login is held by anyone by then; the rollback post SHALL say that the *bot owner*'s local state is moved back by `aimost bot rename <new> <old>`, and for a drop that the *[bridge](../../../../../docs/glossary.md#bridge)* must be restarted to learn the login back and that `BOT_SERVICE`, if it names the login, is changed by hand.
-The rollback's press SHALL count as the rename's press does, by `EDGE_ADMIN_RENAME_PRESS`. Test: `tests/test_admin.py` (BotRename), `tests/test_admin_it.py` (BotRename, on the disposable Mattermost)
+The rollback's press SHALL count as the rename's press does, by `EDGE_ADMIN_BOT_PRESS`. Test: `tests/test_admin.py` (BotRename), `tests/test_admin_it.py` (BotRename, on the disposable Mattermost)
 
 #### Scenario: rename the asker's own bot
 - **WHEN** ann asks to rename her *bot* @ann-ext-ai, display name `ann-ext-ai`, to @ann-ai-delegate, and presses ✅
@@ -63,8 +63,8 @@ Test: `tests/test_admin.py` (BotRename.test_drop_prefix_rollback)
 Test: `tests/test_admin_it.py` (BotRename.test_drop_prefix_on_a_real_server)
 
 #### Scenario: a confirmer presses a person's rename
-- **WHEN** Ivan's `/bot rename ivan-review ivan-reviewer` reached the *request card*, and a *confirmer* who is not Ivan presses ✅, with `EDGE_ADMIN_RENAME_PRESS` unset
-- **THEN** the press counts and the *bot* answers @ivan-reviewer; with `EDGE_ADMIN_RENAME_PRESS=owner` the same press is refused and the *card* waits for Ivan
+- **WHEN** Ivan's `/bot rename ivan-review ivan-reviewer` reached the *request card*, and a *confirmer* who is not Ivan presses ✅, with `EDGE_ADMIN_BOT_PRESS` unset
+- **THEN** the press counts and the *bot* answers @ivan-reviewer; with `EDGE_ADMIN_BOT_PRESS=owner` the same press is refused and the *card* waits for Ivan
 Test: `tests/test_admin.py` (BotRename.test_the_press_follows_the_setting) — NEW
 
 #### Scenario: one bot to any free name
@@ -73,7 +73,7 @@ Test: `tests/test_admin.py` (BotRename.test_the_press_follows_the_setting) — N
 Test: `tests/test_admin.py` (BotRename.test_any_free_name_follows_the_setting) — NEW
 
 ### Requirement: A prefix rename moves all of an owner's bots by one press
-`bot-prefix-rename` SHALL take `{"owner", "prefix", "new_prefix"}` and rename, by the patch and the read-back of `bot-rename`, every *bot* of the batch from `<prefix>-<rest>` to `<new_prefix>-<rest>`; the target's `owner` — the *bot owner* of the batch — SHALL be the asker, or the *edge* *owner* for a person named in the list, and the press SHALL count as for `bot-rename`, by `EDGE_ADMIN_RENAME_PRESS` — by a *confirmer* by default, only by that person with `owner`.
+`bot-prefix-rename` SHALL take `{"owner", "prefix", "new_prefix"}` and rename, by the patch and the read-back of `bot-rename`, every *bot* of the batch from `<prefix>-<rest>` to `<new_prefix>-<rest>`; the target's `owner` — the *bot owner* of the batch — SHALL be the asker, or the *edge* *owner* for a person named in the list, and the press SHALL count as for `bot-rename`, by `EDGE_ADMIN_BOT_PRESS` — by a *confirmer* by default, only by that person with `owner`.
 The *edge* SHALL derive the batch from the server and never take it from the request: every *bot*, enabled or disabled, whose `owner_id` is that *bot owner*'s and whose login starts with `<prefix>-`, except one under a longer prefix that *bot owner* holds, read by `GET /bots?include_deleted=true` page by page; a person's account, a *bot* of another *bot owner* and a shared *bot* MUST NOT be in it.
 A disabled *bot* of the batch SHALL be renamed like an enabled one and stay disabled, and its pair SHALL carry the marker "disabled" on the *card* and in the journal line.
 `new_prefix` SHALL be the *bot owner*'s login, or a prefix whose holder (`prefix_holder`) is the *bot owner*, or the *bot owner*'s latest executed claim not displaced (`active_prefix`), and SHALL NOT equal `prefix`; `prefix` itself needs no check, since only the *bot owner*'s own *bots* move away from it.
@@ -117,3 +117,19 @@ Test: `tests/test_admin.py` (BotPrefixRename.test_changed_before_press)
 - **WHEN** ann asks for a rollback within 24 h
 - **THEN** both *bots* answer their `ep-` logins again; when a person took @ep-deploy meanwhile, the rollback is refused naming them and neither *bot* is patched
 Test: `tests/test_admin.py` (BotPrefixRename.test_rollback, BotPrefixRename.test_rollback_name_taken, BotPrefixRename.test_the_rollback_press_follows_the_setting)
+
+### Requirement: Retiring a bot revokes its tokens first
+`bot-delete` SHALL retire the asker's own *bot* as the server itself deletes *bots* — `POST /bots/{id}/disable` (Mattermost 12 has no delete endpoint over REST): the *bot*'s live tokens SHALL be revoked before disabling and re-checked, since the server leaves them active and they would work again after an enable.
+The account and its posts SHALL stay.
+A rollback SHALL enable the *bot* back within 24 h but MUST NOT bring the tokens back — the *bot owner* takes a new one with `/bot-token`; the confirmation post and the rollback post SHALL say so.
+The press of `bot-delete`, of `bot-enable` and of their rollbacks SHALL count by `EDGE_ADMIN_BOT_PRESS`, as the press of a rename does: by a *[confirmer](../../../../../docs/glossary.md#confirmer)* by default, the asker's request being the *bot owner*'s consent; only by the *bot owner* with `owner`.
+
+#### Scenario: retire and roll back
+- **WHEN** a request retires ann's *bot* with two live tokens, a *confirmer* presses, and later the *owner* asks for a rollback
+- **THEN** the dry run lists the *bot*, "Live tokens: 2 — revoked", the press revokes both and disables the *bot* (`include_deleted` shows `delete_at`), the posts of the *bot* are untouched; the rollback enables the *bot*, the tokens stay revoked and the post says the *owner* takes a new one with `/bot-token`
+NEW. Test: `tests/test_admin.py` (BotDelete.test_retire_and_rollback)
+
+#### Scenario: a retired bot is not retired twice
+- **WHEN** a request retires a *bot* that is already disabled
+- **THEN** "already retired", no buttons
+NEW. Test: `tests/test_admin.py` (BotDelete.test_already_retired)
