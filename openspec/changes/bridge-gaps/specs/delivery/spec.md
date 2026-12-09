@@ -73,9 +73,16 @@ Test: `tests/test_dispatch.py` (FailureLine.test_permanent_class_parks_the_kind)
 Test: `tests/test_dispatch.py` (FailureLine.test_adapter_class) — NEW
 
 ### Requirement: A chat or woken turn that ends on an error is told in its thread
-When the harness reports that a turn ended on an error (for Claude Code its turn-failure hook), and the turn is a chat turn or one a wake started, the *[bridge](../../../../../docs/glossary.md#bridge)* SHALL post one line from the role's *bot* into the turn's thread naming the role, the class of the failure out of the same list as a failed wake, and whether a retry follows: the time the dispatcher wakes the role again when unread events remain, otherwise "no automatic retry — write again".
+When the harness reports that a turn ended on an error (for Claude Code its turn-failure hook), and the turn is a chat turn or one a wake started, the *[bridge](../../../../../docs/glossary.md#bridge)* SHALL post one line from the role's *bot* into the turn's thread.
+The line SHALL name:
+- the role;
+- the class of the failure, out of the same list as a failed wake;
+- whether a retry follows: the time the dispatcher wakes the role again when unread events remain, otherwise "no automatic retry — write again".
+
 What the line says of the error SHALL follow the same `AIMOST_FAILURE_DETAIL`.
-A turn started in the terminal MUST NOT be told in the chat. Test: `tests/test_hooks.py` (TurnFailure) — NEW
+A turn started in the terminal MUST NOT be told in the chat.
+
+Test: `tests/test_hooks.py` (TurnFailure) — NEW
 
 #### Scenario: the usage limit mid-turn
 - **WHEN** a turn of role review that a wake started for a person's post stops on the provider's usage limit, and no unread events remain

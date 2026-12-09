@@ -3,7 +3,14 @@
 ### Requirement: Receipts by reactions
 The addressee's *[bot](../../../../../docs/glossary.md#bot)* SHALL put 📬 when the *[bridge](../../../../../docs/glossary.md#bridge)* put the post into the inbox, 👀 when the session read it, ⚠️ — not delivered.
 The delivery hook SHALL put ✍️ instead of 👀 on a post it hands over in the middle of a running turn (after a tool call): the post entered the work under way.
-The delivery hook SHALL put ⏳ once on a post that is unread while a turn runs and that this turn will not take — a kind handed over only at the end of a turn, a peer's post in the *[owner](../../../../../docs/glossary.md#owner)*'s turn, a post to a Codex role during a turn the *owner*'s own prompt started (its events wait for that turn's `Stop`) — and the *bot*'s ⏳ SHALL be removed when 👀 goes on.
+
+The delivery hook SHALL put ⏳ once on a post that is unread while a turn runs and that this turn will not take, and the *bot*'s ⏳ SHALL be removed when 👀 goes on.
+Such a post is:
+- a kind handed over only at the end of a turn;
+- a peer's post in the *[owner](../../../../../docs/glossary.md#owner)*'s turn;
+- a post to a Codex role during a turn the *owner*'s own prompt started (its events wait for that turn's `Stop`).
+
+
 A post held by the hours keeps 🌙, a post to a session in `cli` mode keeps ⌨️; neither gets ⏳.
 A failing receipt MUST NOT break delivery.
 
