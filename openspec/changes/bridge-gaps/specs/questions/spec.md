@@ -20,7 +20,7 @@ Past the maximum age it MUST NOT remind again.
 **Closing.** The wait SHALL close on any of: the awaited one's post in the thread after the wait began, `aimost post --wait-done <id|thread>`, or a new wait in the same thread.
 A closed wait MUST NOT remind.
 
-**When the owner is awaited.** A wait on the *owner* SHALL also be one line in "Waiting for you", in its own section "Waits": the role, the note and a link to the thread.
+**Waiting for you.** A wait on the *owner* SHALL also be one line in "Waiting for you", in its own section "Waits": the role, the note and a link to the thread.
 The line SHALL go when the wait closes; the *owner*'s post in the thread closes it as any awaited one's does.
 
 `aimost post --open-waits` SHALL list the role's open waits with their next reminder.
