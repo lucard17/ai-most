@@ -781,14 +781,14 @@ class RealServer(IsolatedTest):
                          ("deploy api v1.2", ["api!12"], ["ansible-playbook deploy.yml"]))
         self.assertIsNone(confirm.spend("deployer", out["id"]), "the record is fresh and unused")
 
-    def test_outsider_press_does_not_count_and_expires(self):
+    def test_outsider_press_does_not_count_and_the_card_stays_open(self):
         t, out = self.run_request(timeout=3)
         post = self.wait_post()
         self.press(post, IT["AIMOST_IT_USER_ID_OUTSIDER"], "outsider", allowed=False)
         t.join(20)
         self.assertEqual(out.get("code"), 2)
         msg = mm.api(self.conn, "GET", f"/posts/{post['id']}", token=self.owner_tok)["message"]
-        self.assertTrue(msg.endswith("**Rollback:** redeploy v1.1\n\n⌛ expired without an answer"), msg)
+        self.assertTrue(msg.endswith("**Rollback:** redeploy v1.1"), msg)   # not closed: a later press still counts
 
     def test_owner_declines(self):
         t, out = self.run_request(timeout=20)
