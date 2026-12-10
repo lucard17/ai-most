@@ -11,7 +11,7 @@ Then the session ran a reply in the thread chained with a command that is not on
 
 - The line about posts from peers that the inbox hook adds mid-turn depends on who started the turn.
   In a turn the *[owner](../../../docs/glossary.md#owner)* started it stays as it is: the post waits for a turn of its own.
-  In any other turn it says that the post comes at the end of this turn, and that the turn which reads it is read-only, a reply in the thread included.
+  In any other turn it says that the post comes at the end of this turn, and that the turn which reads it is read-only, yet a reply in the thread passes.
 - A refusal of the peer guard for a shell command names the command of the chain that is not on the read-only list.
   It also says that the other commands of the chain that only read — a reply in the thread with `aimost post`, `aimost thread`, `git log` — pass when they are run on their own.
 
