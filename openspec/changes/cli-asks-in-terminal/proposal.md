@@ -5,7 +5,7 @@
 The ask guard covers one direction only.
 A session whose questions belong in chat cannot ask in the terminal: its question dialog is refused with a hint to `aimost post --ask`.
 The other way is open: a session in `cli` mode can still post a question *[card](../../../docs/glossary.md#card)* to the *[owner](../../../docs/glossary.md#owner)* in chat.
-On 10.12 a session in `cli` did so, and the *owner* found a card in chat for a session they were typing into, and asked why.
+On 10.12 a session in `cli` did so, and the *owner* found a *card* in chat for a session they were typing into, and asked why.
 The *owner*'s wish: the rule holds always, by a hook, not by a session's memory.
 
 ## What changes
@@ -18,6 +18,6 @@ The *owner*'s wish: the rule holds always, by a hook, not by a session's memory.
 ## Impact
 
 - Affected specs: `authority` (one requirement added).
-- Affected code: `src/aimost/hooks.py` (the ask guard learns the shell tool), `hooks/hooks.json` (its registration on `Bash`), the Codex adapter's hook list if it registers the ask guard.
+- Affected code: `src/aimost/hooks.py` (the ask guard learns the shell tool), `hooks/hooks.json` (its registration on `Bash`), the Codex *[adapter](../../../docs/glossary.md#adapter)*'s hook list if it registers the ask guard.
 - Affected tests: `tests/test_hooks.py` (AskGuard, AskGuardAuto), `tests/test_plugin.py` (registration).
 - Deployment: a release of the plugin; nothing to set.
