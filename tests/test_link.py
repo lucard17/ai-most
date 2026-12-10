@@ -266,6 +266,21 @@ class EdgeCards(IsolatedTest):
             x.on_post(post, "deployer", {"since": 0, "seen": []}, self.CH, 0)
         return x, seen
 
+    def test_a_press_on_a_confirmation_reaches_the_late_reader(self):
+        """(authority, "A press on a confirmation reaches the session") a confirm record of this bot, posted or kept in the
+        card, is read by confirm.late_presses for that card; another bot's record is not."""
+        got = []
+        rec = {"id": "R1", "user_id": "EDGE", "channel_id": "C", "message": "🔒", "create_at": 10, "update_at": 10,
+               "props": {"aimost_press": {"post": "K1", "kind": "confirm", "requester": "BOT", "user_id": "U"}}}
+        card = self.card(props={"aimost_card": {"kind": "confirm", "id": "c1", "requester": "BOT", "request": "R",
+                                                "nonce": "n"}})
+        other = dict(rec, props={"aimost_press": dict(rec["props"]["aimost_press"], requester="OTHER")})
+        with mock.patch.object(link.confirm, "late_presses",
+                               lambda conn, who, call, post_id, put: got.append((who, post_id)) or []):
+            for post in (rec, card, other):
+                self.feed(post)
+        self.assertEqual(got, [("deployer", "K1"), ("deployer", "K1")])
+
     def test_an_edge_card_is_not_a_message(self):
         x, seen = self.feed(self.card())
         self.assertEqual(seen, [("K1", "deployer")], "its press reaches the role's question upkeep")

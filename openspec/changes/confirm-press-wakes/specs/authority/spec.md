@@ -15,19 +15,19 @@ A press that does not count (by someone not allowed, on a *card* someone edited)
 #### Scenario: the owner presses ✅ while the session is idle
 - **WHEN** a session asked to confirm a merge, stopped waiting and ended its turn, and the *owner* presses ✅
 - **THEN** one `answer` event names the confirmation and says to repeat the command with `AIMOST_CONFIRM=<id>`, the session is woken for it, and the repeated command passes
-Test: NEW — `tests/test_waiting.py` (ConfirmPress.test_a_press_puts_one_event)
+Test: `tests/test_confirm.py` (EdgeCard.test_a_press_puts_one_event, EdgeCard.test_the_end_of_the_wait_leaves_the_card_open), `tests/test_link.py` (EdgeCards.test_a_press_on_a_confirmation_reaches_the_late_reader)
 
 #### Scenario: a press after the life of a confirmation
 - **WHEN** the *owner* presses ✅ 20 minutes after the *card* was posted
 - **THEN** the event says the confirmation is too old and to ask again, and `AIMOST_CONFIRM=<id>` is refused
-Test: NEW — `tests/test_waiting.py` (ConfirmPress.test_a_late_press_writes_no_mark)
+Test: `tests/test_confirm.py` (EdgeCard.test_a_late_press_writes_no_mark)
 
 #### Scenario: a decline
 - **WHEN** the *owner* presses ❌ on a confirmation
 - **THEN** one event says the action is declined and is not to run
-Test: NEW — `tests/test_waiting.py` (ConfirmPress.test_a_decline_puts_one_event)
+Test: `tests/test_confirm.py` (EdgeCard.test_a_decline_puts_one_event)
 
 #### Scenario: the event is not a confirmation
 - **WHEN** an event of the same text lands in the inbox without the *edge*'s record, and the session runs the command with `AIMOST_CONFIRM=<id>`
 - **THEN** refused as an unconfirmed action
-Test: NEW — `tests/test_confirm.py` (RequestAttested.test_an_inbox_event_does_not_confirm)
+Test: `tests/test_confirm.py` (EdgeCard.test_an_inbox_event_does_not_confirm, EdgeCard.test_a_spent_mark_is_not_written_again)

@@ -22,6 +22,6 @@ On 10.12 the *[owner](../../../docs/glossary.md#owner)* pressed ✅ on a merge c
 ## Impact
 
 - Affected specs: `authority` (one requirement added).
-- Affected code: `src/aimost/link.py` (records of kind `confirm` are passed on, today only `question` ones are), `src/aimost/waiting.py` (a new reader of presses on a confirmation *card*, remembering told records by id as `on_questions` does), `src/aimost/confirm.py` (the mark written by the *bridge*, the end of the wait without closing the *card*, the text of the event).
-- Affected tests: `tests/test_link.py` or `tests/test_waiting.py` (a press becomes one event), `tests/test_confirm.py` (the event does not confirm).
+- Affected code: `src/aimost/link.py` (records of kind `confirm` are passed on, today only `question` ones are), `src/aimost/confirm.py` (a new reader of presses on a confirmation *card* nobody waits for, the mark written by the *bridge*, the end of the wait without closing the *card*, the text of the event).
+- Affected tests: `tests/test_link.py` (a press record reaches the reader), `tests/test_confirm.py` (a press becomes one event, the event does not confirm).
 - Deployment: a release of the plugin and a restart of the *bridge*; the *edge* is unchanged.

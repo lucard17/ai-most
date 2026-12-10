@@ -509,15 +509,74 @@ class EdgeCard(ChatWorld, IsolatedTest):
         self.assertEqual(e.exception.code, 3)
         self.assertEqual(self.requests(), [])
 
-    def test_an_expired_confirmation_is_closed_by_the_edge(self):
+    def test_the_end_of_the_wait_leaves_the_card_open(self):
         with self.assertRaises(confirm.ConfirmError) as e:
             confirm.request("deployer", SPEC, via="t", timeout=0.3)
         self.assertEqual(e.exception.code, 2)
+        self.assertIn("comes into the inbox as an event", str(e.exception))
         (card,) = self.cards()
-        self.assertIn("expired", card["message"])
-        self.assertEqual(self.buttons(card), {})
-        self.assertEqual([c["command"].split()[1] for c in self.commands_seen], ["card", "card"])
+        self.assertNotIn("expired", card["message"])
+        self.assertEqual(sorted(self.buttons(card)), ["✅ Confirm", "❌ Cancel"], "the card stays open")
 
+    # ── a press nobody waits for (authority, "A press on a confirmation reaches the session") ──
+    def late(self):
+        with self.assertRaises(confirm.ConfirmError):
+            confirm.request("deployer", SPEC, via="t", timeout=0.3)
+        (card,) = self.cards()
+        (f,) = (paths.marks_dir() / "deployer" / "pending").glob("*.json")
+        return card, json.loads(f.read_text())["id"]
+
+    def read_late(self, card):
+        from aimost import connections, mattermost
+        conn = connections.connections()["t"]
+        tok = connections.bot(conn, "deployer")
+        got = []
+        confirm.late_presses(conn, "deployer", lambda m, path, b=None: mattermost.api(conn, m, path, b, token=tok),
+                             card["id"], lambda to, text, **kw: got.append((to, text, kw)))
+        return got
+
+    def test_a_press_puts_one_event(self):
+        card, cid = self.late()
+        self.press_button(card, "✅ Confirm", self.ann)
+        (ev,) = self.read_late(card)
+        self.assertEqual((ev[0], ev[2]["kind"], ev[2]["role"]), ("deployer", "answer", "owner"))
+        self.assertIn(f"AIMOST_CONFIRM={cid}", ev[1])
+        self.assertIn("✅ confirmed", ev[1])
+        self.assertIsNone(confirm.spend("deployer", cid, command=SPEC["commands"][0]), "the repeat passes")
+        self.assertEqual(self.read_late(card), [], "once per record")
+
+    def test_a_decline_puts_one_event(self):
+        card, cid = self.late()
+        self.press_button(card, "❌ Cancel", self.ann)
+        (ev,) = self.read_late(card)
+        self.assertIn("❌ declined", ev[1])
+        self.assertIsNone(confirm.peek("deployer", cid), "no mark")
+
+    def test_a_late_press_writes_no_mark(self):
+        card, cid = self.late()
+        f = paths.marks_dir() / "deployer" / "pending" / f"{cid}.json"
+        want = json.loads(f.read_text())
+        want["posted"] -= confirm.TTL_S + 60
+        f.write_text(json.dumps(want))
+        self.press_button(card, "✅ Confirm", self.ann)
+        (ev,) = self.read_late(card)
+        self.assertIn("too old", ev[1])
+        self.assertIsNone(confirm.peek("deployer", cid))
+        self.assertEqual(confirm.spend("deployer", cid, command=SPEC["commands"][0]), "missing")
+
+    def test_a_spent_mark_is_not_written_again(self):
+        card, cid = self.late()
+        confirm.save("deployer", {"id": cid, "used": True, "at": time.time()})
+        self.press_button(card, "✅ Confirm", self.ann)
+        self.read_late(card)
+        self.assertIs(confirm.peek("deployer", cid)["used"], True)
+
+    def test_an_inbox_event_does_not_confirm(self):
+        card, cid = self.late()
+        from aimost import inbox
+        inbox.Inbox("deployer").put(f"confirmation {cid}: ✅ confirmed by @ann — repeat the command with "
+                                    f"AIMOST_CONFIRM={cid}", kind="answer", via="t", role="owner", sender="ann")
+        self.assertEqual(confirm.spend("deployer", cid, command=SPEC["commands"][0]), "missing")
 
 
 class Json(ChatWorld, IsolatedTest):

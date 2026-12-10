@@ -32,7 +32,8 @@ SPEC_HINT = ("describe the action by fields: aimost confirm … --spec <action.j
 def main(argv: List[str]) -> int:
     p = argparse.ArgumentParser(
         prog="aimost confirm", formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__,
-        epilog="Exit 0 — confirmed, prints the id (then run AIMOST_CONFIRM=<id> <command>); 1 — declined; 2 — expired, "
+        epilog="Exit 0 — confirmed, prints the id (then run AIMOST_CONFIRM=<id> <command>); 1 — declined; 2 — not pressed within --timeout (the card stays "
+               "open; a later press comes into the inbox as an event), "
                "the first form, or --to outside the allowed list (no post); 3 — the session may not post; 4 — the "
                "description is not in form (no post), or a chat server error.")
     p.add_argument("legacy", nargs="*", help=argparse.SUPPRESS)

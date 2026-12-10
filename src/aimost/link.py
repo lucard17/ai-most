@@ -53,7 +53,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
-from . import (activity, askstore, attest, commands, connections, heartbeat, hours, inbox, linkctx, mattermost, paths,
+from . import (activity, askstore, attest, commands, confirm, connections, heartbeat, hours, inbox, linkctx, mattermost, paths,
                prefixsuggest, trace, waiting, ws, looparb)
 from .names import P
 
@@ -791,11 +791,25 @@ class Link:
         st["seen"] = st["seen"][-2000:]
         jsave(sp, st)
 
+    def on_confirm_press(self, post_id: str, who: str) -> None:
+        """A press on a confirmation card of this bot that ``aimost confirm`` no longer waits for: the event and the mark
+        (authority spec). Never raises."""
+        if not post_id:
+            return
+        try:
+            for cid in confirm.late_presses(self.c, who, lambda m, path, b=None: self.api(m, path, b, who=who), post_id,
+                                            waiting.put_event):
+                log(f"[{self.name}] {who}: a press on confirmation {cid} → the inbox")
+        except Exception as e:
+            log(f"[{self.name}] {who}: a press on confirmation card {post_id[:6]} not read: {e}")
+
     def on_post(self, p: dict, who: str, st: dict, ch: dict, base: int) -> None:
         props = p.get("props") or {}
         edge = self.ctx.edge_id()
         if attest.is_press_post(p, edge):
             rec = props[attest.PRESS]
+            if rec.get("kind") == "confirm" and rec.get("requester") == self.ids[who]:
+                self.on_confirm_press(str(rec.get("post") or ""), who)
             if rec.get("kind") == "question" and rec.get("requester") == self.ids[who]:
                 # the "❓" button leaves a record and no change of the card: the card is read for it
                 try:
@@ -817,6 +831,8 @@ class Link:
                     prefixsuggest.on_answer(self, p, who)
                 else:
                     waiting.on_post(self.c, p, who)
+                if card.get("kind") == "confirm":
+                    self.on_confirm_press(p["id"], who)      # a record kept in the card itself (EDGE_PRESS_POSTS off)
                 for fn in list(POST_HOOKS):
                     try:
                         fn(self, p, who)

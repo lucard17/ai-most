@@ -563,29 +563,116 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
                for a in att.get("actions") or [] if a.get("id") in ("yes", "no")]
     seen = (attest.text_hash(without_rule(msg)), listed_commands(spec.get("commands") or []),
             rule_line(spec.get("merges") or []), buttons)
+    want = {"id": cid, "role": role, "owners": sorted(ids[n] for n in connections.owners(conn, role) if n in ids), "action": action, "details": details, "mrs": spec.get("mrs") or [],
+            "merges": spec.get("merges") or [], "commands": spec.get("commands") or [], "post": pid,
+            "via": conn["NAME"], "allowed": sorted(allowed), "edge": edge, "me": me, "seen": list(seen),
+            "posted": time.time()}
     while time.time() < deadline:
         for done in attest.presses(api, edge, pid):
-            # only the edge's record counts — the post's own properties, a typed "yes" and a reaction never do
-            if done.get("kind") != "confirm" or done.get("id") != cid or done.get("user_id") not in allowed:
+            verdict = judge(want, done)
+            if verdict is None:
                 continue
-            if done.get("answer") != "yes":
+            if verdict == "no":
                 raise ConfirmError("❌ declined", 1, {"id": cid, "answer": "no", "by": done.get("by"),
                                                      "user_id": done.get("user_id")})
-            if done.get("author") != edge or done.get("requester") != me \
-                    or (done.get("hash"), list(done.get("block") or []), done.get("rule"), done.get("buttons")) != seen:
-                # ``block`` null and [] both say "no commands" (a record without commands read back as null, 09.12)
+            if verdict == "changed":
                 raise ConfirmError("the post was not what this confirmation sent when it was pressed — not counted", 2)
-            save(role, {"id": cid, "action": action, "details": details, "by": done.get("by"), "at": time.time(),
-                        "used": False, "mrs": spec.get("mrs") or [], "merges": spec.get("merges") or [],
-                        "commands": spec.get("commands") or [], "record": done["record"], "post": pid, "card": pid,
-                        "via": conn["NAME"]})
+            save(role, mark_of(want, done))
             if pressed is not None:
                 pressed.update({"id": cid, "answer": "yes", "by": done.get("by"), "user_id": done.get("user_id"),
                                 "record": done["record"]})
             return cid
         time.sleep(every)
+    # the card stays open for the life of a confirmation: a later press reaches the session as an event, and the
+    # bridge writes the mark from the edge's record (authority spec)
+    save_pending(role, want)
+    raise ConfirmError("⌛ not pressed within the wait — the card stays open for 15 minutes from its post; a press on "
+                       "it comes into the inbox as an event, and after ✅ the command with "
+                       f"AIMOST_CONFIRM={cid} passes", 2)
+
+
+def judge(want: dict, done: dict) -> Optional[str]:
+    """What a press record says for the confirmation ``want``: None — not its press (another card or id, a presser not
+    allowed); ``no`` — declined; ``changed`` — the post was not what the confirmation sent; ``yes``. Only the edge's
+    record counts — the post's own properties, a typed "yes" and a reaction never do."""
+    if done.get("kind") != "confirm" or done.get("id") != want["id"] or done.get("user_id") not in want["allowed"]:
+        return None
+    if done.get("answer") != "yes":
+        return "no"
+    seen = tuple(want["seen"])
+    if done.get("author") != want["edge"] or done.get("requester") != want["me"] \
+            or (done.get("hash"), list(done.get("block") or []), done.get("rule"), done.get("buttons")) != \
+            (seen[0], list(seen[1] or []), seen[2], seen[3]):
+        # ``block`` null and [] both say "no commands" (a record without commands read back as null, 09.12)
+        return "changed"
+    return "yes"
+
+
+def mark_of(want: dict, done: dict) -> dict:
+    """The session's local mark of a confirmation pressed ✅, from the edge's record ``done``."""
+    return {"id": want["id"], "action": want["action"], "details": want["details"], "by": done.get("by"),
+            "at": time.time(), "used": False, "mrs": want["mrs"], "merges": want["merges"],
+            "commands": want["commands"], "record": done["record"], "post": want["post"], "card": want["post"],
+            "via": want["via"]}
+
+
+def _pending_dir(role: str) -> Path:
+    return paths.marks_dir() / inbox.valid_name(role) / "pending"
+
+
+def save_pending(role: str, want: dict) -> None:
+    """What a confirmation waits for after ``aimost confirm`` stopped waiting, for the bridge to read a later press."""
+    d = paths.private_dir(_pending_dir(role))
+    for old in d.glob("*.json"):           # a confirmation nobody pressed in its life: nothing more to wait for
+        try:
+            if time.time() - old.stat().st_mtime > 2 * TTL_S:
+                old.unlink()
+        except OSError:
+            pass
+    tmp = d / f".{want['id']}.tmp"
+    tmp.write_text(json.dumps(want, ensure_ascii=False))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, d / f"{want['id']}.json")
+
+
+def late_presses(conn: dict, role: str, call: Callable[..., object], post_id: str,
+                 put: Callable[..., None]) -> List[str]:
+    """The bridge's reader of a press on a confirmation card nobody waits for any more (authority spec): one ``answer``
+    event per pending confirmation of that card, and on ✅ within the life of a confirmation the session's mark, written
+    from the edge's record unless the session already has one. → the ids handled."""
+    d = _pending_dir(role)
     try:
-        cardreq.change(api, conn, card, {"kind": "close", "outcome": "expired", "why": ""}, props={"agent": role})
-    except cardreq.EdgeDown:
-        log("the card was not closed: the edge did not answer — it stays, and a press on it counts no more")
-    raise ConfirmError("⌛ expired", 2)
+        files = sorted(d.glob("*.json"))
+    except OSError:
+        return []
+    handled = []
+    for f in files:
+        try:
+            want = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(want, dict) or want.get("post") != post_id or want.get("via") != conn.get("NAME"):
+            continue
+        for done in attest.presses(call, want["edge"], post_id):
+            verdict = judge(want, done)
+            if verdict is None:
+                continue
+            cid, by = want["id"], done.get("by") or "?"
+            what = f"confirmation {cid} «{want['action']}»"
+            if verdict == "no":
+                text = f"{what}: ❌ declined by @{by} — do not run it"
+            elif verdict == "changed":
+                text = f"{what}: pressed by @{by}, but the post was not what the confirmation sent — not counted; ask again"
+            elif time.time() - float(want.get("posted") or 0) > TTL_S:
+                text = f"{what}: ✅ by @{by}, but later than 15 minutes after the card — too old; ask again"
+            else:
+                if peek(role, cid) is None:    # a mark the session already has (and maybe spent) stays as it is
+                    save(role, mark_of(want, done))
+                text = f"{what}: ✅ confirmed by @{by} — repeat the command with AIMOST_CONFIRM={cid}"
+            owner_ids = set(want.get("owners") or [])
+            put(role, text, sender=by, kind="answer", via=want["via"], thread=post_id, post=post_id,
+                role="owner" if not owner_ids or done.get("user_id") in owner_ids else "person")
+            f.unlink(missing_ok=True)
+            handled.append(cid)
+            break
+    return handled
