@@ -402,7 +402,7 @@ def _trace_peer_deferred(box: "inbox.Inbox", name: str, pp: Tuple[int, List[str]
 def _cards_to(cmd: str) -> List[Optional[List[str]]]:
     """The addressees of each ``aimost post … --ask`` in a shell command: a list of logins from ``--to``, None — no
     ``--to`` (the owner). A heredoc body and quoted text are data, not commands."""
-    text = HEREDOC.sub(r"\3", cmd).replace("\\\n", " ").replace("\n", " ; ")
+    text = HEREDOC.sub(r"\3", cmd).replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
     try:
         lx = shlex.shlex(text, posix=True, punctuation_chars=";&|()")
         lx.whitespace_split = True
@@ -413,14 +413,20 @@ def _cards_to(cmd: str) -> List[Optional[List[str]]]:
     found, seg = [], []
     for t in toks + [";"]:
         if t and set(t) <= set(";&|()"):
-            w = [x for x in seg if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", x)] if seg else []
+            w = list(seg)
+            # shell grammar words, variable assignments and the wrappers that run the next word, as the peer guard reads
+            while w and (w[0] in SHELL_WORDS or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0])
+                         or w[0] in ("timeout", "nice", "time", "command", "env", "exec")):
+                w = w[1:]
+                while w and w[0].startswith("-") or (w and re.match(r"^\d+[smh]?$", w[0])):
+                    w = w[1:]
             if len(w) >= 2 and os.path.basename(w[0]) == "aimost" and w[1] == "post" and "--ask" in w:
-                to = None
+                to = None   # the last --to wins, as in the post command itself
                 for i, x in enumerate(w):
                     if x == "--to" and i + 1 < len(w):
-                        to = (to or []) + [y.strip().lstrip("@") for y in w[i + 1].split(",") if y.strip()]
+                        to = [y.strip().lstrip("@") for y in w[i + 1].split(",") if y.strip()]
                     elif x.startswith("--to="):
-                        to = (to or []) + [y.strip().lstrip("@") for y in x[5:].split(",") if y.strip()]
+                        to = [y.strip().lstrip("@") for y in x[5:].split(",") if y.strip()]
                 found.append(to)
             seg = []
         else:
@@ -464,6 +470,8 @@ def ask_guard(inp: dict) -> Result:
     if not paths.inbox_dir().is_dir() or inp.get("agent_id"):
         return PASS
     if inp.get("tool_name") not in (None, "AskUserQuestion"):
+        if "--ask" not in str((inp.get("tool_input") or {}).get("command") or ""):
+            return PASS   # the common case, before any role lookup
         name = role_of(inp.get("session_id") or "", inp)
         return card_guard(inp, name) if name else PASS
     name = role_of(inp.get("session_id") or "", inp)

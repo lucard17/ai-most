@@ -869,7 +869,10 @@ class AskGuard(HookTest):
         inbox.set_mode(self.ROLE, "cli")
         for cmd in ('aimost post --via it --ask "Merge X?" "1" "2"',
                     'aimost post --via it --to owner1 --ask "Merge X?" "1" "2"',
-                    'cd /tmp && aimost post --ask q.json --to owner1,bob'):
+                    'cd /tmp && aimost post --ask q.json --to owner1,bob',
+                    'if true; then aimost post --ask q 1 2; fi', 'timeout 30 aimost post --ask q 1 2',
+                    'env A=1 aimost post --ask q 1 2', 'id=`aimost post --ask q 1 2`', 'x=$(aimost post --ask q 1)',
+                    'aimost post --to bob --to owner1 --ask q 1 2'):
             r = self.card(self.sid, cmd)
             self.assertTrue(self.denied(r), cmd)
             self.assertIn("terminal", r.stdout)
@@ -878,7 +881,8 @@ class AskGuard(HookTest):
     def test_a_card_to_a_colleague_passes_in_cli(self):
         inbox.set_mode(self.ROLE, "cli")
         for cmd in ('aimost post --thread t --to bob --ask "Ready?" "1" "2"', 'aimost post --thread t "done"',
-                    'aimost confirm --via it --spec a.json', 'echo "aimost post --ask x"'):
+                    'aimost confirm --via it --spec a.json', 'echo "aimost post --ask x"',
+                    'aimost post --to owner1 --to bob --ask q 1 2'):
             self.assertEqual(self.card(self.sid, cmd).stdout, "", cmd)
         inbox.set_mode(self.ROLE, "chat")
         self.assertEqual(self.card(self.sid, 'aimost post --ask "Merge X?" "1" "2"').stdout, "", "chat label")
