@@ -30,7 +30,7 @@ An alarm kept there and delivered as an inbox event outlives restarts and compac
 ## Impact
 
 - Affected specs: new `reminders`; `authority` (one requirement added: what a peer turn may do with reminders).
-- Affected code: new `src/aimost/reminders.py` (the store, the time forms, the next time), `src/aimost/cli.py` (`aimost remind`), `src/aimost/dispatch.py` (the due check in each pass, the unread alert), `src/aimost/commands.py` (`/agent remind`, `/agent reminders`), `src/aimost/hooks.py` (the peer guard's rule for `aimost remind`), `src/aimost/trace.py` (the two codes), a skill `skills/remind/SKILL.md`.
+- Affected code: new `src/aimost/reminders.py` (the store, the time forms, the next time), `src/aimost/inbox.py` (the turn marks of a reminder by its weight, no preview in the log), `src/aimost/cli.py` (`aimost remind`), `src/aimost/dispatch.py` (the due check in each pass, the unread alert), `src/aimost/commands.py` (`/agent remind`, `/agent reminders`), `src/aimost/hooks.py` (the peer guard's rule for `aimost remind`), `src/aimost/trace.py` (the two codes), a skill `skills/remind/SKILL.md`.
 - Affected tests: new `tests/test_reminders.py`; `tests/test_dispatch.py`, `tests/test_commands.py`, `tests/test_hooks.py` (PeerGuard).
 - Deployment: a release of the plugin and a restart of the dispatcher; the *[edge](../../../docs/glossary.md#edge)* is unchanged.
 - Out of scope: checking that the action a reminder asks for was done — a reminder guarantees that the role is told and woken, not that it acts.
