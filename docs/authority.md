@@ -98,6 +98,8 @@ A mark written by hand has no such record and is refused; with the chat server u
 
 A merge is stricter: `glab mr merge` and `gh pr merge` pass on `merges` only when the command is exactly one merge (optionally after `cd <dir> &&`) and the confirmation names that merge request in its `merges` field.
 A merge string inside a chain or a comment does not count, and a confirmation with no `merges` covers no merge; such a command is compared with `commands` like any other.
+A merge request is named either way, `repo!N` or `repo#N`: `web!3` in `merges` covers `gh pr merge 3`, which the guard reads as `web#3`.
+Each merge request in `merges` goes through once, as the card's rule line promises, and the confirmation is spent when the last of them has merged.
 A "yes" to closing a review whose card shows a merge request does not cover merging it.
 
 The card shows each command in a code block of its own, and the edge copies them as a list, so a command of two lines is not two commands; a "no" on a confirmation settles it for good, and the edge records no press on a card a bot drew or one that was edited after the edge's own last write.

@@ -171,6 +171,17 @@ def merge_ref(command: str, cwd: str = "") -> Optional[str]:
     return f"{repo.rstrip('/').rsplit('/', 1)[-1]}{'!' if gl else '#'}{nums[0]}"
 
 
+def ref_key(ref: str) -> str:
+    """One merge request however it is written: ``repo!N`` (GitLab's mark, the one the cards show) and ``repo#N``
+    (GitHub's) name the same one, case aside."""
+    return re.sub(r"[!#](?=\d+$)", "!", str(ref or "").strip()).lower()
+
+
+def names_merge(merges: Sequence[str], ref: Optional[str]) -> bool:
+    """``ref`` is one of ``merges``, written with ``!`` or ``#``."""
+    return bool(ref) and ref_key(ref) in {ref_key(x) for x in merges or []}
+
+
 _SEPARATORS = re.compile(r"&&|\|\||[;|&\n]")
 _UNSAFE_IN_MERGE = re.compile(r"[`$(){}<>]")
 
@@ -291,7 +302,8 @@ def verify(role: str, mark: dict, cid: str, now: float, budget_s: float = attest
     return None
 
 
-def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[str] = None) -> Optional[str]:
+def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[str] = None,
+          merge: Optional[str] = None) -> Optional[str]:
     """Use confirmation ``cid`` of the role. None — spent now (the command may run); otherwise why not: ``missing``,
     ``used or older than 15 minutes``, ``not attested`` (the mark has no press record on the chat server that checks, or
     the file's commands are not what the owner saw), ``chat unreachable, retry later``, and with ``command`` also
@@ -326,7 +338,8 @@ def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[st
             listed = [normalize_command(c) for c in rec.get("commands") or [] if isinstance(c, str)]
             if not cmd or cmd not in listed:
                 return "not covered"
-        key = MERGE_KEY if cmd is None else cmd
+        # a merge of the confirmation's ``merges`` goes through once each, as its card promises
+        key = (MERGE_KEY + (ref_key(merge) if merge else "")) if cmd is None else cmd
         ledger = ledger_read(role)
         done = [k for k in ledger.get(str(rec.get("record")), []) if isinstance(k, str)]
         if key in done:
@@ -337,7 +350,10 @@ def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[st
         ledger[str(rec["record"])] = done + [key]
         ledger_write(role, ledger)
         if cmd is None:
-            rec["used"], rec["used_at"] = True, now
+            merged = [ref_key(x) for x in rec.get("merged") or []] + ([ref_key(merge)] if merge else [])
+            rec["merged"] = merged
+            if not merge or all(ref_key(x) in merged for x in rec.get("merges") or []):
+                rec["used"], rec["used_at"] = True, now
         else:
             ran = [normalize_command(c) for c in rec.get("ran") or []]
             rec["ran"] = ran + [cmd]
