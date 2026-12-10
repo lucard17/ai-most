@@ -494,6 +494,37 @@ class Trace(IsolatedTest):
                   {"since": 0, "seen": [], "got": []}, self.DM, 50)
         self.assertTrue(any("muted" in (b or {}).get("message", "") for m, _, b in x.sent if m == "POST"), x.sent)
 
+    def run_cmd(self, x, sub, args, root=""):
+        p = self.command_post("EDGE", sub=sub, args=args, root=root)
+        p["id"] = "c" * 26
+        x.commands["done"] = []
+        x.on_post(p, "deployer", {"since": 0, "seen": [], "got": []}, self.DM, 50)
+        return [(b or {}).get("message", "") for m, _, b in x.sent if m == "POST" and "message" in (b or {})][-1]
+
+    def test_remind_through_the_command_post(self):
+        """reminders spec, the chat: the bot named by its username is the role; the reminder's thread is the command
+        post when it was typed outside a thread; rm takes the role second."""
+        from aimost import reminders
+        x = self.command_world()
+        out = self.run_cmd(x, "remind", ("me-deployer", "08:40", "deploy", "the", "window"))
+        self.assertIn("deployer: reminder", out)
+        (r,) = reminders.items("deployer")
+        self.assertEqual((r["text"], r["setter"], r["weight"], r["via"], r["thread"]),
+                         ("deploy the window", "own", "owner", "t", "c" * 26))
+        self.assertIn("deploy the window", self.run_cmd(x, "reminders", ("deployer",)))
+        self.assertIn("is not the bot of role other", self.run_cmd(x, "remind", ("other", "08:40", "x")))
+        self.assertIn("removed", self.run_cmd(x, "remind", ("rm", "deployer", r["id"])))
+        self.assertEqual(reminders.items("deployer"), [])
+        self.run_cmd(x, "remind", ("deployer", "08:40", "in", "a", "thread"), root="t" * 26)
+        self.assertEqual(reminders.items("deployer")[0]["thread"], "t" * 26)
+
+    def test_a_bot_username_names_its_own_role_only(self):
+        x = self.command_world()
+        x.on_post(self.command_post("EDGE", args=("me-deployer", "status?")), "deployer",
+                  {"since": 0, "seen": [], "got": []}, self.DM, 50)
+        (e,) = [e for _, e in inbox.Inbox("deployer").unread()]
+        self.assertEqual(e["text"], "/agent ask status?")
+
     def test_two_roles_are_two_records(self):
         x = self.world()
         x.bots["reviewer"], x.ids["reviewer"], x.handle["reviewer"] = "tok2", "BOT2", "me-reviewer"

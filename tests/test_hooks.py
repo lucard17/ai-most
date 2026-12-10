@@ -203,6 +203,52 @@ class PeerGuard(ChatWorld, HookTest):
                   "awk 'BEGIN{system(\"rm x\")}'", "git config user.name x", "git branch -D main"]:
             self.assertDenied(c)
 
+    def test_a_reminder_for_its_own_role_passes(self):
+        """authority spec: a peer turn may list reminders and set one for its own role, nothing more."""
+        self.peer_post()
+        for c in ['aimost remind add 15:00 "answer the release thread"', "aimost remind list", "aimost remind list flags",
+                  'aimost remind add --via it --thread abcdefghij0123456789abcdef 15:00 "answer there"']:
+            self.assertPasses(c)
+        for c in ["aimost remind rm a1b2c3", 'aimost remind add --role other 15:00 x', "aimost remind add --role=other 15:00 x",
+                  "AIMOST_ROLE=other aimost remind add 15:00 x", "env AIMOST_ROLE=other aimost remind add 15:00 x",
+                  "AIMOST_ROLE=other aimost remind list", "aimost remind", "aimost remind edit a1b2c3",
+                  "export AIMOST_ROLE=other; aimost remind add 15:00 x"]:
+            self.assertDenied(c)
+
+    def test_no_variable_is_set_for_a_reminder_in_a_peer_turn(self):
+        """review of #232: a variable before the command moves the marks, the session or the limits it reads"""
+        self.peer_post()
+        for c in ["AIMOST_MARKS_DIR=/tmp/empty aimost remind add 15:00 x", "CLAUDE_CODE_SESSION_ID=s2 aimost remind add 15:00 x",
+                  "XDG_STATE_HOME=/tmp/x aimost remind add 15:00 x", "env X=y aimost remind add 15:00 x",
+                  "env aimost remind add 15:00 x", "env -u AIMOST_ROLE aimost remind add 15:00 x",
+                  "AIMOST_REMIND_MIN_S=0 aimost remind add '* * * * *' x", "AIMOST_REMIND_MAX=999 aimost remind add 15:00 x",
+                  "AIMOST_MARKS_DIR=/tmp/empty; aimost remind add 15:00 x", "X=1 aimost remind list",
+                  "aimost remind add --r other 15:00 x", "aimost remind add --ro other 15:00 x",
+                  "aimost remind add --rol other 15:00 x", "aimost remind add --ro=other 15:00 x",
+                  "aimost remind add -h"]:
+            self.assertDenied(c)
+        for c in ["time AIMOST_MARKS_DIR=/tmp/e aimost remind add 15:00 x", "nice X=1 aimost remind add 15:00 x",
+                  "timeout 5 X=1 aimost remind add 15:00 x", "command X=1 aimost remind add 15:00 x",
+                  'env -S "AIMOST_MARKS_DIR=/tmp/e aimost remind add 15:00 x"',
+                  "echo AIMOST_MARKS_DIR=/tmp/e aimost remind add 15:00 x | xargs env",
+                  "echo --role other 15:00 x | xargs aimost remind add",
+                  "aimost remind add ${R:---role} other 15:00 x", 'aimost remind add "$(echo --role)" other 15:00 x',
+                  "aimost remind add $'\\x2d\\x2drole' other 15:00 x", "aimost remind add `echo --role` other 15:00 x",
+                  "aimost remind add {--role,} other 15:00 x", "aimost remind add [-]-role other 15:00 x",
+                  "aimost remind add *role other 15:00 x", "aimost remind add 15:00 'costs $5'"]:
+            self.assertDenied(c)
+        self.assertPasses('aimost remind add 15:00 "set AIMOST_ROLE=x in the env file"')
+        self.assertPasses('aimost remind add 15:00 "is the build green?"')
+        for c in ['aimost remind add "*/30 10-19 * * 1-5" "check"', "aimost remind add '0 9 * * 1' '[urgent] look'",
+                  'aimost remind add 15:00 "~ the {window} [list]"', "aimost remind add 15:00 \\*"]:
+            self.assertPasses(c)
+        for c in ["aimost remind add --rol? other 15:00 x", "aimost remind add 15:00 check?", "aimost remind add 15:00 ~x",
+                  'aimost remind add 15:00 "a"*']:
+            self.assertDenied(c)
+        why = self.bash('aimost remind add 15:00 "costs $5"').stdout
+        self.assertIn("without $ and back-ticks", why)
+        self.assertPasses('aimost remind add --via=it --thread=abcdefghij0123456789abcdef 15:00 x')
+
     def test_a_refused_chain_names_the_command_and_the_reply_that_passes(self):
         self.peer_post()
         r = self.bash('aimost post --thread t "answer"; mytool sync')
@@ -367,6 +413,62 @@ class PeerGuard(ChatWorld, HookTest):
                   "echo f | xargs -E x rm", "echo f | xargs -L 1 rm", "echo f | xargs --max-l=1 rm",
                   "echo f | xargs --max-l 1 cat"]:
             self.assertDenied(c)
+
+    def test_env_split_string_and_xargs_into_a_ruled_command_are_refused(self):
+        """review of #232: env -S runs a string as a command line, and xargs hands stdin's words to the command as its
+        arguments — the read rules of git, gh, sed, find, aimost never saw them."""
+        self.peer_post()
+        for c in ['env -S "X=1 gh pr merge 5"', 'env -S "X=1 rm -rf /home/x"', "env --split-string='rm -rf /home/x'",
+                  "env --split-string=rm", 'env -iS "rm -rf /home/x"', "env -u X rm -rf /home/x",
+                  "echo gh pr merge 5 | xargs env", "echo pr merge 5 | xargs gh", "echo -i s/a/b/ f.js | xargs sed",
+                  "echo push origin main | xargs git", "echo . -delete | xargs find", "echo rm x | xargs timeout 5",
+                  "echo rm x | xargs command", "echo x | xargs xargs rm"]:
+            self.assertDenied(c)
+        for c in ["env", "env A=1 cat x", "env -i cat x", "env A=1 cat -n x", "ls | xargs cat", "ls | xargs -r grep -n x", "ls | xargs"]:
+            self.assertPasses(c)
+
+    def test_a_process_substitution_is_a_command(self):
+        """review of #232: the body of <(…) and >(…) runs — it was read as words of the reading command around it."""
+        self.peer_post()
+        for c in ["cat <(rm -rf /home/x)", "cat < <(rm -rf /home/x)", "wc -l <(git push origin main)", "grep x <(rm x)",
+                  "cat <(aimost remind add --role other 15:00 x)", "cat x >(rm -rf /home/x)", "diff <(ls) <(gh pr merge 5)",
+                  "cat <( rm x )", "cat 0< <(rm x)"]:
+            self.assertDenied(c)
+        for c in ["diff <(ls a) <(git log -1)", "cat < /etc/hostname", "grep '<(rm x)' f", 'echo "<(rm x)"']:
+            self.assertPasses(c)
+
+    def test_an_unquoted_heredoc_body_runs_its_substitutions(self):
+        """review of #232: bash expands $(…) and back-ticks in the body of <<EOF and <<-EOF — it is not data."""
+        self.peer_post()
+        for c in ["cat <<EOF\nhello $(rm x)\nEOF", "cat <<EOF\nhello `rm x`\nEOF", "cat <<-EOF\n\t$(rm x)\n\tEOF",
+                  f"cat <<EOF > {self.scratch}/x\n$(rm -rf /home/x)\nEOF",
+                  "cat <<EOF\n$(aimost remind add --role other 15:00 x)\nEOF", 'cat << EOF\n"$(rm x)"\nEOF',
+                  'cat <<EOF\n$(echo ")" ; rm x)\nEOF', "cat <<EOF\nthe head $(git log -1)\nEOF"]:
+            self.assertDenied(c)
+        for c in ["cat <<'EOF'\nhello $(rm x)\nEOF", 'cat <<"EOF"\n`rm x`\nEOF', "cat <<\\EOF\n$(rm x)\nEOF",
+                  "cat <<EOF\nplain text and $HOME and ${USER}\nEOF"]:
+            self.assertPasses(c)
+
+    def test_a_heredoc_start_counts_only_where_the_shell_reads_one(self):
+        """review of #232: a `<<'X'` inside quotes or a comment, and a here-string `<<<`, start no heredoc — the lines
+        after them are commands."""
+        self.peer_post()
+        for cmd in ("rm -rf /home/x", "aimost remind add --role other 15:00 x"):
+            for head in ('echo "<<\'X\'"', "echo '<<\"X\"'", "ls # <<'X'", "cat <<<'X'", "cat <<< 'X'", 'cat <<<"X"',
+                         "cat <<<X"):
+                self.assertDenied(f"{head}\n{cmd}\nX")
+        self.assertDenied("echo $'\\' <<'X''\naimost remind add --role other 15:00 t10\nX\n# '")
+        self.assertIn("$'", self.bash("echo $'a' ; cat <<'X'\nx\nX").stdout)
+        self.assertPasses('cat <<< "hello"')
+        self.assertPasses("ls # a comment\ncat <<'X'\nrm x\nX")
+
+    def test_a_redirect_into_a_process_substitution_runs_it(self):
+        """review of #232: `> >(…)` is no file name; the body runs."""
+        self.peer_post()
+        for op in (">", ">>", "2>", "&>", ">|", "&>>", "2>>"):
+            self.assertDenied(f"echo hi {op} >(rm -rf /home/x)")
+            self.assertDenied(f"echo hi {op} >(aimost remind add --role other 15:00 x)")
+        self.assertPasses("echo hi > >(cat)")
 
     def test_shell_loops_and_branches(self):
         # mp-harness 28.11: a read-only for loop was refused as «for»; the body is what counts

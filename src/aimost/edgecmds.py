@@ -746,6 +746,11 @@ register(Command("agent", "hours", "bridge", "the role's working hours; off lift
                  "[<role> [on | off [6h|90m|until HH:MM]]]"))
 register(Command("agent", "mode", "bridge", "the role's inbox mode: where it is woken and asks you", "<role> [cli|chat|auto]",
                  role_arg=0))
+register(Command("agent", "remind", "bridge", "set a reminder for a role (owner and co-owners), or remove one",
+                 "<role> <when> <text> | rm <role> <id>", who=("owner", "person"),
+                 role_arg=lambda a: 1 if a[:1] == ["rm"] else 0, min_args=3))
+register(Command("agent", "reminders", "bridge", "a role's reminders (owner and co-owners)", "[<role>]",
+                 who=("owner", "person"), role_arg=lambda a: 0 if a else None))
 register(Command("agent", "ask", "session", "ask a role; arrives in its inbox", "<role> \"<text>\"",
                  who=("owner", "person"), role_arg=0, min_args=2))
 register(Command("bot", "add", "edge", "order your own bot; an admin confirms, then it is yours",

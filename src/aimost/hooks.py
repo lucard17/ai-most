@@ -28,7 +28,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import activity, confirm, connections, inbox, paths, stale_asks, trace, turn_origin
 
@@ -252,13 +252,14 @@ def label_prompt(role: str, turn_id: str, prompt: object) -> Optional[str]:
 
 def raise_label(role: str, turn_id: str, events) -> None:
     """The events just handed in a Codex turn not labelled ``owner`` raise its label: ``chat`` for the owner's chat
-    message, ``peer`` for a peer's post. A turn without a label of its own stays without one (the marks decide)."""
+    message, ``peer`` for a peer's post — a reminder by its weight the same. A turn without a label of its own stays
+    without one (the marks decide)."""
     cur = turn_label(role, turn_id)
     if cur is None or cur == "owner":
         return
     es = [e for _, e in events]
     new = "peer" if any(inbox.is_peer(e) for e in es) else \
-        "chat" if any(e.get("role") == "owner" and e.get("via") and e.get("kind") == "message" for e in es) else None
+        "chat" if any(inbox.is_owner_chat(e) for e in es) else None
     if new and LABEL_RANK[new] > LABEL_RANK[cur]:
         _write_json_mark(role, ".turn", {"turn_id": turn_id, "source": new})
 
@@ -342,7 +343,8 @@ def inbox_hook(inp: dict) -> Result:
             noted.parent.mkdir(exist_ok=True)
             noted.write_text(str(total))
             return _json({"systemMessage": f"📬 {n} new in the inbox of «{name}» — /inbox (the session is in CLI mode: "
-                                           "the inbox does not wake it)"})
+                                           "the inbox wakes it only for a session's message or a reminder, when it "
+                                           "is idle)"})
         return PASS
     if codex and ev == "UserPromptSubmit" and label == "owner":
         # a turn the owner started answers the owner's prompt and leaves context beside it alone: its events are handed
@@ -414,7 +416,7 @@ def _trace_peer_deferred(box: "inbox.Inbox", name: str, pp: Tuple[int, List[str]
 def _cards_to(cmd: str) -> List[Optional[List[str]]]:
     """The addressees of each ``aimost post … --ask`` in a shell command: a list of logins from ``--to``, None — no
     ``--to`` (the owner). A heredoc body and quoted text are data, not commands."""
-    text = HEREDOC.sub(r"\3", cmd).replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
+    text = cut_heredocs(cmd)[0].replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
     try:
         lx = shlex.shlex(text, posix=True, punctuation_chars=";&|()")
         lx.whitespace_split = True
@@ -779,10 +781,13 @@ PY_WRITE = re.compile(r"open\s*\(|subprocess|os\.(system|popen|remove|unlink|ren
 
 
 class PeerContext:
-    """What a read rule may need: the directory the segment runs in and the scratch check."""
+    """What a read rule may need: the directory the segment runs in, the scratch check, the variables the command has
+    set so far — assignments on their own, before a head or after a wrapper, and ``env`` (cut from the words the rule
+    gets) — and the command's raw text (its words are given expanded by nothing: ``$``, back-ticks stay unseen)."""
 
-    def __init__(self, cwd: Optional[str], writable: Callable[[str, Optional[str]], bool]):
-        self.cwd, self.writable = cwd, writable
+    def __init__(self, cwd: Optional[str], writable: Callable[[str, Optional[str]], bool],
+                 assigned: Sequence[str] = (), raw: str = ""):
+        self.cwd, self.writable, self.assigned, self.raw = cwd, writable, list(assigned), raw
 
 
 # Read rules for compound commands: head → fn(args, ctx) -> None (read, passes) or a short reason (refused). Plugins add
@@ -902,9 +907,54 @@ def _python(args: List[str], ctx: PeerContext) -> Optional[str]:
     return None
 
 
+REMIND_PEER_OPTS = ("--via", "--thread")
+
+
+def _unquoted(cmd: str, chars: str) -> Optional[str]:
+    """The first of ``chars`` standing outside quotes and not escaped in ``cmd`` (what the shell would expand)."""
+    q, i = "", 0
+    while i < len(cmd):
+        c = cmd[i]
+        if c == "\\" and q != "'":
+            i += 2
+            continue
+        if q:
+            q = "" if c == q else q
+        elif c in "'\"":
+            q = c
+        elif c in chars:
+            return c
+        i += 1
+    return None
+
+
+def _remind(args: List[str], ctx: PeerContext) -> Optional[str]:
+    """``aimost remind`` in a peer turn: ``list``, and ``add`` for the own role (it carries the colleague's weight).
+    Removing one, any option but ``--via``/``--thread`` (``--role`` and its abbreviations), and any variable the
+    command sets (the role, the marks it reads, the session, the limits) is an action."""
+    if ctx.assigned:
+        return f"aimost remind after {ctx.assigned[0]} — a variable may change whose reminder it is and what it weighs"
+    if "$" in ctx.raw or "`" in ctx.raw:
+        return ("aimost remind in a command with $ or a back-tick — the shell would make words this guard cannot see; "
+                "word the reminder without $ and back-ticks")
+    glob = _unquoted(ctx.raw, "[*?{~")
+    if glob:
+        return (f"aimost remind with an unquoted {glob} — the shell may expand it into an option; quote the time and "
+                "the text")
+    act = args[0] if args else ""
+    if act not in ("list", "add"):
+        return f"aimost remind {act}".strip()
+    opts = [x for x in args[1:] if x.startswith("-")]
+    if any(x.split("=", 1)[0] not in (REMIND_PEER_OPTS if act == "add" else ()) for x in opts):
+        return f"aimost remind {act} {opts[0]} — only a reminder for the session's own role"
+    return None
+
+
 @read_rule("aimost")
 def _aimost(args: List[str], ctx: PeerContext) -> Optional[str]:
     sub = args[0] if args else ""
+    if sub == "remind":
+        return _remind(args[1:], ctx)
     if sub not in AIMOST_READ:
         return f"aimost {sub}"
     if sub == "inbox" and args[1:2] == ["mode"] and len([x for x in args if not x.startswith("-")]) > 3:
@@ -943,8 +993,12 @@ def in_scratch(target: str, cwd: Optional[str]) -> bool:
     return any(p.startswith(r.rstrip("/") + "/") for r in writable_roots())
 
 
+WRAPPERS = ("timeout", "nice", "time", "command", "env")
+ENV_OPTS = ("-", "-i", "--ignore-environment", "-0", "--null")
 SHELL_WORDS = ("do", "done", "then", "else", "elif", "fi", "while", "until", "if", "{", "}", "!")
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+# groups: 1 a backslash before the end word, 2 its quote, 3 the end word, 4 the rest of the line, 5 the body
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(\\)?(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2([^\n]*)\n(.*?)\n[ \t]*\3[ \t]*(?=\n|$)",
+                     re.S)
 REDIRECTS = (">", ">>", ">|", "&>", "&>>", "2>", "2>>")
 
 
@@ -957,6 +1011,41 @@ def _cd_to(words: List[str], cwd: Optional[str]) -> Optional[str]:
     if a[0] == "-" or "$" in a[0] or (cwd is None and not os.path.isabs(os.path.expanduser(a[0]))):
         return None
     return os.path.normpath(os.path.join(cwd or "/", os.path.expanduser(a[0])))
+
+
+def _plain_end(text: str) -> bool:
+    """Whether the end of ``text`` stands where the shell reads syntax: outside quotes and outside a comment."""
+    q, i, comment = "", 0, False
+    while i < len(text):
+        c = text[i]
+        if comment:
+            comment = c != "\n"
+        elif c == "\\" and q != "'":
+            i += 2
+            continue
+        elif q:
+            q = "" if c == q else q
+        elif c in "'\"":
+            q = c
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;|&("):
+            comment = True
+        i += 1
+    return not q and not comment
+
+
+def cut_heredocs(cmd: str) -> Tuple[str, List[Tuple[bool, str]]]:
+    """``cmd`` with each heredoc body cut out (the rest of its first line kept), and the bodies as (end word quoted,
+    body). A ``<<`` inside quotes or a comment, or a here-string ``<<<``, starts none: the lines after it stay commands."""
+    out, bodies, pos = "", [], 0
+    while True:
+        m = HEREDOC.search(cmd, pos)
+        if not m:
+            return out + cmd[pos:], bodies
+        if not _plain_end(out + cmd[pos:m.start()]):
+            out, pos = out + cmd[pos:m.start() + 1], m.start() + 1
+            continue
+        bodies.append((bool(m.group(1) or m.group(2)), m.group(5)))
+        out, pos = out + cmd[pos:m.start()] + m.group(4), m.end()
 
 
 def _substitutions(cmd: str) -> List[str]:
@@ -996,7 +1085,14 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     """None if every command of the chain is read-only and every redirect goes into a scratch directory; otherwise why
     not, in a few words."""
     # A heredoc body is data, not a command: cut it out before parsing; the command itself is checked as usual.
-    cmd = HEREDOC.sub(r"\3", cmd)
+    # With an unquoted end word (<<EOF) bash runs the $(…) and back-ticks of the body: refused outright, not parsed.
+    if "$'" in cmd and "<<" in cmd:      # in $'…' a \' is escaped: the quote scanner would misplace the heredoc
+        return "$'…' next to a heredoc — avoid $'…' in a command with a heredoc"
+    cmd, bodies = cut_heredocs(cmd)
+    for quoted, body in bodies:
+        if not quoted and ("$(" in body or "`" in body):
+            return "a $(…) or back-tick in a heredoc body with an unquoted end word (quote it: <<'EOF')"
+    raw = cmd
     # A substitution inside double quotes runs too: the shell expands "$(…)" and "`…`", while shlex keeps them as text
     # of one word. Each body is checked as a command of its own.
     for body in _substitutions(cmd):
@@ -1005,7 +1101,9 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             return why
     # A line break ends a command like «;» (a backslash-newline joins lines); substitutions $(…) and `…` are commands
     # too: they become segments.
-    text = cmd.replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
+    # A process substitution <(…) / >(…) runs its body as well: a segment of its own, like $(…).
+    text = cmd.replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ") \
+        .replace("<(", " ; ").replace(">(", " ; ")
     try:
         lx = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>")
         lx.whitespace_split = True
@@ -1020,7 +1118,11 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     while i < len(toks):
         t = toks[i]
         if t in REDIRECTS:
-            redir.append((toks[i + 1] if i + 1 < len(toks) else "", cwd))
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
+            if nxt and set(nxt) <= set(";&|()<>"):
+                i += 1             # `> >(…)`, now `> ; …`: a process substitution, its body is a segment of its own
+                continue
+            redir.append((nxt, cwd))
             i += 2
             continue
         if t and set(t) <= set(";&|()"):
@@ -1028,7 +1130,9 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             segs.append(cur)
             cur = []
         elif t == "<":
-            i += 2
+            # the file read in; a separator after it (``< <(…)``, now `` < ; …``) is not a file and ends the segment
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
+            i += 1 if nxt and set(nxt) <= set(";&|()<>") else 2
             continue
         else:
             cur.append(t)
@@ -1042,6 +1146,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         if not in_scratch(tgt, at):
             return f"writes the file {tgt}"
     read = READ | _extra_read()
+    assigned: List[str] = []
     for w in segs:
         # Shell grammar is not a command: the list of a for/select loop is words (substitutions in it are their own
         # segments); after do/then/else/while/if/{/! comes the command that is checked.
@@ -1052,10 +1157,14 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         while w and w[0] in SHELL_WORDS:
             w = w[1:]
         while w and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0]):
+            assigned.append(w[0].split("=", 1)[0] + "=")
             w = w[1:]
         # xargs <flags> <command> — the command it calls is checked; an unknown flag or an abbreviated long one is
-        # refused: otherwise the parse shifts and the wrong word is checked as the command
+        # refused: otherwise the parse shifts and the wrong word is checked as the command. Its arguments come from
+        # stdin, unseen here: only a plain reading command (no read rule, no wrapper) may take them
+        xargs = False
         while w and os.path.basename(w[0]) == "xargs":
+            xargs = True
             w = w[1:]
             while w and w[0].startswith("-") and w[0] != "--":
                 f = w[0]
@@ -1072,16 +1181,29 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
                 w = w[1:]
             if not w:
                 w = ["echo"]  # a bare xargs calls echo
-        while w and w[0] in ("timeout", "nice", "time", "command", "env"):
+        if xargs and (os.path.basename(w[0]) in READ_RULES or os.path.basename(w[0]) in WRAPPERS
+                      or os.path.basename(w[0]) not in read):
+            return f"xargs {os.path.basename(w[0])} (its arguments come from stdin)"
+        while w and w[0] in WRAPPERS:
+            if w[0] == "env":
+                assigned.append("env")
+                # -S/--split-string runs a string as a command line, -u takes a value read as the command here
+                for x in w[1:]:
+                    if not x.startswith("-") and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", x):
+                        break                                 # the command: its own options are its rule's
+                    if x.startswith("-") and x not in ENV_OPTS:
+                        return f"env {x}"
             w = w[1:]
             while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or re.match(r"^[A-Za-z_]+=", w[0])):
+                if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0]):
+                    assigned.append(w[0].split("=", 1)[0] + "=")
                 w = w[1:]
         if not w:
             continue
         headw, args = os.path.basename(w[0]), w[1:]
         rule = READ_RULES.get(headw)
         if rule:
-            why = rule(args, PeerContext(cwd, in_scratch))
+            why = rule(args, PeerContext(cwd, in_scratch, assigned, raw))
             if why:
                 return why
             continue

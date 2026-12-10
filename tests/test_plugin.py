@@ -77,6 +77,14 @@ class Manifest(IsolatedTest):
         self.assertTrue(text.startswith("---\ndescription: "))
         self.assertIn("aimost inbox unread <role> --ack", text)
 
+    def test_remind_skill(self):
+        # reminders spec: the skill tells an agent the forms and the three commands, and not to use its own alarm
+        text = (ROOT / "skills" / "remind" / "SKILL.md").read_text()
+        self.assertTrue(text.startswith("---\nname: remind\ndescription: "))
+        for needle in ("aimost remind add <when>", "aimost remind list", "aimost remind rm <id>", "+30m",
+                       "2026-12-11 08:40", "CronCreate"):
+            self.assertIn(needle, text)
+
 
 class Wrapper(IsolatedTest):
     """The wrapper with a recording fake python: proves when Python is (not) started at all."""
