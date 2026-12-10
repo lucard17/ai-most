@@ -365,8 +365,20 @@ def inbox_hook(inp: dict) -> Result:
         except OSError:
             seen = ""
         if seen != key:
-            note = (f"📭 {pp[0]} more from peers ({', '.join(pp[1])}) — in the inbox, handled after this turn; their "
-                    "text is not given in this turn (peer guard).")
+            # who started the turn decides what follows (delivery spec): the owner's turn leaves the posts to a turn of
+            # their own; any other turn (a wake, a session's message) gets them at its end; unknown — the owner's text
+            if codex:
+                started = "owner" if label == "owner" else ("other" if label else "")
+            else:
+                o = turn_origin.origin(tp)[0] if tp else "none"
+                started = "owner" if o == "human" else ("other" if o in ("wake", "peer") else "")
+            head_ = f"📭 {pp[0]} more from peers ({', '.join(pp[1])}) — in the inbox"
+            if ev == "PostToolUse" and started == "other":
+                note = (f"{head_}; their text comes at the end of this turn, and the turn that reads it is read-only, yet "
+                        "a reply in the thread passes (peer guard).")
+            else:
+                note = (f"{head_}, handled in a turn of their own after this one; their text is not given in this turn "
+                        "(peer guard).")
             noted.parent.mkdir(exist_ok=True)
             noted.write_text(key)
             _trace_peer_deferred(box, name, pp)
@@ -1065,7 +1077,9 @@ def peer_guard(inp: dict) -> Result:
         return PASS
     why = read_only_reason(cmd, cwd)
     if why:
-        return deny(inp, f"{pre}, and this is «{why}». {how}")
+        return deny(inp, f"{pre}, and «{why}» in this command is not on the read-only list, so the whole command is "
+                         "refused. The commands of it that only read — a reply in the thread with `aimost post`, "
+                         f"`aimost thread`, `git log` — pass when run as a command on its own. {how}")
     return PASS
 
 
