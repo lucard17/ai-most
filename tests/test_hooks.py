@@ -861,6 +861,29 @@ class AskGuard(HookTest):
         self.assertIn("1. <what and why> (Recommended)", out)
         self.assertIn("at most 40", out)
 
+    def card(self, sid, cmd, **kw):
+        return self.hook("ask-guard", session_id=sid, hook_event_name="PreToolUse", tool_name="Bash",
+                         tool_input={"command": cmd}, **kw)
+
+    def test_a_card_to_the_owner_is_refused_in_cli(self):
+        inbox.set_mode(self.ROLE, "cli")
+        for cmd in ('aimost post --via it --ask "Merge X?" "1" "2"',
+                    'aimost post --via it --to owner1 --ask "Merge X?" "1" "2"',
+                    'cd /tmp && aimost post --ask q.json --to owner1,bob'):
+            r = self.card(self.sid, cmd)
+            self.assertTrue(self.denied(r), cmd)
+            self.assertIn("terminal", r.stdout)
+            self.assertIn("/session-config mode chat", r.stdout)
+
+    def test_a_card_to_a_colleague_passes_in_cli(self):
+        inbox.set_mode(self.ROLE, "cli")
+        for cmd in ('aimost post --thread t --to bob --ask "Ready?" "1" "2"', 'aimost post --thread t "done"',
+                    'aimost confirm --via it --spec a.json', 'echo "aimost post --ask x"'):
+            self.assertEqual(self.card(self.sid, cmd).stdout, "", cmd)
+        inbox.set_mode(self.ROLE, "chat")
+        self.assertEqual(self.card(self.sid, 'aimost post --ask "Merge X?" "1" "2"').stdout, "", "chat label")
+        self.assertEqual(self.card(self.sid, 'aimost post --ask "q" "1"', agent_id="sub").stdout, "", "a subagent")
+
     def test_passes(self):
         self.assertEqual(self.ask(self.session("nobot")).stdout, "", "admitted, no bot")
         self.assertEqual(self.ask(self.session("other")).stdout, "", "not admitted")
@@ -996,6 +1019,17 @@ class AskGuardAuto(AskGuard):
         time.sleep(1.1)
         self.append(self.sid, self.user("human", "do X"))
         self.assertEqual(self.ask(self.sid).stdout, "", "typed after the chat message — the terminal")
+
+    def test_a_card_to_the_owner_is_refused_when_the_owner_typed_last(self):
+        self.owner_event(kind="message", thread="t0")
+        time.sleep(1.1)
+        self.append(self.sid, self.user("human", "do X"))
+        tp = str(self.transcript(self.sid))
+        r = self.card(self.sid, 'aimost post --via it --ask "Merge X?" "1" "2"', transcript_path=tp)
+        self.assertTrue(self.denied(r))
+        self.owner_event(kind="message", thread="t1")
+        self.assertEqual(self.card(self.sid, 'aimost post --via it --ask "Merge X?" "1" "2"', transcript_path=tp).stdout,
+                         "", "the owner's chat word is the latest — the card goes")
 
     def test_answer_from_thread_later_moves_to_thread(self):
         self.append(self.sid, self.user("human", "do X", offset_s=-120))

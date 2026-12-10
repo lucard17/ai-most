@@ -121,6 +121,10 @@ The terminal is chosen when the owner typed into the session after the owner's l
 Otherwise the question goes to chat, into the thread of that latest chat word, or the direct message when there is none.
 A wake-up from the inbox, another session's message and the harness's lifecycle commands printed into the pane (such as `/wake-up` after a restart) do not count as the owner typing.
 
+The guard works both ways.
+Where the terminal is the place — mode `cli`, or `auto` with a bot when the owner typed last — a shell command `aimost post … --ask` addressed to the owner (no `--to`, or a `--to` that names the owner) is refused with a hint to ask in the terminal and end the turn.
+A question to other people (`--to` without the owner), `aimost confirm` and a post without `--ask` pass.
+
 ## 6. What is specific to a harness today
 
 The guards were written against Claude Code, and Codex runs the same hooks with the differences below.

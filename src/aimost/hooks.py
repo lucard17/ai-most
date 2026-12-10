@@ -399,12 +399,73 @@ def _trace_peer_deferred(box: "inbox.Inbox", name: str, pp: Tuple[int, List[str]
 
 
 # ── ask guard ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+def _cards_to(cmd: str) -> List[Optional[List[str]]]:
+    """The addressees of each ``aimost post … --ask`` in a shell command: a list of logins from ``--to``, None — no
+    ``--to`` (the owner). A heredoc body and quoted text are data, not commands."""
+    text = HEREDOC.sub(r"\3", cmd).replace("\\\n", " ").replace("\n", " ; ")
+    try:
+        lx = shlex.shlex(text, posix=True, punctuation_chars=";&|()")
+        lx.whitespace_split = True
+        lx.commenters = ""
+        toks = list(lx)
+    except ValueError:
+        return []
+    found, seg = [], []
+    for t in toks + [";"]:
+        if t and set(t) <= set(";&|()"):
+            w = [x for x in seg if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", x)] if seg else []
+            if len(w) >= 2 and os.path.basename(w[0]) == "aimost" and w[1] == "post" and "--ask" in w:
+                to = None
+                for i, x in enumerate(w):
+                    if x == "--to" and i + 1 < len(w):
+                        to = (to or []) + [y.strip().lstrip("@") for y in w[i + 1].split(",") if y.strip()]
+                    elif x.startswith("--to="):
+                        to = (to or []) + [y.strip().lstrip("@") for y in x[5:].split(",") if y.strip()]
+                found.append(to)
+            seg = []
+        else:
+            seg.append(t)
+    return found
+
+
+def card_guard(inp: dict, name: str) -> Result:
+    """The mirror of the ask guard (authority spec): where the terminal is the place to ask the owner — label ``cli``,
+    or ``auto`` with a bot when the owner typed after their latest chat word — a question card to the owner is refused."""
+    cards = _cards_to(str((inp.get("tool_input") or {}).get("command") or ""))
+    if not cards:
+        return PASS
+    conn = connections.own_connection(name)
+    owner = (conn or {}).get("OWNER", "")
+    if not any(to is None or (owner and owner in to) for to in cards):
+        return PASS
+    mode, source = inbox.mode_of(name, background=background_of(inp))
+    if source.startswith("label"):
+        if mode != "cli":
+            return PASS
+        why = "its mode is cli"
+    else:
+        if not conn or not connections.bot(conn, name):
+            return PASS
+        place = inbox.ask_place(name, str(inp.get("transcript_path") or ""), "codex" if is_codex(inp) else "claude")[0]
+        if place != "terminal":
+            return PASS
+        why = "mode auto, and the owner typed into this session after their latest word in chat"
+    return deny(inp, f"🗨 aimost ask-guard: session «{name}» asks the owner in the terminal — {why} — so a question card "
+                     "to the owner is not posted to chat. Ask with the terminal question dialog (AskUserQuestion) and "
+                     "end the turn. Questions to chat — `/session-config mode chat`. A question to other people "
+                     "(`--to` without the owner) goes as before.")
+
+
 def ask_guard(inp: dict) -> Result:
     """A session with a bot asks the owner where the owner spoke last (authority spec): mode ``cli`` — the terminal,
     mode ``chat`` — chat; ``auto`` (a background session too: its effective mode is only for waking) — the terminal when the owner typed (this turn, or recently) after their latest chat
-    word, else chat in that word's thread."""
+    word, else chat in that word's thread. On the shell tool — the mirror: no card to the owner where the terminal is
+    the place (``card_guard``)."""
     if not paths.inbox_dir().is_dir() or inp.get("agent_id"):
         return PASS
+    if inp.get("tool_name") not in (None, "AskUserQuestion"):
+        name = role_of(inp.get("session_id") or "", inp)
+        return card_guard(inp, name) if name else PASS
     name = role_of(inp.get("session_id") or "", inp)
     if not name:
         return PASS

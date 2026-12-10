@@ -15,7 +15,7 @@
       {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook inbox"}]}
     ],
     "PreToolUse": [
-      {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook ask-guard --harness claude"}]},
+      {"matcher": "AskUserQuestion|Bash", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook ask-guard --harness claude"}]},
       {"matcher": "Bash", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook confirm-guard --harness claude"}]},
       {"matcher": "Bash", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook quote-guard --harness claude"}]},
       {"matcher": ".*", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook peer-guard --harness claude"}]}
