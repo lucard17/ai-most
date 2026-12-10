@@ -416,7 +416,7 @@ def _trace_peer_deferred(box: "inbox.Inbox", name: str, pp: Tuple[int, List[str]
 def _cards_to(cmd: str) -> List[Optional[List[str]]]:
     """The addressees of each ``aimost post … --ask`` in a shell command: a list of logins from ``--to``, None — no
     ``--to`` (the owner). A heredoc body and quoted text are data, not commands."""
-    text = HEREDOC.sub(r"\3", cmd).replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
+    text = HEREDOC.sub(r"\4", cmd).replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
     try:
         lx = shlex.shlex(text, posix=True, punctuation_chars=";&|()")
         lx.whitespace_split = True
@@ -996,7 +996,9 @@ def in_scratch(target: str, cwd: Optional[str]) -> bool:
 WRAPPERS = ("timeout", "nice", "time", "command", "env")
 ENV_OPTS = ("-", "-i", "--ignore-environment", "-0", "--null")
 SHELL_WORDS = ("do", "done", "then", "else", "elif", "fi", "while", "until", "if", "{", "}", "!")
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+# groups: 1 a backslash before the end word, 2 its quote, 3 the end word, 4 the rest of the line, 5 the body
+HEREDOC = re.compile(r"<<-?[ \t]*(\\)?(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2([^\n]*)\n(.*?)\n[ \t]*\3[ \t]*(?=\n|$)",
+                     re.S)
 REDIRECTS = (">", ">>", ">|", "&>", "&>>", "2>", "2>>")
 
 
@@ -1048,7 +1050,20 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     """None if every command of the chain is read-only and every redirect goes into a scratch directory; otherwise why
     not, in a few words."""
     # A heredoc body is data, not a command: cut it out before parsing; the command itself is checked as usual.
-    cmd = HEREDOC.sub(r"\3", cmd)
+    # ...unless its end word is unquoted (<<EOF): then bash runs the $(…) and back-ticks of the body, checked here as
+    # commands of their own (the body read as if in double quotes: its quotes are text)
+    bodies: List[str] = []
+
+    def cut(m: "re.Match") -> str:
+        if not (m.group(1) or m.group(2)):
+            bodies.append(m.group(5))
+        return m.group(4)
+    cmd = HEREDOC.sub(cut, cmd)
+    for body in bodies:
+        for sub in _substitutions('"' + body.replace('"', "") + '"'):
+            why = read_only_reason(sub, cwd)
+            if why:
+                return why
     raw = cmd
     # A substitution inside double quotes runs too: the shell expands "$(…)" and "`…`", while shlex keeps them as text
     # of one word. Each body is checked as a command of its own.
@@ -1075,7 +1090,11 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     while i < len(toks):
         t = toks[i]
         if t in REDIRECTS:
-            redir.append((toks[i + 1] if i + 1 < len(toks) else "", cwd))
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
+            if nxt and set(nxt) <= set(";&|()<>"):
+                i += 1             # `> >(…)`, now `> ; …`: a process substitution, its body is a segment of its own
+                continue
+            redir.append((nxt, cwd))
             i += 2
             continue
         if t and set(t) <= set(";&|()"):

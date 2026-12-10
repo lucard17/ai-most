@@ -437,6 +437,25 @@ class PeerGuard(ChatWorld, HookTest):
         for c in ["diff <(ls a) <(git log -1)", "cat < /etc/hostname", "grep '<(rm x)' f", 'echo "<(rm x)"']:
             self.assertPasses(c)
 
+    def test_an_unquoted_heredoc_body_runs_its_substitutions(self):
+        """review of #232: bash expands $(…) and back-ticks in the body of <<EOF and <<-EOF — it is not data."""
+        self.peer_post()
+        for c in ["cat <<EOF\nhello $(rm x)\nEOF", "cat <<EOF\nhello `rm x`\nEOF", "cat <<-EOF\n\t$(rm x)\n\tEOF",
+                  f"cat <<EOF > {self.scratch}/x\n$(rm -rf /home/x)\nEOF",
+                  "cat <<EOF\n$(aimost remind add --role other 15:00 x)\nEOF", 'cat << EOF\n"$(rm x)"\nEOF']:
+            self.assertDenied(c)
+        for c in ["cat <<'EOF'\nhello $(rm x)\nEOF", 'cat <<"EOF"\n`rm x`\nEOF', "cat <<\\EOF\n$(rm x)\nEOF",
+                  "cat <<EOF\nplain text and $HOME\nEOF", "cat <<EOF\nthe head $(git log -1)\nEOF"]:
+            self.assertPasses(c)
+
+    def test_a_redirect_into_a_process_substitution_runs_it(self):
+        """review of #232: `> >(…)` is no file name; the body runs."""
+        self.peer_post()
+        for op in (">", ">>", "2>", "&>", ">|", "&>>", "2>>"):
+            self.assertDenied(f"echo hi {op} >(rm -rf /home/x)")
+            self.assertDenied(f"echo hi {op} >(aimost remind add --role other 15:00 x)")
+        self.assertPasses("echo hi > >(cat)")
+
     def test_shell_loops_and_branches(self):
         # mp-harness 28.11: a read-only for loop was refused as «for»; the body is what counts
         self.peer_post()
