@@ -47,6 +47,7 @@ from . import names
 from .names import P
 
 TTL_S = 900
+PENDING_KEEP_S = 7 * 24 * 3600   # a late press on an old card is still told "too old, ask again" for a week
 ID_RE = re.compile(r"^[0-9a-f]{8}$")
 # the command prefix that spends a confirmation: AIMOST_CONFIRM=<id>; on a server with another props prefix (D17) also
 # <PREFIX>_CONFIRM=<id> — the spelling the earlier version taught its roles
@@ -586,6 +587,23 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
     # the card stays open for the life of a confirmation: a later press reaches the session as an event, and the
     # bridge writes the mark from the edge's record (authority spec)
     save_pending(role, want)
+    # a press between the last read and the pending file: the bridge found no file for it, so read once more here
+    for done in attest.presses(api, edge, pid):
+        verdict = judge(want, done)
+        if verdict is None:
+            continue
+        (_pending_dir(role) / f"{cid}.json").unlink(missing_ok=True)
+        if verdict == "no":
+            raise ConfirmError("❌ declined", 1, {"id": cid, "answer": "no", "by": done.get("by"),
+                                                 "user_id": done.get("user_id")})
+        if verdict == "changed":
+            raise ConfirmError("the post was not what this confirmation sent when it was pressed — not counted", 2)
+        if peek(role, cid) is None:
+            save(role, mark_of(want, done))
+        if pressed is not None:
+            pressed.update({"id": cid, "answer": "yes", "by": done.get("by"), "user_id": done.get("user_id"),
+                            "record": done["record"]})
+        return cid
     raise ConfirmError("⌛ not pressed within the wait — the card stays open for 15 minutes from its post; a press on "
                        "it comes into the inbox as an event, and after ✅ the command with "
                        f"AIMOST_CONFIRM={cid} passes", 2)
@@ -625,7 +643,7 @@ def save_pending(role: str, want: dict) -> None:
     d = paths.private_dir(_pending_dir(role))
     for old in d.glob("*.json"):           # a confirmation nobody pressed in its life: nothing more to wait for
         try:
-            if time.time() - old.stat().st_mtime > 2 * TTL_S:
+            if time.time() - old.stat().st_mtime > PENDING_KEEP_S:
                 old.unlink()
         except OSError:
             pass
@@ -651,7 +669,8 @@ def late_presses(conn: dict, role: str, call: Callable[..., object], post_id: st
             want = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if not isinstance(want, dict) or want.get("post") != post_id or want.get("via") != conn.get("NAME"):
+        if not isinstance(want, dict) or want.get("post") != post_id or want.get("via") != conn.get("NAME") \
+                or not all(k in want for k in ("id", "edge", "allowed", "seen", "action")):
             continue
         for done in attest.presses(call, want["edge"], post_id):
             verdict = judge(want, done)
@@ -662,7 +681,9 @@ def late_presses(conn: dict, role: str, call: Callable[..., object], post_id: st
             if verdict == "no":
                 text = f"{what}: ❌ declined by @{by} — do not run it"
             elif verdict == "changed":
-                text = f"{what}: pressed by @{by}, but the post was not what the confirmation sent — not counted; ask again"
+                f.unlink(missing_ok=True)      # a press that does not count puts no event (authority spec)
+                handled.append(cid)
+                break
             elif time.time() - float(want.get("posted") or 0) > TTL_S:
                 text = f"{what}: ✅ by @{by}, but later than 15 minutes after the card — too old; ask again"
             else:

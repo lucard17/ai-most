@@ -545,6 +545,30 @@ class EdgeCard(ChatWorld, IsolatedTest):
         self.assertIsNone(confirm.spend("deployer", cid, command=SPEC["commands"][0]), "the repeat passes")
         self.assertEqual(self.read_late(card), [], "once per record")
 
+    def test_a_press_while_the_pending_file_is_written_is_not_lost(self):
+        """The owner presses after the last read of the wait and before the pending file exists: the bridge finds no file,
+        so the command reads once more after writing it."""
+        real = confirm.save_pending
+
+        def press_meanwhile(role, want):
+            (card,) = self.cards()
+            self.press_button(card, "✅ Confirm", self.ann)
+            real(role, want)
+        with mock.patch.object(confirm, "save_pending", press_meanwhile):
+            cid = confirm.request("deployer", SPEC, via="t", timeout=0)
+        self.assertIsNotNone(confirm.peek("deployer", cid))
+        self.assertEqual(list((paths.marks_dir() / "deployer" / "pending").glob("*.json")), [])
+
+    def test_a_press_on_a_changed_card_puts_no_event(self):
+        card, cid = self.late()
+        f = paths.marks_dir() / "deployer" / "pending" / f"{cid}.json"
+        want = json.loads(f.read_text())
+        want["seen"][0] = "another text"
+        f.write_text(json.dumps(want))
+        self.press_button(card, "✅ Confirm", self.ann)
+        self.assertEqual(self.read_late(card), [])
+        self.assertIsNone(confirm.peek("deployer", cid))
+
     def test_a_decline_puts_one_event(self):
         card, cid = self.late()
         self.press_button(card, "❌ Cancel", self.ann)
