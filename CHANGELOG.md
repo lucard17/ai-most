@@ -1,0 +1,226 @@
+# Changelog
+
+What changed in each release of ai-most, newest first.
+A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
+
+## 0.2.8 — 2026-12-10
+
+- A press on a confirmation reaches the session that stopped waiting: the card stays open for 15 minutes, the bridge writes the mark on ✅ and puts an `answer` event that wakes the session (#225).
+- A session that asks the owner in the terminal (mode `cli`, or `auto` when the owner typed last) cannot post the owner a question card in chat (#223).
+- In a peer-started turn the inbox line says when a colleague's post comes, the peer guard's refusal names the refused part and says a reply passes on its own, and a substitution inside double quotes is checked as a command (#222).
+
+## 0.2.7 — 2026-12-09
+
+- A session that read its last wake is woken again at once: the 120 s wake floor now holds only an unread nudge (#218).
+- A Claude Code session whose turn ended is no longer kept busy by its new bookkeeping records (#217, thanks @cicada-pops).
+
+## 0.2.6 — 2026-12-09
+
+- A confirmation without commands counts again: the press record's `block` read back as null (a record kept in the card with `EDGE_PRESS_POSTS=off`) and was compared with [] (#213).
+- Test: the large-transcript memory bound measures the growth, not the absolute peak (#215).
+
+## 0.2.5 — 2026-12-08
+
+Fixes seen live in 0.2.4 (#207): the admin status line says the term in minutes and in UTC and no longer wakes a role as a person's post; `bot add` / `admin` without `--via` go through the connection where the asking role has its bot; `setup --check` does not flag missing Codex hooks while no role runs on Codex.
+
+## 0.2.4 — 2026-12-08
+
+- Admin requests come from the role's own bot through /agent admin; the admin bot, EDGE_ADMIN_REQUESTER and EDGE_ADMIN_CMD_TOKEN go (update the edge and the bridges together).
+- /post delete: a person named in EDGE_ADMIN_ORIGINS asks the edge to delete posts.
+- A card request goes to the bot's direct message with the edge account: no notification leading to a deleted post.
+- Codex: aimost setup --codex writes the hooks, turns carry a label, apply_patch is guarded.
+
+## 0.2.3 — 2026-12-08
+
+- The Claude Code daemon of background sessions runs in its own user unit `aimost-claude-daemon.service` under one memory cap, the setting `bg-mem` (default 50% of the machine's memory).
+  `aimost wake bg-mem [<size>|<share>%|off]` shows or changes it live, without restarting sessions (#188, #192).
+- A daemon already running outside the unit is left alone — no second one is started; `aimost setup --check` names the move, which restarts the background sessions (#194).
+
+## 0.2.2 — 2026-12-08
+
+- The edge setting `EDGE_PRESS_POSTS=off` keeps the record of a press in the card itself (`aimost_presses`) instead of a "🔒 press recorded" post in the thread; the bridge reads records from both places.
+  Pin presses keep their post.
+  Turn it off only after every bridge of the server runs 0.2.2 (#189, #190).
+
+## 0.2.1 — 2026-12-07
+
+- `aimost post --cancel` closes a question the bot drew itself before 0.2.0 (such a question takes no presses any more) (#186).
+
+Only the bridge changes; the edge stays at 0.2.0.
+
+## 0.2.0 — 2026-12-07
+
+**Breaking — update the bridge and the edge together.**
+
+The owner's word is now accepted only from what the chat server attests, and confirmation and question cards are published by the edge account, not by a session's bot.
+
+- The bridge accepts "yes" only from a record of the edge account, checked online; a confirmation is spent once per command; with the chat unreachable — refusal (#124, #172).
+- Cards are published by the edge at the bot's request (`/agent card`); a press counts only on the edge's own card, unedited, on a button the edge signed.
+  Both "✅ Confirm" and "❌ Cancel" are honest again (#173, #177).
+- "🚫 Decline" on question cards; optional "❓" button (`ASK_BUTTON=on` per connection).
+- `aimost setup --check` fails when a bot can edit or delete others' posts.
+- A plugin's answer is checked against the question it names (`q`).
+- `aimost post --ask` refuses a file path given as the question text (#175), and numbered buttons ("1", "2", "A") whose meaning is not on the card itself — the list goes into `context` of a `.json` spec (#180, #181).
+- `aimost confirm --json` prints who pressed, from the edge's record (#182, #183).
+
+**Upgrade**
+1. In each connection: `EDGE_ACCOUNT=<login of the edge account>`; then `aimost setup --check`.
+2. The edge needs a card key: `EDGE_MASTER` (already set in most installs) or `EDGE_CARD_SECRET`; without one it does not start.
+3. Update the edge and the bridge at the same time.
+   Cards opened before the update take no presses — agents ask again.
+
+## 0.1.36 — 2026-12-07
+
+- `aimost api <METHOD> /plugins/<id>/<path>`: one call of an allowed plugin's route as the role's bot; plugins allowed by the owner in `<config>/api-plugins` (#169, #170).
+
+## 0.1.35 — 2026-12-07
+
+The guards read their harness facts from the bundled adapter of the harness named on the hook command (--harness): which tools write and which only read, how a session's role is found, who started the turn, and how a refusal looks.
+The peer guard now sees every tool: in a turn started by a peer's post, a known read-only tool or one the owner names in <config>/peer-tools passes, a writing tool is checked as before, and anything else — an MCP tool, a subagent — is refused with what to add; setup --check fails for a harness left unguarded (#167, spec #149).
+A confirmation covers only the commands its card shows, each once, and a merge only as a sole merge command (#166, spec #162).
+aimost inbox known tells a tool whether the bridge knows a role, would resume it closed, and whether its session is live now (#163, #165, specs #159, #164).
+Docs: the closed launch and a role that cannot start, drawn (#161).
+
+## 0.1.34 — 2026-12-06
+
+A launch through a harness adapter now passes the owner's environment by a rule the owner chooses — all of it, or only the listed names (AIMOST_LAUNCH_ENV) — so a role started under the background daemon gets the same keys and agent sockets as one started by hand; a role that cannot start is reported at once, and two live sessions of one role are told apart (#158, spec #127, #157).
+setup --check no longer counts the admin relay's bot as a role (#154).
+Docs: every diagram carries a title, checked by a test (#155), more glossary terms (#156), and the proposal inbox-known, whether the bridge knows a role and would wake it (#159).
+
+## 0.1.33 — 2026-12-06
+
+A session's mode is now an explicit value — auto (the default), chat or cli — set only by the owner: no hook or dispatcher writes it any more, so a session that ran in the background no longer stays in chat after the owner attaches a terminal, and the new /session-mode [cli|chat|auto] sets it from the session's own terminal without a model turn (#152, spec #151).
+Docs: how the bridge enforces authority, with the confirmation sequence (#148, #150), what the contract asks of a harness (#145), README and CONTRIBUTING markup restored (#147); archive of finished changes (#146).
+
+## 0.1.32 — 2026-12-06
+
+The session contract: the bridge reaches every harness only through its adapter — state, session rows, nudge, wake (#130, #133, #136–#138); installation defaults `AIMOST_DEFAULT_ADAPTER` and `AIMOST_DEFAULT_RELAUNCH` (#140); lifecycle words named by the harness, the owner adds (#134, #135); one module for Claude Code's stores (#142).
+
+## 0.1.31 — 2026-12-05
+
+A role is the session whose latest name is the role (#128).
+
+## 0.1.30 — 2026-12-05
+
+aimost bot rename --drop-prefix (#125).
+
+## 0.1.29 — 2026-12-04
+
+In cli mode a local peer's message wakes an idle live session (#118).
+
+## 0.1.28 — 2026-12-04
+
+aimost post --ask refuses an option label longer than 40 characters (#116).
+
+## 0.1.27 — 2026-12-04
+
+Message trace: a decision log with reason codes (why a message was or was not delivered or woken), `aimost trace` and a read-only loopback viewer `aimost web`.
+Secrets are redacted before anything reaches the log.
+
+## 0.1.26 — 2026-12-04
+
+The wake courier: a deterministic loopback stand-in for the model API that delivers wakes without tokens or a provider limit (`aimost-dispatch` falls back to the model if the courier faults).
+The owner's own Claude settings can no longer redirect or authenticate it.
+
+## 0.1.25 — 2026-12-03
+
+Wake adapters and the wake registry: the dispatcher keeps policy only and wakes through adapters, `aimost wake add|rm|show|migrate` writes the registry (#102).
+
+`aimost bot rename <old> <new>` renames a bot in place (id, token and memberships kept), `--all` follows a prefix change, and the bridge suggests it by a card after a login change (#104).
+
+## 0.1.16 — 2026-12-01
+
+**`/new-bot` self-service.** A session asks `aimost bot add <role> --desc "…" --wait` (or `/new-bot` from Claude Code); an admin presses ✅ on the edge's dry-run card; the edge creates the bot and **holds its token for one claim** — the CLI claims it (command response only, never a post), writes the 0600 token file, admits the session, restarts the bridge.
+No admin secret ever lands on an owner's machine.
+An unclaimed hold expires and the token is revoked; the person's path (`/bot-token` + `--admit`) stays as before.
+
+**Server setup: nine ordered steps.** `docs/admin-relay.md` now walks the first person on a server from an empty Mattermost to a working `/new-bot`; `commands register --create` prints `EDGE_ADMIN_CMD_TOKEN`; `edge.env.example` ships with the template.
+
+**Tested end to end against a real Mattermost** (disposable stand: admin world, human edge account, real slash-command registration).
+The real server caught a bug the fake chat hid: a real Mattermost revokes only by `token_id` — an expired hold had used the token *value* and left its token live.
+Fixed, and the fake chat matches the real server now.
+
+Also: the wake log names the receiver's inbound gate when a message wake dies.
+
+**Upgrading:** bridge and edge must stay on one line (same `AIMOST_PROPS_PREFIX`); the edge restart is enough — `aimost-runtime-update` on the owner side.
+
+## 0.1.15 — 2026-12-01
+
+A dead role token skips the role, not the connection (#44): a revoked token file left behind after a retire warns and skips that role instead of taking the whole connection down; a failing bot costs only that bot its pass; `aimost bot rm` run away from the owner's machine names the local copies left there.
+Waiting notice names the reason the bridge knows (#42).
+The hook name-cache race is fixed (#41, #45).
+Docs: the admin relay end to end (#43).
+
+## 0.1.14 — 2026-12-01
+
+Retiring a role's bot (#39): `aimost bot rm` revokes the bot's tokens and disables it (the server's delete — Mattermost 12 has no bot-delete over REST); without an admin token the `bot-delete` request goes through the admin plugin, the press by the bot's owner decides.
+
+## 0.1.13 — 2026-12-01
+
+The reason a failed post-delete fails is now visible (#36): admin reports the first API error of a failed delete, and the dry run checks `EnableAPIPostDeletion`.
+
+## 0.1.12 — 2026-12-01
+
+Two-step bot-create for Mattermost 12, startup rights check, expired-press visibility (#33).
+
+## 0.1.11 — 2026-11-30
+
+A renamed session reads its own inbox at once (#30); `aimost inbox put` without `--from` names the sending session (#31).
+
+## 0.1.10 — 2026-11-30
+
+admin: an origin `*` in EDGE_ADMIN_ORIGINS is any person, who asks for their own bot; bot-enable no longer needs EDGE_OWNER (#28).
+
+## 0.1.9 — 2026-11-30
+
+peer-guard: shell loops and branches pass; a line break separates commands (#26).
+
+## 0.1.8 — 2026-11-28
+
+- Roles served by a service: `<config>/services` lists roles answered by a systemd unit (`<role> systemd <unit>`) or a launchd agent instead of a Claude Code session.
+  Their bot shows the unit's state (active — no status, else "not running"), and the dispatcher neither wakes them nor tells the owner "nobody to wake".
+
+## 0.1.7 — 2026-11-28
+
+- Auto mode: the owner's typing in the terminal counts for `AIMOST_ASK_TERMINAL_S` (30 min) in later turns too — a turn started by another session soon after the owner typed asks in the terminal, unless the owner spoke from chat since.
+- The stale-questions reminder no longer reads a tool-printed `/wake-up` (or an `/inbox` wake-up) as the owner speaking.
+
+## 0.1.6 — 2026-11-28
+
+- Auto mode: session-lifecycle commands that tools print into the pane (`/wake-up` after a restart, `/compact`, `/self-compact`) no longer count as the owner typing — the question goes to the thread of the owner's latest chat word.
+- `bin/aimost` inside the Claude Code plugin cache runs the newest version installed next to it (never an older one): a session's PATH that still points at an old version no longer runs old code after a plugin update.
+
+## 0.1.5 — 2026-11-28
+
+- Background services follow a plugin update: on SessionStart, units that run an older or a removed version are rewritten and restarted (never a downgrade; nothing when they were never installed).
+- Auto mode (no label) asks the owner where they spoke last: the terminal when the owner typed into the current turn after their latest chat word, else chat — in the thread of that word.
+  Labels `chat` / `cli` keep their meaning.
+- `/agent mode <role> [cli|chat|auto]` — set a session's mode from chat (owner only; a background session is never set to cli).
+- `aimost inbox mode` says `auto: …` in the brackets; the first word stays the delivery mode.
+
+## 0.1.4 — 2026-11-28
+
+- The dispatch service and the waiting notice no longer read a session transcript whole (a streaming grep and a tail of at most 4 MB): with transcripts of hundreds of MB the service was killed at its 512M cap.
+
+## 0.1.3 — 2026-11-28
+
+- Answer sinks may supply their own buttons (`buttons(spec, part)`); the side that takes the press marks `<prefix>_answers[part].done` — the bridge does not call the sink again, wakes the asking session once and redraws the post.
+
+## 0.1.2 — 2026-11-28
+
+- The admin role as the optional plugin `admin`: requests from the owner's side, executed by the edge on the owner's press (closed action list, copies before delete, journal, rollback); `aimost bot add` through it without an admin token (D18).
+- The edge's loop arbiter: a signed pause mark on the thread root; the bridge wakes nobody by it; 'continue' in Waiting for you.
+- Under another props prefix the guard accepts `<PREFIX>_CONFIRM=<id>` too.
+- `aimost migrate` imports linked merge requests.
+
+## 0.1.1 — 2026-11-27
+
+- The props prefix is a setting (`AIMOST_PROPS_PREFIX` or `~/.config/aimost/props-prefix`; the edge reports it in `/version`) — for servers where an earlier bridge version left its posts under another prefix (D17).
+- Answer sinks get the question's id on their side: `aimost post --ask … --sink <key> --ref <id>`; questions an earlier version posted are answered through the sink that `claims` them.
+
+## 0.1.0 — 2026-11-27
+
+First release: the bridge (link, edge, dispatch, hooks), questions with buttons, confirmations, Waiting for you, slash commands, the GitLab plugin and the optional /health plugin, the Claude Code plugin.
+Python >= 3.8, no dependencies.
+
+Install in Claude Code: `/plugin marketplace add lucard17/ai-most`, then `/plugin install ai-most@ai-most`.

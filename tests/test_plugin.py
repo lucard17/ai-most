@@ -24,6 +24,12 @@ class Manifest(IsolatedTest):
         m = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
         self.assertEqual([(x["name"], x["source"]) for x in m["plugins"]], [("ai-most", "./")])
 
+    def test_the_changelog_names_the_current_version(self):
+        """A release adds its notes to CHANGELOG.md, newest first (CONTRIBUTING, "Releasing")."""
+        heads = re.findall(r"(?m)^## (\d+\.\d+\.\d+) — \d{4}-\d\d-\d\d$", (ROOT / "CHANGELOG.md").read_text())
+        self.assertTrue(heads, "CHANGELOG.md has no '## X.Y.Z — YYYY-MM-DD' heading")
+        self.assertEqual(heads[0], __version__, "the newest entry of CHANGELOG.md is the current version")
+
     def test_hooks_registered_as_the_hook_bodies_expect(self):
         reg = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
         got = set()
