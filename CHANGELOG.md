@@ -3,6 +3,13 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.9 — 2026-12-10
+
+- Reminders kept by the bridge: `aimost remind add|list|rm` and `/agent remind` set a reminder at a time, a date, `+N` minutes or a cron line; the dispatcher wakes the role with a `reminder` event that weighs what its setter's word weighs, and an unread one is reported to the owner (#232).
+- The peer guard is stricter: `env -S`, `xargs` into a command that does more than read, process substitutions, here-documents with an unquoted end word and ANSI-C quoting next to them no longer let a command through in a peer-started turn (#232).
+- The dispatcher finds a role's closed session from an index of session titles instead of searching every transcript on each pass; on a machine with many transcripts it no longer stops waking (#234).
+- A confirmation names a merge request as `repo!N` or `repo#N`, and covers each of its merges once (#229).
+
 ## 0.2.8 — 2026-12-10
 
 - A press on a confirmation reaches the session that stopped waiting: the card stays open for 15 minutes, the bridge writes the mark on ✅ and puts an `answer` event that wakes the session (#225).
