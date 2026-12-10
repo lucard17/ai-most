@@ -215,6 +215,21 @@ class MergeCommand(ChatWorld, IsolatedTest):
             self.merge_command("c1b2c3d4", age_s=120)
             self.assertEqual(self.spend("c1b2c3d4"), "used or older than 15 minutes", "a shorter life by setting")
 
+    def test_a_setting_that_is_not_a_number_keeps_the_default(self):
+        for bad in ("nan", "inf", "-inf", "x"):
+            with self.subTest(bad=bad), mock.patch.dict(os.environ, {"AIMOST_MERGE_TTL_S": bad}):
+                self.assertEqual(confirm.merge_ttl_s(), confirm.TTL_S)
+                cid = "d0d0d0d" + str("nan inf -inf x".split().index(bad))
+                self.merge_command(cid, age_s=1000)
+                self.assertEqual(self.spend(cid), "used or older than 15 minutes")
+
+    def test_the_named_role_must_be_this_role(self):
+        self.merge_command("e1e1e1e1", args=["web#3", "other"])
+        self.assertEqual(self.spend("e1e1e1e1"), "not attested", "a post naming another role")
+        for i, name in enumerate(("deployer", "ann-deployer", "@ann-deployer")):
+            self.merge_command(f"e2e2e2e{i}", args=["web#3", name])
+            self.assertIsNone(self.spend(f"e2e2e2e{i}"), name)
+
     def test_what_the_post_must_say(self):
         cases = {"a0000001": dict(secret="wrong"), "a0000002": dict(caller=self.eve), "a0000003": dict(bot=self.rogue),
                  "a0000004": dict(name="agent"), "a0000005": dict(args=["web#4"])}

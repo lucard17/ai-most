@@ -604,6 +604,26 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertTrue(self.denied(r), "another merge request")
         self.assertFalse(confirm.peek(self.ROLE, "e0e0e0e2")["used"])
 
+    def test_the_mark_the_bridge_writes_passes_once(self):
+        """End to end: the bridge's /merge handler writes the mark from the command post, verify takes it, the guard
+        lets the merge through once."""
+        import types
+        from aimost import link as linkmod
+        self.owner_message()
+        c = self.merge_command("00000000", "ai-most#230", save=False)
+        post = self.chat.posts[c["post"]]
+        by_login = {u["username"]: uid for uid, u in self.chat.users.items()}
+        stub = types.SimpleNamespace(c=self.conn(), name="t", ctx=types.SimpleNamespace(
+            owner_ids=lambda role: {self.ann}, ids_of=lambda logins: {by_login[n] for n in logins if n in by_login}))
+        out = linkmod._merge(stub, self.ROLE, dict(c["payload"], post_id=post["id"], post_at=post["create_at"]), "owner")
+        self.assertIn("allowed for deployer", out)
+        (e,) = [e for _, e in self.box.unread() if e.get("kind") == "answer"]
+        cid = e["text"].rsplit("AIMOST_CONFIRM=", 1)[1].strip("`")
+        self.assertIsNone(confirm.verify(self.ROLE, confirm.peek(self.ROLE, cid), cid, time.time()))
+        cmd = f"AIMOST_CONFIRM={cid} gh pr merge 230 -R o/ai-most"
+        self.assertFalse(self.denied(self.guard(cmd)))
+        self.assertTrue(self.denied(self.guard(cmd)), "once")
+
     def test_a_merge_command_mark_covers_no_command(self):
         self.owner_message()
         self.merge_command("e0e0e0e3", "ai-most#230")

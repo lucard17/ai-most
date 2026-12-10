@@ -33,6 +33,7 @@ and keeps a per-command ledger of what has run — a hand-written mark has no re
 from __future__ import annotations
 
 import fcntl
+import math
 import json
 import urllib.error
 import os
@@ -180,6 +181,8 @@ def merge_ttl_s() -> float:
         v = float(os.environ.get("AIMOST_MERGE_TTL_S") or TTL_S)
     except ValueError:
         v = TTL_S
+    if not math.isfinite(v):
+        v = TTL_S                        # nan would pass every age check, inf would be clamped anyway
     return min(max(v, 0.0), float(TTL_S))
 
 
@@ -301,7 +304,8 @@ def verify(role: str, mark: dict, cid: str, now: float, budget_s: float = attest
         return mattermost.api(conn, method, path, body, token=token, timeout=left)
     try:
         posts = attest.thread_of(call, pid)
-        me = call("GET", "/users/me")["id"]
+        me_user = call("GET", "/users/me")
+        me = me_user["id"]
         allowed = _allowed_ids(conn, role, call)
         edge = attest.resolve_edge(conn, call)
     except urllib.error.HTTPError as e:
@@ -311,7 +315,7 @@ def verify(role: str, mark: dict, cid: str, now: float, budget_s: float = attest
     if not edge:
         return "not attested"
     if mark.get("kind") == MERGE_KIND:
-        return _verify_merge_command(conn, mark, now, posts, me, allowed, edge)
+        return _verify_merge_command(conn, role, mark, now, posts, me_user, allowed, edge)
     rec = next((r for r in attest.records(posts, edge, pid) if r["record"] == rid), None)
     post = next((x for x in posts if x.get("id") == pid), None)
     if not rec or not post or rec.get("kind") != "confirm" or rec.get("id") != cid or rec.get("answer") != "yes":
@@ -334,13 +338,14 @@ def verify(role: str, mark: dict, cid: str, now: float, budget_s: float = attest
     return None
 
 
-def _verify_merge_command(conn: dict, mark: dict, now: float, posts: List[dict], me: str, allowed: set,
-                          edge: str) -> Optional[str]:
+def _verify_merge_command(conn: dict, role: str, mark: dict, now: float, posts: List[dict], me_user: dict,
+                          allowed: set, edge: str) -> Optional[str]:
     """A mark the bridge wrote for a ``/merge`` command post (authority: "A /merge command post confirms that one
     merge"): the post is its record — written by the edge account, signed with the owner's key, addressed to the role's
-    bot, by a caller allowed to confirm, young enough by the server's time and by its own, and naming the one merge
-    request of the mark, which names no commands."""
+    bot (and, when it names a role, this one), by a caller allowed to confirm, young enough by the server's time and by its
+    own, and naming the one merge request of the mark, which names no commands."""
     from . import commands
+    me = me_user.get("id")
     post = next((x for x in posts if x.get("id") == mark.get("record")), None)
     if mark.get("post") != mark.get("record") or not post or post.get("user_id") != edge or post.get("root_id"):
         return "not attested"
@@ -355,8 +360,13 @@ def _verify_merge_command(conn: dict, mark: dict, now: float, posts: List[dict],
     args = payload.get("args") or []
     merges, cmds = mark.get("merges") or [], mark.get("commands") or []
     if not isinstance(args, list) or not args or not MERGE_REF.fullmatch(str(args[0])) or len(merges) != 1 or cmds \
-            or ref_key(merges[0]) != ref_key(str(args[0])):
+            or ref_key(merges[0]) != ref_key(str(args[0])) or len(args) > 2:
         return "not attested"
+    if len(args) == 2:
+        named = str(args[1]).lstrip("@").lower()
+        if named not in (role.lower(), str(me_user.get("username") or "").lower()) \
+                and connections.bot_role(conn, named) != role:
+            return "not attested"
     ttl_ms = merge_ttl_s() * 1000
     if now * 1000 - float(post.get("create_at") or 0) > ttl_ms or now * 1000 - float(payload.get("at") or 0) > ttl_ms:
         return "used or older than 15 minutes"
