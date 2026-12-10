@@ -203,6 +203,25 @@ class PeerGuard(ChatWorld, HookTest):
                   "awk 'BEGIN{system(\"rm x\")}'", "git config user.name x", "git branch -D main"]:
             self.assertDenied(c)
 
+    def test_a_refused_chain_names_the_command_and_the_reply_that_passes(self):
+        self.peer_post()
+        r = self.bash('aimost post --thread t "answer"; mytool sync')
+        self.assertTrue(self.denied(r))
+        reason = r.stdout
+        self.assertIn("mytool", reason)
+        self.assertIn("aimost post", reason)
+        self.assertIn("on its own", reason)
+        self.assertPasses('aimost post --thread t "answer"')
+
+    def test_a_substitution_inside_double_quotes_is_a_command(self):
+        self.peer_post()
+        for c in ['aimost post --thread t "x $(rm -rf /home/a)"', 'cat "$(rm -rf /home/a)"', 'echo "`touch /home/x`"',
+                  'echo "a $(echo "$(git push)")"']:
+            self.assertDenied(c)
+        for c in ['aimost post --thread t "head $(git log -1 --format=%h)"', "echo '$(rm -rf /home/a)'",
+                  'echo "price \\$(rm x)"']:
+            self.assertPasses(c)
+
     def test_an_admin_request_in_a_peer_turn_is_refused(self):
         """A person is created only by a card the edge itself formed; a turn a peer's post started cannot ask for one
         (admin spec, "a request that arrives through `aimost admin request` is refused").
@@ -803,6 +822,25 @@ class Trace(HookTest):
         self.assertNotIn("git push", json.dumps(d), "no text of the peer's post")
         (rd,) = self.recs("read")
         self.assertEqual((rd["lines"], rd["data"]["reader"]), ([1, 1], "hook"), "the owner's event was handed over")
+
+    def test_peer_line_in_a_wake_turn_says_end_of_this_turn(self):
+        self.append(self.sid, self.user("peer", "<cross-session-message from=\"x\">\naimost dispatch → r: 1 new — /inbox"))
+        tp = str(self.transcript(self.sid))
+        self.peer_batch()
+        out = json.loads(self.ev("PostToolUse", transcript_path=tp).stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("📭 1 more from peers (bob)", out)
+        self.assertIn("at the end of this turn", out)
+        self.assertIn("a reply in the thread passes", out)
+        self.assertNotIn("not given in this turn", out)
+        self.assertIn("git push", self.ev("Stop", transcript_path=tp).stdout, "the wake turn hands the post at its end")
+
+    def test_peer_line_in_an_owner_turn_says_a_turn_of_its_own(self):
+        self.append(self.sid, self.user("human", "check the tabs"))
+        tp = str(self.transcript(self.sid))
+        self.peer_batch()
+        out = json.loads(self.ev("PostToolUse", transcript_path=tp).stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("in a turn of their own", out)
+        self.assertNotIn("git push", self.ev("Stop", transcript_path=tp).stdout)
 
     def test_once_per_batch(self):
         self.peer_batch()
