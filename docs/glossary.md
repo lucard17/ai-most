@@ -117,6 +117,10 @@ Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.
 The policy of one wake registry entry for a role whose session is closed: `on` resumes it, `off` leaves its events waiting in silence, `warn` (the default) launches nothing and tells the owner that nobody is awake.
 Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.md).
 
+### reminder
+A time and a text for one role, kept by the bridge and set through `aimost remind` or `/agent remind`; when it is due the dispatcher puts it into the role's inbox and wakes the role, and it weighs what the word of whoever set it weighs.
+Defined in: [`openspec/changes/reminders/specs/reminders/spec.md`](../openspec/changes/reminders/specs/reminders/spec.md) (until its archive: then `openspec/specs/reminders/spec.md`).
+
 ### request card
 The post the edge puts in the private admin log describing one pending admin action, as its own account next to the request it copied there; the buttons on it are what the confirmer presses, and its id is what the edge answers the asking bot and what a claim names.
 Defined in: [`openspec/specs/admin/spec.md`](../openspec/specs/admin/spec.md).

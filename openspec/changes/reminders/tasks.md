@@ -23,6 +23,6 @@
 
 ## 4. Documents
 - [ ] `docs/reminders.md`: what a reminder is, the forms, the commands, how it is delivered and reported, why it replaces a harness's own alarms; linked from `README.md`.
-- [ ] `docs/glossary.md`: the term *reminder*.
+- [x] `docs/glossary.md`: the term *reminder* (with the spec, so that the spec links it).
 - [ ] `skills/remind/SKILL.md`: the skill `/remind` — the forms and the three commands, and that a harness's own alarm tool is not to be used for a role's duties.
 - Verify: `AIMOST_IT=0 python3 -m unittest tests.test_openspec_shape tests.test_glossary tests.test_prose_lines tests.test_plugin` — green.

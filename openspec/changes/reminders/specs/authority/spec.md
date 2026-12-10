@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A peer turn may set a reminder for its own role only
-In a peer-started turn the peer guard SHALL let through `aimost remind list` and `aimost remind add` without `--role`, and such a reminder carries the colleague's weight (reminders spec).
+In a peer-started turn the peer guard SHALL let through `aimost remind list` and `aimost remind add` without `--role`, and such a *[reminder](../../../../../docs/glossary.md#reminder)* carries the colleague's weight (the `reminders` spec).
 It MUST refuse `aimost remind rm`, `aimost remind add` with `--role`, and any `aimost remind` that sets `AIMOST_ROLE` in the command: removing an alarm or setting one for another role is an action, not a reply.
 
 #### Scenario: a session promises a colleague to come back
