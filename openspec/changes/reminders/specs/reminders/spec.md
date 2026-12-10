@@ -35,7 +35,7 @@ Test: NEW — `tests/test_reminders.py` (Store.test_an_unreadable_time_is_refuse
 
 ### Requirement: A due reminder becomes an inbox event and wakes the role
 In each pass the dispatcher SHALL put one event of kind `reminder` into the inbox of each role with a due reminder, its text headed "⏰", naming the reminder's id and its setter, and carrying the reminder's connection and thread when it has them.
-The role SHALL then be woken as for a message of a local session: in `chat` and `auto` as any event, in `cli` only when its session is live and idle.
+The role SHALL then be woken as for a message of a local session: in `chat` and `auto` as any event, in `cli` only when its session is live and idle, a reminder with a connection and a thread included.
 A one-time reminder SHALL be removed once its event is written; a repeating one SHALL be set to its next time after now.
 
 A reminder that came due while the dispatcher did not run SHALL be delivered once when it runs again, saying how late it is.
@@ -66,15 +66,29 @@ The report SHALL go the way the dispatcher's other alerts go: the role's *[bot](
 - **THEN** at 08:50 the *owner* gets one direct message naming `deployer`, the text and 08:40; no second one for the same firing
 Test: NEW — `tests/test_dispatch.py` (Reminders.test_an_unread_reminder_is_reported_once)
 
-### Requirement: A reminder carries the authority of whoever set it
-A reminder event MUST NOT carry the *owner*'s authority by itself: its text is a request of its setter, and the event names the setter.
-A reminder the *owner* or a *[co-owner](../../../../../docs/glossary.md#co-owner)* set from the chat SHALL carry their weight, as their own post would.
-A reminder event has no chat connection, so it MUST NOT set the *[peer mark](../../../../../docs/glossary.md#peer-mark)*.
+### Requirement: A reminder carries the weight of whoever set it
+A reminder event SHALL name its setter and SHALL weigh what the setter's own word would weigh when it fires; the weight is fixed when the reminder is set and kept with it.
+- **Set by the role itself** in a turn that is not a peer's: the event weighs as the role's own note, with no mark.
+- **Set by another session** on this machine: the event weighs as a message of that session does today, with no mark and no *[owner](../../../../../docs/glossary.md#owner)* authority.
+- **Set in a peer-started turn** (the *[peer mark](../../../../../docs/glossary.md#peer-mark)* of the setting role is present): the request came from a colleague, so the event SHALL carry the colleague's names from that mark, and the turn it starts SHALL be read-only, as the colleague's post would make it.
+- **Set by the *owner* or a *[co-owner](../../../../../docs/glossary.md#co-owner)* from the chat:** the event SHALL weigh as their chat post, so the turn it starts is a turn started by their chat message, and a dangerous action in it needs a button.
+
+A reminder MUST NOT weigh more than its setter's word: a text a colleague asked a session to remind itself of is never run with the *owner*'s rights.
+
+#### Scenario: a colleague asks a session to remind itself
+- **WHEN** in a turn a colleague's post started, `deployer` runs `aimost remind add 15:00 "merge sl-back!5000"`, and at 15:00 the reminder fires
+- **THEN** the turn the reminder starts is read-only, and `gh pr merge` in it is refused by the peer guard as in the colleague's own turn
+Test: NEW — `tests/test_reminders.py` (Weight.test_a_reminder_set_in_a_peer_turn_fires_read_only)
+
+#### Scenario: the owner sets a reminder from the chat
+- **WHEN** the *owner* sets `/agent remind deployer 08:40 "deploy the window"`, and at 08:40 the session runs a deploy command
+- **THEN** the command needs a confirmation by button, as after the *owner*'s chat message
+Test: NEW — `tests/test_reminders.py` (Weight.test_a_reminder_of_the_owner_weighs_as_their_chat_post)
 
 #### Scenario: a session sets a reminder for another role
-- **WHEN** the session `release-curator` runs `aimost remind add --role deployer 15:00 "merge sl-back!5000"`
-- **THEN** at 15:00 `deployer` gets an event that names `release-curator` as the setter, with no *owner* authority
-Test: NEW — `tests/test_reminders.py` (Fire.test_the_event_names_its_setter)
+- **WHEN** the session `release-curator` runs `aimost remind add --role deployer 15:00 "look at the window thread"`
+- **THEN** at 15:00 `deployer` gets an event that names `release-curator` as the setter, weighing as a message of `release-curator`
+Test: NEW — `tests/test_reminders.py` (Weight.test_the_event_names_its_setter)
 
 ### Requirement: Reminders from the chat
 The *[bridge](../../../../../docs/glossary.md#bridge)* SHALL answer `/agent remind <role> <when> <text>`, `/agent reminders [<role>]` and `/agent remind rm <role> <id>` for the *owner* and the role's *co-owners*, with the same forms and refusals as the CLI.
@@ -87,7 +101,7 @@ Test: NEW — `tests/test_commands.py` (Remind.test_the_owner_sets_and_lists)
 
 ### Requirement: Every firing leaves one record in the decision log
 A firing SHALL leave one `reminder-fired` record in the *[decision log](../../../../../docs/glossary.md#decision-log)* (the role, the reminder's id, the line of the event, how late), and an unread report one `reminder-unread` record.
-The records MUST NOT carry the reminder's text.
+The records MUST NOT carry the reminder's text, and the `event-written` record of a reminder event MUST NOT carry a preview of it.
 
 #### Scenario: a firing is traced
 - **WHEN** a reminder of `deployer` fires

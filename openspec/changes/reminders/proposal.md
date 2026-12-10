@@ -21,10 +21,9 @@ An alarm kept there and delivered as an inbox event outlives restarts and compac
   A one-time reminder is then removed; a repeating one is set to its next time.
   A reminder missed while the dispatcher was down is delivered once on its return, saying how late it is — never one event per missed slot.
 - A reminder event that stays unread for `AIMOST_REMIND_ALERT_S` (600 s) is reported to the *owner* in a direct message, once per firing.
-- The event carries no *owner* authority: its text is a request of whoever set it, and it names the setter.
-  A reminder set by the *owner* from the chat (`/agent remind`) is the *owner*'s own word.
+- The event names its setter and weighs what the setter's word weighs, fixed when it is set: the role's own note, another session's message, a colleague's post (a reminder set in a turn a colleague started fires read-only), or the *owner*'s chat post (`/agent remind`: a dangerous action needs a button, as after their message).
 - In the chat: `/agent remind <role> <when> <text>`, `/agent reminders [<role>]` and `/agent remind rm <role> <id>`, for the *owner* and the role's *[co-owners](../../../docs/glossary.md#co-owner)*.
-- In a turn a colleague's post started, a session may list reminders and add one for its own role; removing one or adding one for another role is refused.
+- In a turn a colleague's post started, a session may list reminders and add one for its own role, which carries the colleague's weight; removing one, adding one for another role, or naming the role through `AIMOST_ROLE` is refused.
 - Limits as settings: at most `AIMOST_REMIND_MAX` (50) reminders per role, and a repeating one no more often than every `AIMOST_REMIND_MIN_S` (300 s).
 - Every firing leaves a `reminder-fired` record in the *[decision log](../../../docs/glossary.md#decision-log)*, and the unread alert a `reminder-unread` one.
 

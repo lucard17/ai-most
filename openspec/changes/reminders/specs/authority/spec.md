@@ -1,10 +1,10 @@
 ## ADDED Requirements
 
 ### Requirement: A peer turn may set a reminder for its own role only
-In a peer-started turn the peer guard SHALL let through `aimost remind list` and `aimost remind add` without `--role` or with the session's own role.
-It MUST refuse `aimost remind rm` and `aimost remind add --role <another role>`: removing an alarm or setting one for another role is an action, not a reply.
+In a peer-started turn the peer guard SHALL let through `aimost remind list` and `aimost remind add` without `--role`, and such a reminder carries the colleague's weight (reminders spec).
+It MUST refuse `aimost remind rm`, `aimost remind add` with `--role`, and any `aimost remind` that sets `AIMOST_ROLE` in the command: removing an alarm or setting one for another role is an action, not a reply.
 
 #### Scenario: a session promises a colleague to come back
 - **WHEN** in a turn a colleague's post started, the session runs `aimost remind add 15:00 "answer the release thread"`
-- **THEN** it goes through, and `aimost remind rm <id>` in the same turn is refused
+- **THEN** it goes through, and `aimost remind rm <id>` and `AIMOST_ROLE=other aimost remind add 15:00 x` in the same turn are refused
 Test: NEW — `tests/test_hooks.py` (PeerGuard.test_a_reminder_for_its_own_role_passes)
