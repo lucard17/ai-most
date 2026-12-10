@@ -2445,6 +2445,34 @@ class Reminders(DispatchTest):
         self.assertEqual((rec["role"], rec["data"]["id"]), ("steward", r["id"]))
         self.assertNotIn("the window", json.dumps(trace.read_all()))
 
+    def test_an_unsent_report_is_tried_again(self):
+        from aimost import reminders
+        self.due()
+        (self.tmp / "post").write_text('#!/bin/sh\nexit 1\n')
+        with mock.patch.object(dispatch, "_dm_owner", return_value=False) as dm:
+            self.once(AIMOST_REMIND_ALERT_S="0")
+            self.assertEqual(dm.call_count, 1)
+            self.once(AIMOST_REMIND_ALERT_S="0")
+            self.assertEqual(dm.call_count, 1, "not every pass: at most every RETRY_S")
+        self.assertEqual([r for r in trace.read_all() if r["code"] == "reminder-unread"], [])
+        with mock.patch.object(reminders, "RETRY_S", 0), \
+                mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:
+            self.once(AIMOST_REMIND_ALERT_S="0")
+            self.once(AIMOST_REMIND_ALERT_S="0")
+            self.assertEqual(dm.call_count, 1, "sent once, then done")
+        self.assertEqual(len([r for r in trace.read_all() if r["code"] == "reminder-unread"]), 1)
+
+    def test_many_reports_do_not_stall_a_pass(self):
+        from aimost import reminders
+        for _ in range(reminders.REPORTS_PER_PASS + 3):
+            self.due()
+        with mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:
+            self.once()
+            self.once(AIMOST_REMIND_ALERT_S="0")
+            self.assertEqual(dm.call_count, reminders.REPORTS_PER_PASS)
+            self.once(AIMOST_REMIND_ALERT_S="0")
+            self.assertEqual(dm.call_count, reminders.REPORTS_PER_PASS + 3)
+
     def test_a_read_reminder_is_not_reported(self):
         self.due()
         with mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:

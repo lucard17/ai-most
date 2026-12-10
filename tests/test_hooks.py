@@ -215,6 +215,21 @@ class PeerGuard(ChatWorld, HookTest):
                   "export AIMOST_ROLE=other; aimost remind add 15:00 x"]:
             self.assertDenied(c)
 
+    def test_no_variable_is_set_for_a_reminder_in_a_peer_turn(self):
+        """review of #232: a variable before the command moves the marks, the session or the limits it reads"""
+        self.peer_post()
+        for c in ["AIMOST_MARKS_DIR=/tmp/empty aimost remind add 15:00 x", "CLAUDE_CODE_SESSION_ID=s2 aimost remind add 15:00 x",
+                  "XDG_STATE_HOME=/tmp/x aimost remind add 15:00 x", "env X=y aimost remind add 15:00 x",
+                  "env aimost remind add 15:00 x", "env -u AIMOST_ROLE aimost remind add 15:00 x",
+                  "AIMOST_REMIND_MIN_S=0 aimost remind add '* * * * *' x", "AIMOST_REMIND_MAX=999 aimost remind add 15:00 x",
+                  "AIMOST_MARKS_DIR=/tmp/empty; aimost remind add 15:00 x", "X=1 aimost remind list",
+                  "aimost remind add --r other 15:00 x", "aimost remind add --ro other 15:00 x",
+                  "aimost remind add --rol other 15:00 x", "aimost remind add --ro=other 15:00 x",
+                  "aimost remind add -h"]:
+            self.assertDenied(c)
+        self.assertPasses('aimost remind add 15:00 "set AIMOST_ROLE=x in the env file"')
+        self.assertPasses('aimost remind add --via=it --thread=abcdefghij0123456789abcdef 15:00 x')
+
     def test_a_refused_chain_names_the_command_and_the_reply_that_passes(self):
         self.peer_post()
         r = self.bash('aimost post --thread t "answer"; mytool sync')

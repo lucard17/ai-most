@@ -11,17 +11,18 @@ from . import inbox, reminders
 
 
 def main(argv: List[str]) -> int:
-    p = argparse.ArgumentParser(prog="aimost remind", description="Reminders kept by the bridge: at the time the "
+    p = argparse.ArgumentParser(prog="aimost remind", allow_abbrev=False,
+                                description="Reminders kept by the bridge: at the time the "
                                 f"dispatcher puts an event into the role's inbox and wakes it. Times: {reminders.FORMS}.")
     sub = p.add_subparsers(dest="cmd", required=True)
-    add = sub.add_parser("add", help="set a reminder; prints its id and the next time")
+    add = sub.add_parser("add", allow_abbrev=False, help="set a reminder; prints its id and the next time")
     add.add_argument("--role", default="", help="another role's (default: this session's own)")
     add.add_argument("--via", default="", help="a connection: the event carries it, with --thread")
     add.add_argument("--thread", default="", help="a thread root: the session answers there")
     add.add_argument("words", nargs="+", metavar="<when> <text>")
-    ls = sub.add_parser("list", help="the role's reminders")
+    ls = sub.add_parser("list", allow_abbrev=False, help="the role's reminders")
     ls.add_argument("role", nargs="?", default="")
-    rm = sub.add_parser("rm", help="remove one")
+    rm = sub.add_parser("rm", allow_abbrev=False, help="remove one")
     rm.add_argument("--role", default="")
     rm.add_argument("id")
     a = p.parse_args(argv)

@@ -29,10 +29,13 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Iterator, List, Optional, Set, Tuple
+from typing import Callable, Iterator, List, Optional, Set, Tuple
 
 from . import inbox, paths, trace
 
+HORIZON_S = 10 * 366 * 86400     # a moment further than ten years is a typo, not a plan
+REPORTS_PER_PASS = 5              # unread reports sent in one dispatcher pass; the rest wait for the next ones
+RETRY_S = 60                      # an unread report that did not go out is tried again after this
 FORMS = "HH:MM, YYYY-MM-DD HH:MM, +<N>m, +<N>h or a five-field cron line such as \"*/30 10-19 * * 1-5\""
 WEIGHTS = ("own", "session", "peer", "owner")
 _RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
@@ -113,7 +116,9 @@ def next_cron(spec: str, after: float) -> Optional[float]:
                 for m in mi:
                     if h == d.hour and m < d.minute:
                         continue
-                    return d.replace(hour=h, minute=m).timestamp()
+                    t = d.replace(hour=h, minute=m).timestamp()
+                    if t > after:          # the repeated hour of a clock set back: its first times are behind
+                        return t
         d = (d + timedelta(days=1)).replace(hour=0, minute=0)
     return None
 
@@ -132,7 +137,7 @@ def parse(when: str, now: Optional[float] = None) -> Tuple[float, Optional[str]]
     w = " ".join((when or "").split())
     m = re.fullmatch(r"\+(\d+)([mh])", w)
     if m and int(m.group(1)) > 0:
-        return now + int(m.group(1)) * (60 if m.group(2) == "m" else 3600), None
+        return _near(now + int(m.group(1)) * (60 if m.group(2) == "m" else 3600), now), None
     m = re.fullmatch(r"(\d{1,2}):(\d\d)", w)
     if m and int(m.group(1)) < 24 and int(m.group(2)) < 60:
         d = datetime.fromtimestamp(now).replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
@@ -145,7 +150,7 @@ def parse(when: str, now: Optional[float] = None) -> Tuple[float, Optional[str]]
             raise RemindError(f"cannot read the time {when!r}: use {FORMS}")
         if t <= now:
             raise RemindError(f"{w} is in the past")
-        return t, None
+        return _near(t, now), None
     try:
         nxt = next_cron(w, now)
         step = _min_step(w)
@@ -157,6 +162,12 @@ def parse(when: str, now: Optional[float] = None) -> Tuple[float, Optional[str]]
     if nxt is None:
         raise RemindError(f"{w!r} never comes")
     return nxt, w
+
+
+def _near(t: float, now: float) -> float:
+    if t - now > HORIZON_S:
+        raise RemindError(f"more than {HORIZON_S // (366 * 86400)} years ahead")
+    return t
 
 
 def split_when(words: List[str]) -> Tuple[str, str]:
@@ -182,12 +193,7 @@ def _locked(role: str) -> Iterator[dict]:
     with open(d / f"{role}.lock", "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         try:
-            try:
-                st = json.loads((d / f"{role}.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                st = {}
-            st.setdefault("items", [])
-            st.setdefault("fired", [])
+            st = _read(d / f"{role}.json")
             yield st
             tmp = d / f"{role}.json.tmp"
             tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
@@ -197,17 +203,28 @@ def _locked(role: str) -> Iterator[dict]:
             fcntl.flock(lk, fcntl.LOCK_UN)
 
 
+def _read(f: Path) -> dict:
+    """A store; a missing one is empty. One that cannot be read is an error, never overwritten with an empty one."""
+    try:
+        st = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(st, dict) or not isinstance(st.setdefault("items", []), list) \
+                or not isinstance(st.setdefault("fired", []), list):
+            raise ValueError("not a store")
+        return st
+    except FileNotFoundError:
+        return {"items": [], "fired": []}
+    except (OSError, ValueError) as e:
+        raise RemindError(f"{f} cannot be read ({e}) — fix or remove it")
+
+
 def roles() -> List[str]:
     """The roles with a store; reads only (no directory is made)."""
     return sorted(p.stem for p in (paths.state_dir() / "reminders").glob("*.json"))
 
 
 def items(role: str) -> List[dict]:
-    try:
-        st = json.loads((paths.state_dir() / "reminders" / f"{inbox.valid_name(role)}.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    return sorted(st.get("items") or [], key=lambda r: r.get("next") or 0)
+    st = _read(paths.state_dir() / "reminders" / f"{inbox.valid_name(role)}.json")
+    return sorted(st["items"], key=lambda r: float(r.get("next") or 0) if isinstance(r, dict) else 0)
 
 
 def weight_of(role: str, setter: str) -> Tuple[str, str]:
@@ -294,63 +311,78 @@ def _put(role: str, r: dict, key: str, late_s: float) -> Optional[int]:
     return next((i for i in range(len(lines), 0, -1) if f'"fire":"{key}"' in lines[i - 1]), None)
 
 
-def fire_due(now: Optional[float] = None) -> List[dict]:
+def fire_due(now: Optional[float] = None, log: Callable[[str], None] = lambda m: None) -> List[dict]:
     """Put an event for every due reminder; a one-time one is removed, a repeating one moved past now. The event is
     written before the store moves on: a crash between them repeats a reminder, never loses it. Missed slots give one
-    event that says how late it is."""
+    event that says how late it is. A record that cannot be read is set aside (``broken``) and logged once; one whose
+    event could not be written waits for the next pass — the others are not held back by either."""
     now = time.time() if now is None else now
     out = []
     for role in roles():
         try:
             inbox.valid_name(role)
-        except inbox.InboxError:
-            continue
-        with _locked(role) as st:
-            keep = []
-            for r in st["items"]:
-                due = float(r.get("next") or 0)
-                if due > now:
-                    keep.append(r)
-                    continue
-                key = f"{r['id']}@{int(due)}"
-                late = now - due
-                line = _put(role, r, key, late)
-                st["fired"] = (st["fired"] + [{"id": r["id"], "key": key, "at": now, "due": due, "line": line,
-                                               "text": r.get("text")}])[-200:]
-                trace.record("reminder-fired", src="dispatch", role=role, line=line,
-                             data={"id": r["id"], "late_min": int(late // 60)})
-                out.append({"role": role, "id": r["id"], "line": line, "late_s": late})
-                if r.get("cron"):
-                    nxt = next_cron(r["cron"], now)
+            with _locked(role) as st:
+                keep = []
+                for r in st["items"]:
+                    try:
+                        due, rid = float(r["next"]), str(r["id"])
+                    except (KeyError, TypeError, ValueError):
+                        st.setdefault("broken", []).append(r)
+                        log(f"reminder {role}: a record that cannot be read is set aside — {str(r)[:120]}")
+                        continue
+                    if due > now:
+                        keep.append(r)
+                        continue
+                    key = f"{rid}@{int(due)}"
+                    try:
+                        line = _put(role, r, key, now - due)
+                    except Exception as e:
+                        keep.append(r)
+                        log(f"reminder {role} {rid}: the event was not written — {type(e).__name__}: {e}")
+                        continue
+                    st["fired"] = (st["fired"] + [{"id": rid, "key": key, "at": now, "due": due, "line": line,
+                                                   "text": r.get("text")}])[-200:]
+                    trace.record("reminder-fired", src="dispatch", role=role, line=line,
+                                 data={"id": rid, "late_min": int((now - due) // 60)})
+                    out.append({"role": role, "id": rid, "line": line, "late_s": now - due})
+                    nxt = next_cron(r["cron"], now) if r.get("cron") else None
                     if nxt is not None:
                         keep.append(dict(r, next=nxt))
-            st["items"] = keep
+                st["items"] = keep
+        except Exception as e:
+            log(f"reminders {role}: {type(e).__name__}: {e}")
     return out
 
 
 def unread_reports(now: Optional[float] = None) -> List[Tuple[str, dict]]:
-    """The firings whose event is unread AIMOST_REMIND_ALERT_S after it was written — each taken off the store, so it is
-    reported once; firings already read are dropped."""
+    """The firings whose event is unread AIMOST_REMIND_ALERT_S after it was written and not tried within RETRY_S, at
+    most REPORTS_PER_PASS; each stays in the store until ``reported`` says it went out. Read firings are dropped."""
     now = time.time() if now is None else now
-    out = []
+    out: List[Tuple[str, dict]] = []
     for role in roles():
         try:
             box = inbox.Inbox(role)
-        except inbox.InboxError:
-            continue
-        with _locked(role) as st:
-            keep = []
-            for f in st["fired"]:
-                line = f.get("line")
-                unread = not isinstance(line, int) or line > box.cursor() or line in box._held_lines()
-                if not unread:
-                    continue
-                if now - float(f.get("at") or 0) >= alert_s():
-                    out.append((role, f))
-                else:
+            with _locked(role) as st:
+                keep = []
+                for f in st["fired"]:
+                    line = f.get("line")
+                    if isinstance(line, int) and line <= box.cursor() and line not in box._held_lines():
+                        continue
                     keep.append(f)
-            st["fired"] = keep
+                    if len(out) < REPORTS_PER_PASS and now - float(f.get("at") or 0) >= alert_s() \
+                            and now - float(f.get("tried") or 0) >= RETRY_S:
+                        f["tried"] = now
+                        out.append((role, dict(f)))
+                st["fired"] = keep
+        except Exception:
+            continue
     return out
+
+
+def reported(role: str, key: str) -> None:
+    """The unread report of the firing ``key`` went out: it is not told again."""
+    with _locked(role) as st:
+        st["fired"] = [f for f in st["fired"] if f.get("key") != key]
 
 
 def unread_text(role: str, f: dict) -> str:

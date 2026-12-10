@@ -772,9 +772,9 @@ def _alert_text(name: str, kind: str, streak: int, note: str, adapter: str = "")
     return text + (f" {note[:1].upper()}{note[1:]}." if note else "")
 
 
-def _alert_owner(name: str, box: inbox.Inbox, text: str) -> None:
+def _alert_owner(name: str, box: inbox.Inbox, text: str) -> bool:
     """The role's bot first (it needs a connection named by the role's last event); when it cannot speak or its post
-    failed, the relay DM — an alert is never left only in the log."""
+    failed, the relay DM — an alert is never left only in the log. Whether it went out."""
     sent = False
     via = _last_via(box)
     if via:
@@ -791,6 +791,7 @@ def _alert_owner(name: str, box: inbox.Inbox, text: str) -> None:
             sent = False
     if not sent:
         log(f"wake {name}: the alert did not go out (the role's bot cannot speak and no relay bot answered)")
+    return sent
 
 
 def _save_streaks(st: dict) -> None:
@@ -860,15 +861,18 @@ def _reminders() -> None:
     """Fire the due reminders (their inboxes are then handled by this pass as any), and tell the owner of the unread."""
     from . import reminders
     try:
-        for f in reminders.fire_due():
+        for f in reminders.fire_due(log=log):
             log(f"reminder {f['role']} {f['id']} fired" + (f", {int(f['late_s'] // 60)} min late" if f["late_s"] >= 60 else ""))
     except Exception as e:
         log(f"reminders: firing failed — {type(e).__name__}: {e}")
     try:
         for role, f in reminders.unread_reports():
-            log(f"reminder {role} {f.get('id')}: unread, telling the owner")
-            trace.record("reminder-unread", src="dispatch", role=role, line=f.get("line"), data={"id": f.get("id")})
-            _alert_owner(role, inbox.Inbox(role), reminders.unread_text(role, f))
+            if _alert_owner(role, inbox.Inbox(role), reminders.unread_text(role, f)):
+                reminders.reported(role, str(f.get("key")))
+                log(f"reminder {role} {f.get('id')}: unread, the owner was told")
+                trace.record("reminder-unread", src="dispatch", role=role, line=f.get("line"), data={"id": f.get("id")})
+            else:
+                log(f"reminder {role} {f.get('id')}: unread, the report did not go out — tried again later")
     except Exception as e:
         log(f"reminders: the unread check failed — {type(e).__name__}: {e}")
 

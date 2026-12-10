@@ -28,7 +28,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import activity, confirm, connections, inbox, paths, stale_asks, trace, turn_origin
 
@@ -781,11 +781,12 @@ PY_WRITE = re.compile(r"open\s*\(|subprocess|os\.(system|popen|remove|unlink|ren
 
 
 class PeerContext:
-    """What a read rule may need: the directory the segment runs in, the scratch check and the raw command (the
-    assignments before a head are cut from its words)."""
+    """What a read rule may need: the directory the segment runs in, the scratch check and the variables the command
+    has set so far — assignments before a head and on their own, and ``env`` (cut from the words the rule gets)."""
 
-    def __init__(self, cwd: Optional[str], writable: Callable[[str, Optional[str]], bool], raw: str = ""):
-        self.cwd, self.writable, self.raw = cwd, writable, raw
+    def __init__(self, cwd: Optional[str], writable: Callable[[str, Optional[str]], bool],
+                 assigned: Sequence[str] = ()):
+        self.cwd, self.writable, self.assigned = cwd, writable, list(assigned)
 
 
 # Read rules for compound commands: head → fn(args, ctx) -> None (read, passes) or a short reason (refused). Plugins add
@@ -905,17 +906,22 @@ def _python(args: List[str], ctx: PeerContext) -> Optional[str]:
     return None
 
 
+REMIND_PEER_OPTS = ("--via", "--thread")
+
+
 def _remind(args: List[str], ctx: PeerContext) -> Optional[str]:
-    """``aimost remind`` in a peer turn: ``list``, and ``add`` for the own role (it carries the colleague's weight);
-    removing one, ``--role``, or naming the role through ``AIMOST_ROLE`` anywhere in the command is an action."""
-    if re.search(r"\bAIMOST_ROLE\s*=", ctx.raw):
-        return "aimost remind with AIMOST_ROLE — a reminder for another role"
+    """``aimost remind`` in a peer turn: ``list``, and ``add`` for the own role (it carries the colleague's weight).
+    Removing one, any option but ``--via``/``--thread`` (``--role`` and its abbreviations), and any variable the
+    command sets (the role, the marks it reads, the session, the limits) is an action."""
+    if ctx.assigned:
+        return f"aimost remind after {ctx.assigned[0]} — a variable may change whose reminder it is and what it weighs"
     act = args[0] if args else ""
-    if act == "list":
-        return None
-    if act == "add" and not any(x == "--role" or x.startswith("--role=") for x in args):
-        return None
-    return "aimost remind add --role — a reminder for another role" if act == "add" else f"aimost remind {act}".strip()
+    if act not in ("list", "add"):
+        return f"aimost remind {act}".strip()
+    opts = [x for x in args[1:] if x.startswith("-")]
+    if any(x.split("=", 1)[0] not in (REMIND_PEER_OPTS if act == "add" else ()) for x in opts):
+        return f"aimost remind {act} {opts[0]} — only a reminder for the session's own role"
+    return None
 
 
 @read_rule("aimost")
@@ -1013,7 +1019,6 @@ def _substitutions(cmd: str) -> List[str]:
 def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     """None if every command of the chain is read-only and every redirect goes into a scratch directory; otherwise why
     not, in a few words."""
-    raw = cmd
     # A heredoc body is data, not a command: cut it out before parsing; the command itself is checked as usual.
     cmd = HEREDOC.sub(r"\3", cmd)
     # A substitution inside double quotes runs too: the shell expands "$(…)" and "`…`", while shlex keeps them as text
@@ -1061,6 +1066,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         if not in_scratch(tgt, at):
             return f"writes the file {tgt}"
     read = READ | _extra_read()
+    assigned: List[str] = []
     for w in segs:
         # Shell grammar is not a command: the list of a for/select loop is words (substitutions in it are their own
         # segments); after do/then/else/while/if/{/! comes the command that is checked.
@@ -1071,6 +1077,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         while w and w[0] in SHELL_WORDS:
             w = w[1:]
         while w and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0]):
+            assigned.append(w[0].split("=", 1)[0] + "=")
             w = w[1:]
         # xargs <flags> <command> — the command it calls is checked; an unknown flag or an abbreviated long one is
         # refused: otherwise the parse shifts and the wrong word is checked as the command
@@ -1092,6 +1099,8 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             if not w:
                 w = ["echo"]  # a bare xargs calls echo
         while w and w[0] in ("timeout", "nice", "time", "command", "env"):
+            if w[0] == "env":
+                assigned.append("env")
             w = w[1:]
             while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or re.match(r"^[A-Za-z_]+=", w[0])):
                 w = w[1:]
@@ -1100,7 +1109,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         headw, args = os.path.basename(w[0]), w[1:]
         rule = READ_RULES.get(headw)
         if rule:
-            why = rule(args, PeerContext(cwd, in_scratch, raw))
+            why = rule(args, PeerContext(cwd, in_scratch, assigned))
             if why:
                 return why
             continue

@@ -47,7 +47,7 @@ While the mark exists, the peer guard sees every tool call, and a tool nobody li
 - **Bash** passes only when every command of the chain is on the read-only list and every redirect lands in a scratch directory.
   The list holds reading tools such as `cat`, `grep`, `ls`, `jq`, the reading subcommands of `git`, `glab` and `gh`, and `aimost post`, `aimost confirm` and `aimost inbox`.
   Shell grammar (`for`, `if`, `{ … }`) is not a command, a line break ends a command like `;`, and the text of `$(…)` and back-ticks is checked as commands too.
-  `aimost remind list` and `aimost remind add` for the session's own role pass too; the reminder carries the colleague's weight, so the turn it starts is read-only as well, and `rm`, `--role` or an `AIMOST_ROLE=` anywhere in the command is refused (`docs/reminders.md`).
+  `aimost remind list` and `aimost remind add` for the session's own role pass too; the reminder carries the colleague's weight, so the turn it starts is read-only as well, and `rm`, any option but `--via` and `--thread`, or any variable the command sets (`AIMOST_ROLE=`, `env …`) is refused (`docs/reminders.md`).
   The owner adds names in `<config>/peer-readonly`, one per line.
   A refusal names the command of the chain that is not on the list, and says that the reading ones — a reply with `aimost post` among them — pass when run as a command of their own.
 - **Edit, Write and NotebookEdit** pass only for a file inside a scratch directory.

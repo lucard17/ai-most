@@ -34,5 +34,6 @@ a reminder for another role (it weighs as your message to that role).
 ## In a turn a colleague started
 
 You may list reminders and add one for your own role (it fires in a read-only turn, as the colleague's word). Removing
-one, `--role`, or setting `AIMOST_ROLE` in the command is refused by the peer guard — tell the colleague the owner does
+one, `--role` or any other option but `--via`/`--thread`, or setting any variable in the command (`X=… aimost remind`,
+`env …`) is refused by the peer guard — tell the colleague the owner does
 that.

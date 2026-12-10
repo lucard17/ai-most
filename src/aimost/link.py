@@ -613,7 +613,8 @@ class Link:
             return
         fn = BRIDGE_COMMANDS.get((name, sub))
         try:
-            out = fn(self, role, payload, crole) if fn else f"`/{name} {sub}` is not available on this bridge."
+            out = fn(self, role, dict(payload, post_id=p["id"]), crole) if fn \
+                else f"`/{name} {sub}` is not available on this bridge."
         except Exception as e:
             log(f"[{self.name}] /{name} {sub}: {type(e).__name__}: {e}")
             out = commands.FAILED
@@ -1014,20 +1015,22 @@ def _hours(link: "Link", role: str, payload: dict, caller_role: str) -> str:
 
 def _remind(link: "Link", role: str, payload: dict, caller_role: str) -> str:
     """``/agent remind <role> <when> <text>`` and ``/agent remind rm <role> <id>`` (reminders spec): the owner and the
-    role's co-owners only; the reminder weighs as their chat post."""
+    role's co-owners only; the reminder weighs as their chat post and carries the connection and the thread — the
+    command post itself when it was typed outside a thread, as for a session command."""
     from . import reminders
     if caller_role != "owner":
         return "`/agent remind` — only the owner and the role's co-owners set reminders."
     args = [a for a in (payload.get("args") or []) if a]
-    if args[:1] == ["rm"]:
-        rid = args[2] if len(args) > 2 else ""
-        return f"{role}: reminder {rid} removed" if rid and reminders.remove(role, rid) \
-            else f"{role} has no reminder {rid or '(which id?)'}"
     when, text = reminders.split_when(args[1:])
     caller = payload.get("caller") or {}
     try:
+        if args[:1] == ["rm"]:
+            rid = args[2] if len(args) > 2 else ""
+            return f"{role}: reminder {rid} removed" if rid and reminders.remove(role, rid) \
+                else f"{role} has no reminder {rid or '(which id?)'}"
         r = reminders.add(role, when, text, str(caller.get("username") or caller.get("id") or "owner"), weight="owner",
-                          via=str(getattr(link, "name", "") or ""), thread=str(payload.get("root_id") or ""))
+                          via=str(getattr(link, "name", "") or ""),
+                          thread=str(payload.get("root_id") or payload.get("post_id") or ""))
     except (reminders.RemindError, inbox.InboxError) as e:
         return f"Not set: {e}."
     return f"{role}: reminder {r['id']}, next {reminders.fmt(r['next'])}"
@@ -1045,7 +1048,10 @@ def _reminders(link: "Link", role: str, payload: dict, caller_role: str) -> str:
         targets = [w for w in sorted(set(link.bots) - {link.relay}) if link.role(uid, w) == "owner"]
     if not targets:
         return "`/agent reminders` — only the owner and the role's co-owners see reminders."
-    out = [f"{w}  {reminders.line_of(r)}" for w in targets for r in reminders.items(w)]
+    try:
+        out = [f"{w}  {reminders.line_of(r)}" for w in targets for r in reminders.items(w)]
+    except reminders.RemindError as e:
+        return f"Cannot list: {e}."
     return "\n".join(out) if out else f"no reminders for {', '.join(targets)}"
 
 

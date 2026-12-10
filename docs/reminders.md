@@ -43,6 +43,7 @@ aimost remind rm [--role <role>] <id>
 
 Without `--role` the role is the calling session's own (`AIMOST_ROLE` or the session's name); a session with no role is refused.
 `--via` and `--thread` go together: the event then carries them, and the session answers in that thread.
+A reminder set from the chat always carries the connection and a thread: the thread it was typed in, else the command post itself.
 
 In the chat, the owner and the role's co-owners use:
 
@@ -55,7 +56,7 @@ In the chat, the owner and the role's co-owners use:
 A co-owner names the role by its bot's username (`/agent remind owner-deployer 08:40 …`), because the edge looks up only the caller's own bots by the short name.
 Anyone else is refused by the bridge.
 
-What is refused, with a reason and nothing written: a time that cannot be read, a moment in the past, a cron line that repeats more often than every `AIMOST_REMIND_MIN_S` (300 s), an empty text, and a role that already has `AIMOST_REMIND_MAX` (50) reminders.
+What is refused, with a reason and nothing written: a time that cannot be read, a moment in the past or more than ten years ahead, a cron line that repeats more often than every `AIMOST_REMIND_MIN_S` (300 s), an empty text, and a role that already has `AIMOST_REMIND_MAX` (50) reminders.
 
 ## Who set it, and what it weighs
 
@@ -69,7 +70,7 @@ A reminder weighs what the word of whoever set it weighs; the weight is fixed wh
 | The owner or a co-owner, from the chat | As their chat message: a dangerous command needs a button. |
 
 In a turn a colleague's post started, a session may list reminders and add one for its own role.
-Removing one, adding one with `--role`, or setting `AIMOST_ROLE` in the command is refused by the peer guard (`docs/authority.md`).
+Removing one, any option but `--via` and `--thread` (so `--role` and its abbreviations), or any variable the command sets (`AIMOST_ROLE=`, `AIMOST_MARKS_DIR=`, `env …`) is refused by the peer guard (`docs/authority.md`): a variable could change whose reminder it is or what it weighs.
 
 ## Delivery
 
@@ -81,6 +82,8 @@ The event is written before the reminder moves on, so a crash between the two re
 Slots missed while the dispatcher was not running give one event that says how late it is, never one per slot.
 
 An event still unread `AIMOST_REMIND_ALERT_S` (600 s) after it was written is told to the owner in a direct message, once per firing: from the role's bot, else through the relay.
+A report that did not go out is tried again a minute later, and one pass sends at most five, the rest in the next passes.
+A stored record that cannot be read is set aside and logged; a store file that cannot be read is reported and never overwritten.
 
 ## The decision log
 

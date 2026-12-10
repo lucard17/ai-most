@@ -9,13 +9,14 @@ import subprocess
 import sys
 import time
 from datetime import datetime
+from unittest import mock
 
 from attested import ChatWorld
 from fakes import SessionTest
 from helpers import SRC, IsolatedTest
 from test_hooks import HookTest
 
-from aimost import hooks, inbox, reminders, trace
+from aimost import hooks, inbox, paths, reminders, trace
 
 
 def at(*a) -> float:
@@ -117,6 +118,77 @@ class Store(IsolatedTest):
         self.assertEqual(self.aimost("remind", "rm", rid, env={"AIMOST_ROLE": "deployer"}).returncode, 0)
         self.assertEqual(self.aimost("remind", "rm", rid, env={"AIMOST_ROLE": "deployer"}).returncode, 1)
         self.assertEqual([r["text"] for r in reminders.items("deployer")], ["second"])
+
+
+class Hardening(IsolatedTest):
+    """review of #232"""
+
+    def test_an_abbreviated_option_is_not_read(self):
+        out = self.aimost("remind", "add", "--ro", "deployer", "+5m", "x", env={"AIMOST_ROLE": "curator"})
+        self.assertEqual(out.returncode, 2)
+        self.assertEqual((reminders.items("deployer"), reminders.items("curator")), ([], []))
+
+    def test_a_time_beyond_the_horizon_is_refused(self):
+        for when in ("+99999999999h", "+9999999m", "9999-01-01 10:00"):
+            with self.assertRaisesRegex(reminders.RemindError, "years", msg=when):
+                reminders.add("deployer", when, "x", "deployer")
+        self.assertEqual(reminders.items("deployer"), [])
+        self.assertEqual(self.aimost("remind", "list", "deployer").returncode, 0)
+
+    def test_a_corrupt_store_is_not_overwritten(self):
+        d = paths.state_dir() / "reminders"
+        d.mkdir(parents=True)
+        (d / "deployer.json").write_text("{broken")
+        with self.assertRaisesRegex(reminders.RemindError, "cannot be read"):
+            reminders.add("deployer", "+5m", "x", "deployer")
+        self.assertEqual((d / "deployer.json").read_text(), "{broken")
+        out = self.aimost("remind", "list", "deployer")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("cannot be read", out.stderr)
+
+    def test_a_bad_record_is_set_aside_and_the_others_fire_once(self):
+        for t in ("a", "b", "c"):
+            reminders.add("deployer", "+5m", t, "deployer", now=time.time() - 600)
+        with reminders._locked("deployer") as st:
+            st["items"][1]["next"] = "not a time"
+        real = reminders._put
+
+        def put(role, r, key, late):
+            if r["text"] == "c":
+                raise OSError("disk full")
+            return real(role, r, key, late)
+        with mock.patch.object(reminders, "_put", put):
+            fired = reminders.fire_due()
+            self.assertEqual(len(fired), 1)
+            self.assertEqual(reminders.fire_due(), [], "the fired one does not fire again")
+        texts = [e["text"] for _, e in inbox.Inbox("deployer")._events(0, 99)]
+        self.assertEqual(len(texts), 1)
+        self.assertTrue(texts[0].startswith("⏰ a"))
+        self.assertEqual([r["text"] for r in reminders.items("deployer")], ["c"], "the failed one waits; the bad one is set aside")
+        self.assertEqual(len(reminders.fire_due()), 1, "and fires once the inbox takes it")
+
+
+class Dst(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        old = os.environ.get("TZ")
+        os.environ["TZ"] = "Europe/Berlin"
+        time.tzset()
+
+        def back():
+            os.environ.pop("TZ", None) if old is None else os.environ.__setitem__("TZ", old)
+            time.tzset()
+        self.addCleanup(back)
+
+    def test_the_repeated_hour_does_not_fire_every_pass(self):
+        start = datetime(2026, 10, 25, 0, 0).timestamp()      # the clocks go back at 03:00 that night
+        for t in range(int(start), int(start) + 26 * 3600, 290):   # any moment, the repeated hour's second time too
+            self.assertGreater(reminders.next_cron("*/30 * * * *", t), t)
+        # a pass every 5 s for the whole day: the reminder fires once per slot, not on every pass
+        os.environ["AIMOST_STATE_DIR"] = str(self.tmp / "dst")
+        reminders.add("deployer", "*/30 * * * *", "x", "deployer", now=start)
+        n = sum(len(reminders.fire_due(now=t)) for t in range(int(start), int(start) + 26 * 3600, 5))
+        self.assertLessEqual(n, 52)
 
 
 class TitledRole(SessionTest):
