@@ -442,11 +442,23 @@ class PeerGuard(ChatWorld, HookTest):
         self.peer_post()
         for c in ["cat <<EOF\nhello $(rm x)\nEOF", "cat <<EOF\nhello `rm x`\nEOF", "cat <<-EOF\n\t$(rm x)\n\tEOF",
                   f"cat <<EOF > {self.scratch}/x\n$(rm -rf /home/x)\nEOF",
-                  "cat <<EOF\n$(aimost remind add --role other 15:00 x)\nEOF", 'cat << EOF\n"$(rm x)"\nEOF']:
+                  "cat <<EOF\n$(aimost remind add --role other 15:00 x)\nEOF", 'cat << EOF\n"$(rm x)"\nEOF',
+                  'cat <<EOF\n$(echo ")" ; rm x)\nEOF', "cat <<EOF\nthe head $(git log -1)\nEOF"]:
             self.assertDenied(c)
         for c in ["cat <<'EOF'\nhello $(rm x)\nEOF", 'cat <<"EOF"\n`rm x`\nEOF', "cat <<\\EOF\n$(rm x)\nEOF",
-                  "cat <<EOF\nplain text and $HOME\nEOF", "cat <<EOF\nthe head $(git log -1)\nEOF"]:
+                  "cat <<EOF\nplain text and $HOME and ${USER}\nEOF"]:
             self.assertPasses(c)
+
+    def test_a_heredoc_start_counts_only_where_the_shell_reads_one(self):
+        """review of #232: a `<<'X'` inside quotes or a comment, and a here-string `<<<`, start no heredoc — the lines
+        after them are commands."""
+        self.peer_post()
+        for cmd in ("rm -rf /home/x", "aimost remind add --role other 15:00 x"):
+            for head in ('echo "<<\'X\'"', "echo '<<\"X\"'", "ls # <<'X'", "cat <<<'X'", "cat <<< 'X'", 'cat <<<"X"',
+                         "cat <<<X"):
+                self.assertDenied(f"{head}\n{cmd}\nX")
+        self.assertPasses('cat <<< "hello"')
+        self.assertPasses("ls # a comment\ncat <<'X'\nrm x\nX")
 
     def test_a_redirect_into_a_process_substitution_runs_it(self):
         """review of #232: `> >(…)` is no file name; the body runs."""

@@ -416,7 +416,7 @@ def _trace_peer_deferred(box: "inbox.Inbox", name: str, pp: Tuple[int, List[str]
 def _cards_to(cmd: str) -> List[Optional[List[str]]]:
     """The addressees of each ``aimost post … --ask`` in a shell command: a list of logins from ``--to``, None — no
     ``--to`` (the owner). A heredoc body and quoted text are data, not commands."""
-    text = HEREDOC.sub(r"\4", cmd).replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
+    text = cut_heredocs(cmd)[0].replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
     try:
         lx = shlex.shlex(text, posix=True, punctuation_chars=";&|()")
         lx.whitespace_split = True
@@ -997,7 +997,7 @@ WRAPPERS = ("timeout", "nice", "time", "command", "env")
 ENV_OPTS = ("-", "-i", "--ignore-environment", "-0", "--null")
 SHELL_WORDS = ("do", "done", "then", "else", "elif", "fi", "while", "until", "if", "{", "}", "!")
 # groups: 1 a backslash before the end word, 2 its quote, 3 the end word, 4 the rest of the line, 5 the body
-HEREDOC = re.compile(r"<<-?[ \t]*(\\)?(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2([^\n]*)\n(.*?)\n[ \t]*\3[ \t]*(?=\n|$)",
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(\\)?(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2([^\n]*)\n(.*?)\n[ \t]*\3[ \t]*(?=\n|$)",
                      re.S)
 REDIRECTS = (">", ">>", ">|", "&>", "&>>", "2>", "2>>")
 
@@ -1011,6 +1011,41 @@ def _cd_to(words: List[str], cwd: Optional[str]) -> Optional[str]:
     if a[0] == "-" or "$" in a[0] or (cwd is None and not os.path.isabs(os.path.expanduser(a[0]))):
         return None
     return os.path.normpath(os.path.join(cwd or "/", os.path.expanduser(a[0])))
+
+
+def _plain_end(text: str) -> bool:
+    """Whether the end of ``text`` stands where the shell reads syntax: outside quotes and outside a comment."""
+    q, i, comment = "", 0, False
+    while i < len(text):
+        c = text[i]
+        if comment:
+            comment = c != "\n"
+        elif c == "\\" and q != "'":
+            i += 2
+            continue
+        elif q:
+            q = "" if c == q else q
+        elif c in "'\"":
+            q = c
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;|&("):
+            comment = True
+        i += 1
+    return not q and not comment
+
+
+def cut_heredocs(cmd: str) -> Tuple[str, List[Tuple[bool, str]]]:
+    """``cmd`` with each heredoc body cut out (the rest of its first line kept), and the bodies as (end word quoted,
+    body). A ``<<`` inside quotes or a comment, or a here-string ``<<<``, starts none: the lines after it stay commands."""
+    out, bodies, pos = "", [], 0
+    while True:
+        m = HEREDOC.search(cmd, pos)
+        if not m:
+            return out + cmd[pos:], bodies
+        if not _plain_end(out + cmd[pos:m.start()]):
+            out, pos = out + cmd[pos:m.start() + 1], m.start() + 1
+            continue
+        bodies.append((bool(m.group(1) or m.group(2)), m.group(5)))
+        out, pos = out + cmd[pos:m.start()] + m.group(4), m.end()
 
 
 def _substitutions(cmd: str) -> List[str]:
@@ -1050,20 +1085,11 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     """None if every command of the chain is read-only and every redirect goes into a scratch directory; otherwise why
     not, in a few words."""
     # A heredoc body is data, not a command: cut it out before parsing; the command itself is checked as usual.
-    # ...unless its end word is unquoted (<<EOF): then bash runs the $(…) and back-ticks of the body, checked here as
-    # commands of their own (the body read as if in double quotes: its quotes are text)
-    bodies: List[str] = []
-
-    def cut(m: "re.Match") -> str:
-        if not (m.group(1) or m.group(2)):
-            bodies.append(m.group(5))
-        return m.group(4)
-    cmd = HEREDOC.sub(cut, cmd)
-    for body in bodies:
-        for sub in _substitutions('"' + body.replace('"', "") + '"'):
-            why = read_only_reason(sub, cwd)
-            if why:
-                return why
+    # With an unquoted end word (<<EOF) bash runs the $(…) and back-ticks of the body: refused outright, not parsed.
+    cmd, bodies = cut_heredocs(cmd)
+    for quoted, body in bodies:
+        if not quoted and ("$(" in body or "`" in body):
+            return "a $(…) or back-tick in a heredoc body with an unquoted end word (quote it: <<'EOF')"
     raw = cmd
     # A substitution inside double quotes runs too: the shell expands "$(…)" and "`…`", while shlex keeps them as text
     # of one word. Each body is checked as a command of its own.
