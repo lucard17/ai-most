@@ -7,7 +7,8 @@
 - Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -k Confirm` — the new tests fail on main.
 
 ## 2. The bridge
-- [ ] `link.py` passes records of kind `confirm` on; a new reader in `waiting.py` puts the event once per record id (as `on_questions` remembers) and on ✅ writes the mark through `confirm.save` from the record (block, rule, requester checked as the waiting `aimost confirm` checks them). The mark's `merges` are read back from the record's rule line so that `rule_line(merges)` equals it (the guard covers a merge by `merges`); an existing mark of the same id is not overwritten (a spent one stays spent).
+- [ ] `link.py` passes records of kind `confirm` on; a new reader in `waiting.py` puts the event once per record id (as `on_questions` remembers) and on ✅ writes the mark through `confirm.save` from the record (block, rule, requester checked as the waiting `aimost confirm` checks them).
+  The mark's `merges` are read back from the record's rule line so that `rule_line(merges)` equals it (the guard covers a merge by `merges`); an existing mark of the same id is not overwritten (a spent one stays spent).
 - [ ] `aimost confirm`: the end of the wait leaves the card open and says a later press comes as an event.
 - [ ] The text: `confirmation <id> «<do>»: ✅ confirmed by @<login> — repeat the command with AIMOST_CONFIRM=<id>` and `… ❌ declined by @<login> — do not run it`.
 - Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests` — green; the check must catch a press that wakes nobody, and a press told twice.
