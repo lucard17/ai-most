@@ -25,7 +25,8 @@ The behaviour is specified in [openspec/specs/commands/spec.md](../openspec/spec
 ## `/merge`
 
 `/merge ai-most#230`, typed in the thread where the role's *bot* asked "merge #230?", is the *owner*'s confirmation of that one merge, with no *[card](glossary.md#card)* to press.
-Outside such a thread, name the role: `/merge ai-most#230 ai-most`; without a role and a thread the *edge* answers with the usage and writes nothing.
-The *owner*, a *[co-owner](glossary.md#co-owner)* or a *[confirmer](glossary.md#confirmer)* of the role may type it.
+The *bot* that asked may also have posted a reply, or drawn a *card* there; in a direct message with a *bot*, that *bot* is the one.
+Elsewhere, name the role: `/merge ai-most#230 ai-most`; without a role and with no such *bot* the *edge* answers with the usage and writes nothing.
+The *owner*, a *[co-owner](glossary.md#co-owner)* or a *[confirmer](glossary.md#confirmer)* of the role may type it; naming the role, the *edge* sends it only to a *bot* of that role the caller may confirm for.
 The session gets an `answer` event with the id, and the merge passes the guard once with `AIMOST_CONFIRM=<id>`, within 15 minutes of the command.
 What it covers and what not — [authority.md](authority.md), section 4.

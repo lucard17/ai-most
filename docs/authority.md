@@ -110,16 +110,18 @@ A "yes" to closing a review whose card shows a merge request does not cover merg
 
 **The owner's typed `/merge`.** The *owner* may also allow one merge by typing it: `/merge <repo>#<N>` (or `<repo>!<N>`) in the thread where the role's *[bot](glossary.md#bot)* asked, or `/merge <ref> <role>` anywhere ([commands.md](commands.md)).
 A slash command carries the caller's user id from the chat server to the *edge*, so the *edge*'s command post is as attested as its record of a press, and the *bridge* takes it as the confirmation itself, with no *card*.
-Without a role, the *edge* addresses the command post to the *bot* that asked in the thread (the root is its post or a *card* it requested), never to the caller's freshest *bot*; outside such a thread it answers with the usage at once.
+Without a role, the *edge* addresses the command post to the *bot* that asked, never to the caller's freshest *bot*: the thread root's *bot* (its post or a *card* it requested), else the one role *bot* that posted in the thread, else the *bot* of a direct message with the caller.
+When it finds none, finds two in the thread or cannot read the server, it answers with the usage at once.
+With a role, it takes a *bot* of that role the caller may confirm for — one the caller owns, or one whose *bridge* lists the caller in its heartbeat — and in that *bot*'s own thread only that *bot*; a caller who may confirm for none is refused at once.
 
 The *bridge* refuses in the command post's thread, writing nothing:
 - a caller who is not the *owner*, a *[co-owner](glossary.md#co-owner)* or a *[confirmer](glossary.md#confirmer)* of the role;
-- a merge request a plugin's merge request card reports merged or closed (one no plugin knows is not checked, and the answer says so);
-- a command post older than 15 minutes by the server's time or by its own (`AIMOST_MERGE_TTL_S` may shorten it) — an old `/merge` never gets the "still needed?"
+- a merge request a plugin's merge request card reports merged or closed (a draft is named in the answer, and one no plugin knows is not checked, which the answer says);
+- a command post older than 15 minutes by the server's time or by its own (`AIMOST_MERGE_TTL_S` may shorten it, a value that is not a finite number keeps 15 minutes) — an old `/merge` never gets the "still needed?"
   buttons of an old command, because a merge needs a fresh word.
 
 Otherwise it writes the role's mark — `merges` the one merge request, no `commands`, its record the command post — and puts one `answer` event: "merge ai-most#230 allowed by @ann with /merge — run it with `AIMOST_CONFIRM=<id>`".
-The guard spends it as any confirmation of a merge, once and within 15 minutes, and reads the command post from the server again: the *edge account* wrote it, the *owner*'s key signed it, it is addressed to the role's *bot*, its caller may confirm, it is young enough, and it names the mark's one merge request.
+The guard spends it as any confirmation of a merge, once and within 15 minutes, and reads the command post from the server again: the *edge account* wrote it, the *owner*'s key signed it, it is addressed to the role's *bot* (and names this role, when it names one), its caller may confirm, it is young enough, and it names the mark's one merge request.
 It covers that merge and nothing else: a deploy under its id is refused as a command it does not list, and a mark widened to a second merge request is not attested.
 When the guard refuses a merge, its hint names `/merge` beside `aimost confirm`.
 
