@@ -32,6 +32,7 @@ All times are the machine's local time.
 A cron line takes lists (`9,17`), ranges (`10-19`) and steps (`*/30`, `8-18/5`).
 The day of week is 0-7, where both 0 and 7 are Sunday; when both day fields are restricted, either one matches.
 A cron line repeats; the other forms fire once and are then removed.
+When the clocks go back, the slots of the repeated hour are skipped the second time round, not doubled.
 
 ## The commands
 
@@ -56,7 +57,7 @@ In the chat, the owner and the role's co-owners use:
 A co-owner names the role by its bot's username (`/agent remind owner-deployer 08:40 …`), because the edge looks up only the caller's own bots by the short name.
 Anyone else is refused by the bridge.
 
-What is refused, with a reason and nothing written: a time that cannot be read, a moment in the past or more than ten years ahead, a cron line that repeats more often than every `AIMOST_REMIND_MIN_S` (300 s), an empty text, and a role that already has `AIMOST_REMIND_MAX` (50) reminders.
+What is refused, with a reason and nothing written: a time that cannot be read, a moment in the past or further ahead than `AIMOST_REMIND_HORIZON_S` (ten years), a cron line that repeats more often than every `AIMOST_REMIND_MIN_S` (300 s), an empty text, and a role that already has `AIMOST_REMIND_MAX` (50) reminders.
 
 ## Who set it, and what it weighs
 
@@ -71,6 +72,8 @@ A reminder weighs what the word of whoever set it weighs; the weight is fixed wh
 
 In a turn a colleague's post started, a session may list reminders and add one for its own role.
 Removing one, any option but `--via` and `--thread` (so `--role` and its abbreviations), or any variable the command sets (`AIMOST_ROLE=`, `AIMOST_MARKS_DIR=`, `env …`) is refused by the peer guard (`docs/authority.md`): a variable could change whose reminder it is or what it weighs.
+So is a command with `$` or a back-tick anywhere, a word that starts with `[`, `*`, `?`, `{` or `~`, and `xargs aimost remind`: the shell would make words the guard cannot see, an option among them.
+Write the text plainly quoted, as in `aimost remind add 15:00 "answer the release thread"`.
 
 ## Delivery
 
@@ -82,7 +85,7 @@ The event is written before the reminder moves on, so a crash between the two re
 Slots missed while the dispatcher was not running give one event that says how late it is, never one per slot.
 
 An event still unread `AIMOST_REMIND_ALERT_S` (600 s) after it was written is told to the owner in a direct message, once per firing: from the role's bot, else through the relay.
-A report that did not go out is tried again a minute later, and one pass sends at most five, the rest in the next passes.
+A report that did not go out is tried again after `AIMOST_REMIND_RETRY_S`, and one pass sends at most `AIMOST_REMIND_REPORTS_PER_PASS`, the rest in the next passes.
 A stored record that cannot be read is set aside and logged; a store file that cannot be read is reported and never overwritten.
 
 ## The decision log
@@ -96,4 +99,7 @@ Neither carries the reminder's text, and the `event-written` record of a reminde
 `AIMOST_REMIND_MAX` (50) bounds the reminders of one role.
 `AIMOST_REMIND_MIN_S` (300) is the shortest step of a repeating reminder.
 `AIMOST_REMIND_ALERT_S` (600) is how long an event may stay unread before the owner is told.
+`AIMOST_REMIND_RETRY_S` (60) is how soon an unread report that did not go out is tried again.
+`AIMOST_REMIND_REPORTS_PER_PASS` (5) bounds the unread reports one dispatcher pass sends.
+`AIMOST_REMIND_HORIZON_S` (ten years) is how far ahead a moment may be.
 The store is `<state>/reminders/<role>.json`, written under a lock by the commands and the dispatcher only.

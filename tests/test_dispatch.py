@@ -2453,25 +2453,25 @@ class Reminders(DispatchTest):
             self.once(AIMOST_REMIND_ALERT_S="0")
             self.assertEqual(dm.call_count, 1)
             self.once(AIMOST_REMIND_ALERT_S="0")
-            self.assertEqual(dm.call_count, 1, "not every pass: at most every RETRY_S")
+            self.assertEqual(dm.call_count, 1, "not every pass: at most every AIMOST_REMIND_RETRY_S")
         self.assertEqual([r for r in trace.read_all() if r["code"] == "reminder-unread"], [])
-        with mock.patch.object(reminders, "RETRY_S", 0), \
-                mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:
-            self.once(AIMOST_REMIND_ALERT_S="0")
-            self.once(AIMOST_REMIND_ALERT_S="0")
+        with mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:
+            self.once(AIMOST_REMIND_ALERT_S="0", AIMOST_REMIND_RETRY_S="0")
+            self.once(AIMOST_REMIND_ALERT_S="0", AIMOST_REMIND_RETRY_S="0")
             self.assertEqual(dm.call_count, 1, "sent once, then done")
         self.assertEqual(len([r for r in trace.read_all() if r["code"] == "reminder-unread"]), 1)
 
     def test_many_reports_do_not_stall_a_pass(self):
-        from aimost import reminders
-        for _ in range(reminders.REPORTS_PER_PASS + 3):
+        for _ in range(5 + 3):
             self.due()
         with mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:
             self.once()
             self.once(AIMOST_REMIND_ALERT_S="0")
-            self.assertEqual(dm.call_count, reminders.REPORTS_PER_PASS)
+            self.assertEqual(dm.call_count, 5, "AIMOST_REMIND_REPORTS_PER_PASS, 5 by default")
+            self.once(AIMOST_REMIND_ALERT_S="0", AIMOST_REMIND_REPORTS_PER_PASS="2")
+            self.assertEqual(dm.call_count, 7)
             self.once(AIMOST_REMIND_ALERT_S="0")
-            self.assertEqual(dm.call_count, reminders.REPORTS_PER_PASS + 3)
+            self.assertEqual(dm.call_count, 8)
 
     def test_a_read_reminder_is_not_reported(self):
         self.due()

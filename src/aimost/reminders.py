@@ -16,6 +16,9 @@ Settings:
     AIMOST_REMIND_MAX      (50)  reminders per role
     AIMOST_REMIND_MIN_S    (300) a repeating reminder no more often than this
     AIMOST_REMIND_ALERT_S  (600) an event unread this long after it was written is reported to the owner, once per firing
+    AIMOST_REMIND_RETRY_S  (60)  an unread report that did not go out is tried again after this
+    AIMOST_REMIND_REPORTS_PER_PASS (5)  unread reports sent in one dispatcher pass; the rest wait for the next ones
+    AIMOST_REMIND_HORIZON_S (10 years)  a moment further ahead is refused — a typo, not a plan
 """
 
 from __future__ import annotations
@@ -33,9 +36,7 @@ from typing import Callable, Iterator, List, Optional, Set, Tuple
 
 from . import inbox, paths, trace
 
-HORIZON_S = 10 * 366 * 86400     # a moment further than ten years is a typo, not a plan
-REPORTS_PER_PASS = 5              # unread reports sent in one dispatcher pass; the rest wait for the next ones
-RETRY_S = 60                      # an unread report that did not go out is tried again after this
+YEAR_S = 366 * 86400
 FORMS = "HH:MM, YYYY-MM-DD HH:MM, +<N>m, +<N>h or a five-field cron line such as \"*/30 10-19 * * 1-5\""
 WEIGHTS = ("own", "session", "peer", "owner")
 _RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
@@ -62,6 +63,18 @@ def min_step_s() -> int:
 
 def alert_s() -> int:
     return _env_i("AIMOST_REMIND_ALERT_S", 600)
+
+
+def horizon_s() -> int:
+    return _env_i("AIMOST_REMIND_HORIZON_S", 10 * YEAR_S)
+
+
+def reports_per_pass() -> int:
+    return _env_i("AIMOST_REMIND_REPORTS_PER_PASS", 5)
+
+
+def retry_s() -> int:
+    return _env_i("AIMOST_REMIND_RETRY_S", 60)
 
 
 # ── the time ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -165,8 +178,10 @@ def parse(when: str, now: Optional[float] = None) -> Tuple[float, Optional[str]]
 
 
 def _near(t: float, now: float) -> float:
-    if t - now > HORIZON_S:
-        raise RemindError(f"more than {HORIZON_S // (366 * 86400)} years ahead")
+    h = horizon_s()
+    if t - now > h:
+        far = f"{h // YEAR_S} years" if h >= YEAR_S else f"{h} s"
+        raise RemindError(f"more than {far} ahead (AIMOST_REMIND_HORIZON_S)")
     return t
 
 
@@ -355,8 +370,8 @@ def fire_due(now: Optional[float] = None, log: Callable[[str], None] = lambda m:
 
 
 def unread_reports(now: Optional[float] = None) -> List[Tuple[str, dict]]:
-    """The firings whose event is unread AIMOST_REMIND_ALERT_S after it was written and not tried within RETRY_S, at
-    most REPORTS_PER_PASS; each stays in the store until ``reported`` says it went out. Read firings are dropped."""
+    """The firings whose event is unread AIMOST_REMIND_ALERT_S after it was written and not tried within
+    AIMOST_REMIND_RETRY_S, at most AIMOST_REMIND_REPORTS_PER_PASS; each stays in the store until ``reported`` says it went out. Read firings are dropped."""
     now = time.time() if now is None else now
     out: List[Tuple[str, dict]] = []
     for role in roles():
@@ -369,8 +384,8 @@ def unread_reports(now: Optional[float] = None) -> List[Tuple[str, dict]]:
                     if isinstance(line, int) and line <= box.cursor() and line not in box._held_lines():
                         continue
                     keep.append(f)
-                    if len(out) < REPORTS_PER_PASS and now - float(f.get("at") or 0) >= alert_s() \
-                            and now - float(f.get("tried") or 0) >= RETRY_S:
+                    if len(out) < reports_per_pass() and now - float(f.get("at") or 0) >= alert_s() \
+                            and now - float(f.get("tried") or 0) >= retry_s():
                         f["tried"] = now
                         out.append((role, dict(f)))
                 st["fired"] = keep

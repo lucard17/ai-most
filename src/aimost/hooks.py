@@ -781,12 +781,13 @@ PY_WRITE = re.compile(r"open\s*\(|subprocess|os\.(system|popen|remove|unlink|ren
 
 
 class PeerContext:
-    """What a read rule may need: the directory the segment runs in, the scratch check and the variables the command
-    has set so far — assignments before a head and on their own, and ``env`` (cut from the words the rule gets)."""
+    """What a read rule may need: the directory the segment runs in, the scratch check, the variables the command has
+    set so far — assignments on their own, before a head or after a wrapper, and ``env`` (cut from the words the rule
+    gets) — and the command's raw text (its words are given expanded by nothing: ``$``, back-ticks stay unseen)."""
 
     def __init__(self, cwd: Optional[str], writable: Callable[[str, Optional[str]], bool],
-                 assigned: Sequence[str] = ()):
-        self.cwd, self.writable, self.assigned = cwd, writable, list(assigned)
+                 assigned: Sequence[str] = (), raw: str = ""):
+        self.cwd, self.writable, self.assigned, self.raw = cwd, writable, list(assigned), raw
 
 
 # Read rules for compound commands: head → fn(args, ctx) -> None (read, passes) or a short reason (refused). Plugins add
@@ -915,7 +916,12 @@ def _remind(args: List[str], ctx: PeerContext) -> Optional[str]:
     command sets (the role, the marks it reads, the session, the limits) is an action."""
     if ctx.assigned:
         return f"aimost remind after {ctx.assigned[0]} — a variable may change whose reminder it is and what it weighs"
+    if "$" in ctx.raw or "`" in ctx.raw:
+        return "aimost remind in a command with $ or a back-tick — the shell would make words this guard cannot see"
     act = args[0] if args else ""
+    glob = next((x for x in args if x[:1] in ("[", "*", "?", "{", "~")), None)
+    if glob:
+        return f"aimost remind with the word {glob} — the shell may expand it into an option"
     if act not in ("list", "add"):
         return f"aimost remind {act}".strip()
     opts = [x for x in args[1:] if x.startswith("-")]
@@ -1023,6 +1029,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     not, in a few words."""
     # A heredoc body is data, not a command: cut it out before parsing; the command itself is checked as usual.
     cmd = HEREDOC.sub(r"\3", cmd)
+    raw = cmd
     # A substitution inside double quotes runs too: the shell expands "$(…)" and "`…`", while shlex keeps them as text
     # of one word. Each body is checked as a command of its own.
     for body in _substitutions(cmd):
@@ -1117,13 +1124,15 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
                         return f"env {x}"
             w = w[1:]
             while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or re.match(r"^[A-Za-z_]+=", w[0])):
+                if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0]):
+                    assigned.append(w[0].split("=", 1)[0] + "=")
                 w = w[1:]
         if not w:
             continue
         headw, args = os.path.basename(w[0]), w[1:]
         rule = READ_RULES.get(headw)
         if rule:
-            why = rule(args, PeerContext(cwd, in_scratch, assigned))
+            why = rule(args, PeerContext(cwd, in_scratch, assigned, raw))
             if why:
                 return why
             continue

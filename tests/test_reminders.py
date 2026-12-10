@@ -134,6 +134,11 @@ class Hardening(IsolatedTest):
                 reminders.add("deployer", when, "x", "deployer")
         self.assertEqual(reminders.items("deployer"), [])
         self.assertEqual(self.aimost("remind", "list", "deployer").returncode, 0)
+        os.environ["AIMOST_REMIND_HORIZON_S"] = "3600"
+        self.addCleanup(os.environ.pop, "AIMOST_REMIND_HORIZON_S", None)
+        with self.assertRaisesRegex(reminders.RemindError, "AIMOST_REMIND_HORIZON_S"):
+            reminders.add("deployer", "+2h", "x", "deployer")
+        reminders.add("deployer", "+30m", "x", "deployer")
 
     def test_a_corrupt_store_is_not_overwritten(self):
         d = paths.state_dir() / "reminders"
