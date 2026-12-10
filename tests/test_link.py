@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import uuid
 from contextlib import redirect_stderr
 from datetime import datetime
@@ -608,7 +609,7 @@ class MergeCommand(IsolatedTest):
         super().setUp()
         (paths.config_dir() / "connections").mkdir(parents=True)
         (paths.config_dir() / "connections" / "t.env").write_text("URL=http://x\nOWNER=own\nSESSIONS=deployer\n")
-        self.states = {"ai-most#230": "open", "ai-most#231": "merged", "ai-most#232": "closed"}
+        self.states = {"ai-most#230": "open", "ai-most#231": "merged", "ai-most#232": "closed", "ai-most#233": "draft"}
         keys = lambda: {link.confirm.ref_key(k): v for k, v in self.states.items()}
         card = lambda ref, conn: {"ref": ref, "title": "t", "state": keys()[link.confirm.ref_key(ref)]} \
             if link.confirm.ref_key(ref) in keys() else None
@@ -671,14 +672,60 @@ class MergeCommand(IsolatedTest):
         x.on_post(p, "deployer", {"since": 0, "seen": [], "got": []}, self.DM, 50)
         self.assertEqual((len(self.marks()), len(self.events())), (1, 1), "one command post — one mark, one event")
 
+    def typed(self, caller, text, root=""):
+        """What the real edge does with a typed ``/merge``: its answer and the command post it wrote (None — none)."""
+        from fakemm import FakeMM
+        from aimost import edge as edgemod
+        mm = FakeMM()
+        for uid, name in (("OWN", "own"), ("CAT", "cathy"), ("H1", "h1")):
+            mm.user(uid, name)
+        mm.user("BOT", "me-deployer", bot=True, owner="OWN")
+        mm.user("EDGE", "edge", bot=True)
+        mm.me = "EDGE"
+        mm.kinds["CH"] = "O"
+        mm.prefs[("BOT", heartbeat.CATEGORY)] = {heartbeat.NAME: heartbeat.value("deployer", "idle",
+                                                                                 confirmers=["OWN", "CAT"])}
+        mm.post("R" * 26, "BOT", message="merge #230?", channel="CH")
+        e = edgemod.Edge(env={"EDGE_BOT_TOKEN": "t", "EDGE_SECRET": "s", "EDGE_PUBLIC": "edge:1",
+                              "EDGE_KEYS_FILE": str(self.tmp / "keys.json")}, call=mm.call, log=lambda m: None)
+        form = {"user_id": caller, "user_name": mm.users[caller]["username"], "team_id": "T", "channel_id": "CH",
+                "root_id": root, "text": text}
+        code, r = e.handle(f"/merge?k={e.slash_key('merge')}", urllib.parse.urlencode(form).encode())
+        self.assertEqual(code, 200)
+        posts = [p for p in mm.posts.values() if "aimost_command" in (p.get("props") or {})]
+        return r["text"], (dict(posts[0], channel_id="C", root_id="", update_at=posts[0]["create_at"]) if posts else None)
+
     def test_a_confirmer_and_the_role_named(self):
         x = self.world()
-        self.merge(x, args=("ai-most!230", "deployer"), caller=("CAT", "cathy"))
+        out, p = self.typed("CAT", "ai-most!230 deployer")
+        self.assertEqual(out, "Sent to @me-deployer.", "the edge routes a confirmer naming the role to the role's bot")
+        x.on_post(p, "deployer", {"since": 0, "seen": [], "got": []}, self.DM, 50)
         (m,) = self.marks()
         self.assertEqual(m["merges"], ["ai-most!230"])
         (e,) = self.events()
         self.assertEqual((e["role"], e["from"]), ("person", "cathy"))
         self.assertIn("allowed by @cathy with /merge", e["text"])
+
+    def test_a_colleague_is_refused(self):
+        out, p = self.typed("H1", "ai-most#230 deployer")
+        self.assertIn("may not confirm a merge for role `deployer`", out, "naming the role: refused at the edge")
+        self.assertIsNone(p)
+        x = self.world()
+        out, p = self.typed("H1", "ai-most#230", root="R" * 26)
+        self.assertEqual(out, "Sent to @me-deployer.", "in the bot's thread the edge sends it on, the bridge decides")
+        x.on_post(p, "deployer", {"since": 0, "seen": [], "got": []}, self.DM, 50)
+        self.assertEqual((self.marks(), self.events()), ([], []), "no mark and no event")
+        ((root, text),) = self.replies(x)
+        self.assertEqual(root, p["id"], "refused in the command post's thread")
+        self.assertIn("not the owner", text)
+
+    def test_the_heartbeat_names_who_may_confirm(self):
+        x = self.world()
+        x.beat_at, x.hours_warned = 0.0, set()
+        got = {}
+        with mock.patch.object(heartbeat, "write", lambda *a, **kw: got.update(kw)):
+            x.heartbeat(force=True)
+        self.assertEqual(sorted(got["confirmers"]), ["CAT", "OWN"], "the edge routes a /merge naming the role from it")
 
     def test_a_merge_request_no_plugin_knows(self):
         x = self.world()
@@ -686,13 +733,15 @@ class MergeCommand(IsolatedTest):
         self.assertEqual(len(self.marks()), 1)
         self.assertIn("not checked", self.replies(x)[-1][1], "the answer says the state was not checked")
 
-    def test_a_colleague_is_refused(self):
+    def test_a_draft_is_named(self):
         x = self.world()
-        p = self.merge(x, args=("ai-most#230", "deployer"), caller=("H1", "h1"))
-        self.assertEqual((self.marks(), self.events()), ([], []), "no mark and no event")
-        ((root, text),) = self.replies(x)
-        self.assertEqual(root, p["id"])
-        self.assertIn("not the owner", text)
+        self.merge(x, args=("ai-most#233",))
+        self.assertEqual(len(self.marks()), 1, "a draft is not refused: the code host refuses its merge itself")
+        self.assertIn("it is a draft", self.replies(x)[-1][1])
+        self.assertIn("a draft", self.events()[-1]["text"])
+        x = self.world()
+        self.merge(x, pid="n" * 26)
+        self.assertNotIn("draft", self.replies(x)[-1][1])
 
     def test_a_merged_or_closed_merge_request_is_refused(self):
         for ref, state in (("ai-most#231", "merged"), ("ai-most!232", "closed")):

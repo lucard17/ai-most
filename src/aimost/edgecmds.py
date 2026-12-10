@@ -17,7 +17,7 @@
   account (admin spec, ``user-invite``). The asker and the team come from the callback; the one-time password is only ever
   the ephemeral answer of the claim (and of the press).
 - ``/merge <repo>!<N>|<repo>#<N> [<role>]`` (bridge) — the owner, a co-owner or a confirmer allows one merge to a role;
-  without the role, the bot that asked in the thread where it is typed (its post, or a card it requested, is the root).
+  with the role, a bot of it the caller may confirm for; without, the bot that asked where it is typed (``thread_bot``).
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ import urllib.parse
 from typing import TYPE_CHECKING, List, Optional
 
 from . import attest, edgecards, heartbeat
-from .commands import Call, Command, find_bot, owned_bots, register
+from .commands import Call, Command, owned_bots, register
 from .names import P
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -738,27 +738,82 @@ MERGE_USAGE = f"Usage: `/merge {MERGE_ARGS}`"
 MERGE_NO_ROLE = " — outside a thread where a role's bot asked, name the role: `<role>`."
 
 
-def merge_target(edge: "Edge", args: List[str], root_id: str, caller: dict):
-    """The bot a ``/merge`` command post goes to: the named role's, else the bot that asked in the thread (the root is
-    its post or a card of the edge account it requested) — never the caller's freshest bot. A string — the answer."""
+def _role_bot(edge: "Edge", uid: str) -> Optional[dict]:
+    """The user ``uid`` when it is a live bot other than the edge account, else None."""
+    if not uid or uid == edge.me():
+        return None
+    u = edge.api("GET", f"/users/{uid}") or {}
+    return u if u.get("is_bot") and not u.get("delete_at") else None
+
+
+def thread_bot(edge: "Edge", root_id: str, channel_id: str, caller_id: str) -> Optional[dict]:
+    """The bot that asked where a ``/merge`` without a role is typed: the thread root's bot (its post, or a card of the
+    edge account it requested); else the one role bot that posted in the thread (a card's requester counts); else, in a
+    direct message between the caller and a bot, that bot. None — none, or several in the thread. A failed read raises."""
+    if root_id:
+        posts = sorted(((edge.api("GET", f"/posts/{root_id}/thread") or {}).get("posts") or {}).values(),
+                       key=lambda x: (x.get("id") != root_id, x.get("create_at", 0)))
+        root = posts[0] if posts and posts[0].get("id") == root_id else edge.api("GET", f"/posts/{root_id}") or {}
+
+        def asker(post: dict) -> str:
+            card = attest.card_of(post, edge.me())
+            return card["requester"] if card else str(post.get("user_id") or "")
+        bot = _role_bot(edge, asker(root))
+        if bot:
+            return bot
+        found: dict = {}
+        for post in posts:
+            uid = asker(post)
+            if uid and uid not in found:
+                found[uid] = _role_bot(edge, uid)
+        bots = [b for b in found.values() if b]
+        if len(bots) > 1:
+            return None
+        if bots:
+            return bots[0]
+    if channel_id:
+        ch = edge.api("GET", f"/channels/{channel_id}") or {}
+        ids = str(ch.get("name") or "").split("__")
+        if ch.get("type") == "D" and len(ids) == 2 and caller_id in ids:
+            return _role_bot(edge, ids[1] if ids[0] == caller_id else ids[0])
+    return None
+
+
+def merge_role_bot(edge: "Edge", name: str, caller_id: str, in_thread: Optional[dict]):
+    """The bot of role ``name`` the caller may confirm a merge for: the bot's owner, or one its bridge names among the
+    role's confirmers in its heartbeat. In a thread whose bot is of that role, only that bot. A string — the answer."""
+    from .commands import _bots
+    name = name.lstrip("@").lower()
+    ids = [b["user_id"] for b in _bots(edge) if not b.get("delete_at") and b.get("user_id") != edge.me()]
+    users = (edge.api("POST", "/users/ids", ids) or []) if ids else []
+    exact = [u for u in users if u.get("username", "").lower() == name]
+    cands = exact or [u for u in users if u.get("username", "").lower().endswith("-" + name)]
+
+    def may(u: dict) -> bool:
+        if edge.bot_owner(u["id"]) == caller_id:
+            return True
+        return caller_id in ((heartbeat.fetch(edge.api, u["id"]) or {}).get("confirmers") or [])
+    refused = f"You may not confirm a merge for role `{name}` — nothing sent."
+    if in_thread and any(u["id"] == in_thread["id"] for u in cands):
+        return in_thread if may(in_thread) else refused
+    ok = [u for u in cands if may(u)]
+    if len(ok) > 1:
+        return f"Several bots of role `{name}` — name one by its login: " + ", ".join("`" + u["username"] + "`" for u in ok)
+    return ok[0] if ok else refused
+
+
+def merge_target(edge: "Edge", args: List[str], form: dict, caller: dict):
+    """The bot a ``/merge`` command post goes to — never the caller's freshest bot. A string — the answer."""
     from .confirm import MERGE_REF
     if len(args) not in (1, 2) or not MERGE_REF.fullmatch(args[0]):
         return MERGE_USAGE
-    if len(args) == 2:
-        bot = find_bot(edge, args[1], caller.get("id"))
-        return bot if bot is not None else f"No bot for role `{args[1]}`."
-    if not root_id:
-        return MERGE_USAGE + MERGE_NO_ROLE
     try:
-        root = edge.api("GET", f"/posts/{root_id}") or {}
-        card = attest.card_of(root, edge.me())
-        uid = card["requester"] if card else root.get("user_id")
-        bot = edge.api("GET", f"/users/{uid}") if uid and uid != edge.me() else None
+        here = thread_bot(edge, form.get("root_id", ""), form.get("channel_id", ""), caller.get("id", ""))
+        if len(args) == 2:
+            return merge_role_bot(edge, args[1], caller.get("id", ""), here)
     except Exception:
-        bot = None
-    if not bot or not bot.get("is_bot") or bot.get("delete_at"):
-        return MERGE_USAGE + MERGE_NO_ROLE
-    return bot
+        return MERGE_USAGE + MERGE_NO_ROLE if len(args) == 1 else "Could not read the chat server — nothing sent."
+    return here if here else MERGE_USAGE + MERGE_NO_ROLE
 
 
 register(Command("unfollow", "", "edge", "unfollow quiet bot threads", "[@<bot> [period|off] | list]",

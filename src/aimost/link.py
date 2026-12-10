@@ -952,9 +952,18 @@ class Link:
             try:
                 heartbeat.write(self.c, tok, who, state, inbox.Inbox(who).count(),
                                 int(t["since"] * 1000) if t and t.get("since") else None,
-                                hours={"open": open_, "next_open": nxt, "until": hours.exception_until(st, who)}, tz=tz)
+                                hours={"open": open_, "next_open": nxt, "until": hours.exception_until(st, who)}, tz=tz,
+                                confirmers=sorted(self.confirm_ids(who)))
             except Exception as e:
                 log(f"[{self.name}] {who}: heartbeat: {e}")
+
+    def confirm_ids(self, who: str) -> Set[str]:
+        """Chat ids of the owner, the role's co-owners and confirmers (OWNER, CO_OWNERS, CONFIRMERS); a login the server
+        does not answer for is left out, and the next beat reads it again."""
+        try:
+            return set(self.ctx.owner_ids(who)) | set(self.ctx.ids_of(connections.confirmers(self.c, who)))
+        except Exception:
+            return set()                 # the edge then routes a /merge naming the role only from the bot's owner
 
 
 # ── built-in bridge commands ───────────────────────────────────────────────────────────────────────────────────────────
@@ -1088,10 +1097,11 @@ def _merge(link: "Link", role: str, payload: dict, caller_role: str) -> str:
     confirm.save(role, {"id": cid, "kind": confirm.MERGE_KIND, "action": f"merge {ref}", "details": f"/merge by @{login}",
                         "by": login, "at": at / 1000, "used": False, "mrs": [ref], "merges": [ref], "commands": [],
                         "record": post_id, "post": post_id, "via": link.name})
-    waiting.put_event(role, f"merge {ref} allowed by @{login} with /merge — run it with `AIMOST_CONFIRM={cid}`",
+    draft = " (it is a draft)" if state == "draft" else ""
+    waiting.put_event(role, f"merge {ref}{draft} allowed by @{login} with /merge — run it with `AIMOST_CONFIRM={cid}`",
                       sender=login, kind="answer", via=link.name, thread=str(payload.get("root_id") or post_id),
                       post=post_id, role="owner" if uid in owners else "person")
-    checked = "" if state else " (its state was not checked: no plugin answers for it)"
+    checked = draft if state else " (its state was not checked: no plugin answers for it)"
     return f"merge {ref} allowed for {role}{checked} — the session merges it once, within {confirm.ttl_words(ttl)}."
 
 

@@ -286,8 +286,10 @@ class Heartbeat(IsolatedTest):
     def test_value_parse_age(self):
         hb = heartbeat.parse(heartbeat.value("deployer", "waiting", 3, 1000, now_ms=5000))
         self.assertEqual(hb, {"seen": 5000, "role": "deployer", "state": "waiting", "unread": 3, "last_turn": 1000,
-                              "hours": None, "tz": None})
+                              "hours": None, "tz": None, "confirmers": []})
         self.assertEqual(heartbeat.age_s(hb, now=15), 10)
+        hb = heartbeat.parse(heartbeat.value("deployer", "idle", now_ms=5000, confirmers=["UB", "UA"]))
+        self.assertEqual(hb["confirmers"], ["UA", "UB"], "whom the edge routes a /merge naming the role from")
         self.assertFalse(heartbeat.offline(hb, now=5 + heartbeat.STALE_S))
         self.assertTrue(heartbeat.offline(hb, now=6 + heartbeat.STALE_S))
         self.assertTrue(heartbeat.offline(None))
@@ -535,6 +537,7 @@ class Merge(Base):
     def setUp(self):
         super().setUp()
         self.mm.user("UF", "friend")                                   # a confirmer with no bots of their own
+        self.mm.kinds["CH"] = "O"
         self.beat("BD", age_s=100)
         self.beat("BV", age_s=5)                                       # the owner's freshest bot
         self.mm.post("R1", "BD", message="merge #230?", channel="CH")
@@ -577,6 +580,70 @@ class Merge(Base):
                      props={P("card"): {"kind": "confirm", "requester": "BD"}})
         self.assertTrue(self.run_cmd("merge", "UO", "ai-most#230", root_id="R4").startswith(self.USAGE))
         self.assertEqual(self.sent(), [])
+
+    def confirmers(self, uid, ids):
+        """The bridge's heartbeat of a role bot, naming who may confirm for its role."""
+        self.beat(uid, age_s=5)
+        hb = json.loads(self.mm.prefs[(uid, heartbeat.CATEGORY)][heartbeat.NAME])
+        hb["confirmers"] = list(ids)
+        self.mm.prefs[(uid, heartbeat.CATEGORY)][heartbeat.NAME] = json.dumps(hb)
+
+    def test_the_bot_that_asked_in_a_reply(self):
+        self.mm.post("R5", "UO", message="what about #230?", channel="CH")
+        self.mm.post("P5", "BD", message="merge #230?", channel="CH", root="R5")
+        self.mm.post("P6", "UO", message="yes", channel="CH", root="R5")
+        self.assertEqual(self.run_cmd("merge", "UO", "ai-most#230", root_id="R5"), "Sent to @owner-deployer.",
+                         "the owner's message is the root, the bot asked in a reply")
+        self.mm.post("R6", "UO", message="merge it", channel="CH")
+        self.mm.post("P7", "uEDGE", message="Confirm: merge", channel="CH", root="R6",
+                     props={P("card"): {"kind": "confirm", "requester": "BV", "id": "a1b2c3d5"}})
+        self.assertEqual(self.run_cmd("merge", "UO", "ai-most#230", root_id="R6"), "Sent to @owner-devops.",
+                         "a card is a reply, its requester asked")
+
+    def test_two_bots_in_a_thread_name_none(self):
+        self.mm.post("R7", "UO", message="release", channel="CH")
+        self.mm.post("P8", "BD", message="merge #230?", channel="CH", root="R7")
+        self.mm.post("P9", "BV", message="me too", channel="CH", root="R7")
+        out = self.run_cmd("merge", "UO", "ai-most#230", root_id="R7")
+        self.assertTrue(out.startswith(self.USAGE), out)
+        self.assertEqual(self.sent(), [])
+
+    def test_the_bot_of_a_direct_message(self):
+        dm = self.mm.call("POST", "/channels/direct", ["UO", "BD"])["id"]
+        self.assertEqual(self.run_cmd("merge", "UO", "ai-most#230", channel_id=dm), "Sent to @owner-deployer.")
+        people = self.mm.call("POST", "/channels/direct", ["UO", "UC"])["id"]
+        self.assertTrue(self.run_cmd("merge", "UO", "ai-most#230", channel_id=people).startswith(self.USAGE))
+        self.assertEqual(len(self.sent()), 1)
+
+    def test_a_read_error_names_no_bot(self):
+        self.mm.post("R5", "UO", message="what about #230?", channel="CH")
+        self.mm.post("P5", "BD", message="merge #230?", channel="CH", root="R5")
+        self.mm.fail[r"^/posts/R5/thread"] = 500
+        self.assertTrue(self.run_cmd("merge", "UO", "ai-most#230", root_id="R5").startswith(self.USAGE))
+        self.assertEqual(self.sent(), [])
+
+    def test_a_role_named_by_a_confirmer(self):
+        self.mm.user("BY", "colleague-deployer", bot=True, owner="UC")
+        self.confirmers("BD", ["UO", "UF"])
+        self.assertEqual(self.run_cmd("merge", "UF", "ai-most#230 deployer"), "Sent to @owner-deployer.",
+                         "the role bot the confirmer may confirm for, not one of their own")
+        self.assertEqual(self.run_cmd("merge", "UO", "ai-most#230 deployer"), "Sent to @owner-deployer.",
+                         "the owner's own bot of the role, not the colleague's")
+        n = len(self.sent())
+        self.mm.user("UG", "guest")
+        out = self.run_cmd("merge", "UG", "ai-most#230 deployer")
+        self.assertIn("may not confirm a merge for role `deployer`", out)
+        self.assertEqual(len(self.sent()), n, "refused at the edge")
+
+    def test_a_colleague_with_a_bot_of_that_role(self):
+        self.mm.user("BY", "colleague-deployer", bot=True, owner="UC")
+        self.beat("BY", age_s=5)
+        out = self.run_cmd("merge", "UC", "ai-most#230 deployer", root_id="R1")
+        self.assertIn("may not confirm a merge for role `deployer`", out,
+                      "in the owner's thread a colleague is not routed to their own bridge")
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.run_cmd("merge", "UC", "ai-most#230 deployer"), "Sent to @colleague-deployer.",
+                         "outside it, their own bot is the one they may confirm for")
 
     def test_a_confirmer_without_bots_is_sent_on(self):
         self.assertEqual(self.run_cmd("merge", "UF", "ai-most#230", root_id="R1"), "Sent to @owner-deployer.",

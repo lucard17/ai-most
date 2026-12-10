@@ -70,8 +70,8 @@ class Command:
     role_arg: Union[int, Callable[[List[str]], Optional[int]], None] = None   # index in args of the role whose bot
     #                                       is the target, or a function of the args giving it (``remind rm <role>``)
     min_args: int = 0
-    target: Optional[Callable[["Edge", List[str], str, dict], Union[dict, str]]] = None   # the edge's own choice of the
-    #                                       target bot from (args, the thread's root id, the caller): a bot, or an answer
+    target: Optional[Callable[["Edge", List[str], Dict[str, str], dict], Union[dict, str]]] = None   # the edge's own
+    #                                       choice of the target bot from (args, the form, the caller): a bot, or an answer
     stale: str = "ask"                    # a command post older than COMMAND_TTL_S: "ask" the caller, or "run" it and let
     #                                       the handler judge its age (``/merge`` refuses an old one, never asks)
 
@@ -251,7 +251,7 @@ def run(edge: "Edge", name: str, form: Dict[str, str]) -> str:
     if cmd.target is not None:
         if caller.get("is_bot") and "peer" not in cmd.who:
             return f"`{label}` is not open to you (you are peer here)."
-        got = cmd.target(edge, args, form.get("root_id", ""), caller)
+        got = cmd.target(edge, args, form, caller)
         if isinstance(got, str):
             return got
         bot = got
