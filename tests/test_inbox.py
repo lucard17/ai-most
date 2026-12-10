@@ -126,6 +126,15 @@ class PeerTurn(IsolatedTest):
         self.assertEqual((self.marks / "harness.peer").read_text().strip(), "deployer")
         self.assertTrue((self.marks / "harness.chat").exists(), "the owner's chat message marks a chat turn")
 
+    def test_a_later_peer_batch_keeps_the_mark_time(self):
+        self.box.unread(ack=True)
+        pm = self.marks / "harness.peer"
+        os.utime(pm, (1000, 1000))
+        self.box.put("and more", sender="ivanov", role="peer", via="work", thread="th8")
+        self.box.unread(ack=True)
+        self.assertEqual(pm.stat().st_mtime, 1000, "the read-only period starts at the first peer post")
+        self.assertEqual(pm.read_text().strip(), "deployer, ivanov")
+
     def test_peer_without_via_is_not_a_chat_peer(self):
         box = inbox.Inbox("x")
         box.put("from another session", sender="s2", role="peer")

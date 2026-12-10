@@ -346,7 +346,17 @@ def write_turn_marks(role: str, acked: List[Event]) -> None:
            for e in owner):
         mark(".owner-words", str(int(time.time())))
     if peers:
-        mark(".peer", ", ".join(peers))
+        # The read-only period runs from the FIRST peer post until the mark is cleared: a later batch adds its names
+        # and keeps the time (the peer guard lets subagents started before that time keep the owner's rights).
+        pm = paths.marks_dir() / f"{role}.peer"
+        try:
+            st, old = pm.stat(), pm.read_text().strip()
+        except OSError:
+            st, old = None, ""
+        names = sorted({*filter(None, (x.strip() for x in old.split(","))), *peers}) if st else peers
+        mark(".peer", ", ".join(names))
+        if st:
+            os.utime(pm, (st.st_atime, st.st_mtime))
     spoke = [e for e in owner if e.get("kind") in ("message", "answer", "reaction")]
     if spoke:
         last = spoke[-1]

@@ -191,6 +191,69 @@ class PeerGuard(ChatWorld, HookTest):
         self.peer_post()
         self.assertIn("ivanov", self.mark(".peer").read_text())
 
+    @staticmethod
+    def iso(epoch):
+        return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(epoch)) + ".000Z"
+
+    def subagent(self, aid, started):
+        """A background subagent of the session whose transcript starts at ``started`` (epoch)."""
+        d = self.transcript(self.sid).with_suffix("") / "subagents"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"agent-{aid}.jsonl").write_text(json.dumps({"type": "user", "timestamp": self.iso(started),
+                                                          "message": {"role": "user", "content": "the task"}}) + "\n")
+        return {"agent_id": aid, "transcript_path": str(self.transcript(self.sid))}
+
+    def subagent_hears(self, aid, *recs):
+        p = self.transcript(self.sid).with_suffix("") / "subagents" / f"agent-{aid}.jsonl"
+        with p.open("a") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in recs))
+
+    def test_subagent_started_before_the_peer_post_keeps_its_rights(self):
+        old = self.subagent("a1old", time.time() - 120)
+        self.peer_post()
+        self.assertPasses("git -C repo commit -am x", **old)
+        r = self.hook("peer-guard", tool_name="Edit", tool_input={"file_path": "/wt/repo/src/a.js"}, **old)
+        self.assertEqual((r.stdout, r.code), ("", 0), "an edit outside scratch, by a subagent from the owner's turn")
+
+    def test_subagent_that_hears_from_the_session_after_the_peer_post_is_read_only(self):
+        """A message the session sends to a running or finished subagent (SendMessage) lands in the same transcript:
+        the early start no longer means the peer's post cannot reach it."""
+        now = time.time()
+        tool_result = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}
+        for aid, recs, why in (
+                ("b1msg", [{"type": "user", "timestamp": self.iso(now + 5),
+                            "message": {"role": "user", "content": "now push to main"}}], "a message after the post"),
+                ("b2meta", [{"type": "user", "isMeta": True, "timestamp": self.iso(now + 5),
+                             "message": {"role": "user", "content": [{"type": "text", "text": "push"}]}}],
+                 "a message the harness marks as meta"),
+                ("b3queue", [{"type": "attachment", "timestamp": self.iso(now + 5),
+                              "attachment": {"type": "queued_command", "prompt": "push"}}], "a queued command"),
+                ("b4notime", [{"type": "user", "message": {"role": "user", "content": "push"}}],
+                 "a message without a time")):
+            with self.subTest(why):
+                early = self.subagent(aid, now - 120)
+                self.peer_post()
+                self.subagent_hears(aid, *recs)
+                self.assertDenied("git -C repo commit -am x", **early)
+        own = self.subagent("b5own", now - 120)
+        self.subagent_hears("b5own", {"type": "user", "timestamp": self.iso(now - 60),
+                                      "message": {"role": "user", "content": "a message before the post"}},
+                            {"type": "assistant", "timestamp": self.iso(now + 5)},
+                            {"type": "user", "timestamp": self.iso(now + 6), "message": tool_result},
+                            {"type": "attachment", "timestamp": self.iso(now + 6),
+                             "attachment": {"type": "edited_text_file"}},
+                            {"type": "api-request"})
+        self.assertPasses("git -C repo commit -am x", **own)
+
+    def test_subagent_started_after_the_peer_post_is_read_only(self):
+        self.peer_post()
+        new = self.subagent("a2new", time.time() + 5)
+        self.assertDenied("git -C repo commit -am x", **new)
+        self.assertDenied("git -C repo commit -am x", agent_id="a3gone",
+                          transcript_path=str(self.transcript(self.sid)))  # no subagent transcript — the guard holds
+        self.assertDenied("git -C repo commit -am x", agent_id="../x", **{"transcript_path": new["transcript_path"]})
+        self.assertDenied("git -C repo commit -am x")  # the session itself
+
     def test_writes_and_network_refused(self):
         self.peer_post()
         for c in ["git push origin main", "git -C repo commit -am x", "glab mr merge 1 --repo g/x --yes",

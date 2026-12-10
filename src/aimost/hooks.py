@@ -27,6 +27,7 @@ import shlex
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -983,6 +984,67 @@ def peer_tools() -> Tuple[set, bool]:
     return {x.strip() for x in lines if x.strip() and not x.startswith("#")}, True
 
 
+def _record_time(rec: dict) -> Optional[float]:
+    """Epoch seconds of a transcript record's ``timestamp`` (ISO 8601); None when it has none or a broken one."""
+    ts = rec.get("timestamp")
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _own_loop(rec: dict) -> bool:
+    """A transcript record the subagent's own tool loop made: its replies, its tool results, bookkeeping. Anything that
+    hands it words from outside is not: a user entry that is not only tool results (a message the session sent it, a
+    continuation, a notice) and a queued command."""
+    kind = rec.get("type")
+    if kind == "user":
+        content = (rec.get("message") or {}).get("content")
+        return isinstance(content, list) and bool(content) and \
+            all(isinstance(b, dict) and b.get("type") == "tool_result" for b in content)
+    if kind == "attachment":
+        return (rec.get("attachment") or {}).get("type") != "queued_command"
+    return True
+
+
+def _agent_started_before(inp: dict, since: float) -> bool:
+    """A subagent (``agent_id``) that an earlier turn launched on the owner's word and that has heard nothing since the
+    peer mark. A subagent does not read the inbox, so the peer's post reaches it only through the session: a message the
+    session sends it (``SendMessage`` appends to the same transcript), a continuation, a queued command. So it keeps its
+    rights only while its transcript ``<session>/subagents/agent-<id>.jsonl`` starts before the mark and has no entry
+    from outside its own tool loop at or after the mark. No transcript, no start time, an entry from outside after the
+    mark or one without a time — False: the guard holds."""
+    aid, tp = str(inp.get("agent_id") or ""), str(inp.get("transcript_path") or "")
+    if not aid or not tp or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", aid):
+        return False
+    p = Path(tp).with_suffix("") / "subagents" / f"agent-{aid}.jsonl"
+    started = None
+    try:
+        with p.open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                at = _record_time(rec)
+                if started is None:
+                    if at is None:
+                        continue
+                    if at >= since:
+                        return False
+                    started = at
+                    continue
+                if not _own_loop(rec) and (at is None or at >= since):
+                    return False
+    except OSError:
+        return False
+    return started is not None
+
+
 def peer_guard(inp: dict) -> Result:
     tool = inp.get("tool_name")
     mod = facts(inp)
@@ -1005,6 +1067,10 @@ def peer_guard(inp: dict) -> Result:
             since = mark.stat().st_mtime
         except OSError:
             return PASS
+    # A background subagent the owner's turn launched before the peer's post keeps that turn's rights: the session
+    # goes read-only for what the post can reach, and the post does not reach a running subagent.
+    if marked and _agent_started_before(inp, since):
+        return PASS
     # The owner's words in the session itself make the rest of the turn theirs: a turn the owner started in the terminal
     # after the mark (the mark is from a previous turn), or input the owner typed mid-turn. A chat post cannot fake either.
     # What the harness's record shows is the adapter's to say; ``unknown`` leaves the decision to the marks.

@@ -40,6 +40,7 @@ A post of another session on the same machine carries no chat connection, so it 
 ## 3. A peer-started turn
 
 When the hook hands a session an event from a colleague or a peer agent, the bridge writes a mark `<role>.peer` into its marks directory, naming the senders.
+A later peer batch adds its names to the mark and keeps its time, so the read-only period counts from the first peer post.
 The mark is set even when the same batch holds a message of the owner, because the owner's message in some other thread must not clear it.
 While the mark exists, the peer guard sees every tool call, and a tool nobody listed is refused.
 
@@ -55,6 +56,10 @@ While the mark exists, the peer guard sees every tool call, and a tool nobody li
   Any other tool is refused with a reason that names it: an MCP tool, a subagent tool (`Task`, `Agent`), a tool the harness's adapter does not list.
   The owner adds the tools they know never to write in `<config>/peer-tools`, one name per line, blank lines and `#` comments ignored.
   The file only adds: a tool that writes stays checked by its paths even when it is named there, and a file that cannot be read leaves the adapter's lists in force, which `aimost setup --check` says.
+- **A subagent the owner's turn launched earlier** keeps its rights while it has heard nothing since the mark.
+  A subagent does not read the inbox, so the peer's post reaches it only through the session.
+  Its transcript `<session>/subagents/agent-<id>.jsonl` must start before the mark, and nothing from outside its own tool loop may land in it at or after the mark: a message the session sends it (`SendMessage`), a continuation, a notice, a queued command or an entry without a time ends the exemption.
+  A subagent started after the mark, one without a transcript, and the session itself stay read-only.
 
 How the owner takes the turn back: the guard reads the session's transcript and clears the mark when the owner started a turn in the terminal after the mark was set, or typed into the session in the middle of the turn.
 The transcript records who started a turn and where mid-turn input came from, and a chat post cannot write those records, because the harness writes them for what arrives at its own prompt.
