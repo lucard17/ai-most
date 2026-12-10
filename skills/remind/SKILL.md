@@ -35,5 +35,5 @@ a reminder for another role (it weighs as your message to that role).
 
 You may list reminders and add one for your own role (it fires in a read-only turn, as the colleague's word). Removing
 one, `--role` or any other option but `--via`/`--thread`, or setting any variable in the command (`X=… aimost remind`,
-`env …`), `$` or a back-tick anywhere, or a word starting with `[ * ? { ~` is refused by the peer guard — tell the colleague the owner does
+`env …`), `$` or a back-tick anywhere, or an unquoted `[ * ? { ~` is refused (quote the time and the text) by the peer guard — tell the colleague the owner does
 that.

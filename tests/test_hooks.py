@@ -239,6 +239,14 @@ class PeerGuard(ChatWorld, HookTest):
             self.assertDenied(c)
         self.assertPasses('aimost remind add 15:00 "set AIMOST_ROLE=x in the env file"')
         self.assertPasses('aimost remind add 15:00 "is the build green?"')
+        for c in ['aimost remind add "*/30 10-19 * * 1-5" "check"', "aimost remind add '0 9 * * 1' '[urgent] look'",
+                  'aimost remind add 15:00 "~ the {window} [list]"', "aimost remind add 15:00 \\*"]:
+            self.assertPasses(c)
+        for c in ["aimost remind add --rol? other 15:00 x", "aimost remind add 15:00 check?", "aimost remind add 15:00 ~x",
+                  'aimost remind add 15:00 "a"*']:
+            self.assertDenied(c)
+        why = self.bash('aimost remind add 15:00 "costs $5"').stdout
+        self.assertIn("without $ and back-ticks", why)
         self.assertPasses('aimost remind add --via=it --thread=abcdefghij0123456789abcdef 15:00 x')
 
     def test_a_refused_chain_names_the_command_and_the_reply_that_passes(self):

@@ -47,7 +47,8 @@ While the mark exists, the peer guard sees every tool call, and a tool nobody li
 - **Bash** passes only when every command of the chain is on the read-only list and every redirect lands in a scratch directory.
   The list holds reading tools such as `cat`, `grep`, `ls`, `jq`, the reading subcommands of `git`, `glab` and `gh`, and `aimost post`, `aimost confirm` and `aimost inbox`.
   Shell grammar (`for`, `if`, `{ … }`) is not a command, a line break ends a command like `;`, and the text of `$(…)`, back-ticks and process substitutions `<(…)`, `>(…)` is checked as commands too.
-  `aimost remind list` and `aimost remind add` for the session's own role pass too; the reminder carries the colleague's weight, so the turn it starts is read-only as well, and `rm`, any option but `--via` and `--thread`, any variable the command sets (`AIMOST_ROLE=`, `env …`), `$` or a back-tick anywhere, or a word the shell may expand is refused (`docs/reminders.md`).
+  `aimost remind list` and `aimost remind add` for the session's own role pass too; the reminder carries the colleague's weight, so the turn it starts is read-only as well, and `rm`, any option but `--via` and `--thread`, any variable the command sets (`AIMOST_ROLE=`, `env …`), `$` or a back-tick anywhere, or an unquoted `[ * ?
+  { ~` the shell may expand is refused (`docs/reminders.md`).
   `env -S` and env's options other than `-i` are refused, and `xargs` only feeds a plain reading command — one without a read rule of its own (`git`, `gh`, `sed`, `find`, `aimost` have one), since its arguments come from stdin unseen.
   The owner adds names in `<config>/peer-readonly`, one per line.
   A refusal names the command of the chain that is not on the list, and says that the reading ones — a reply with `aimost post` among them — pass when run as a command of their own.

@@ -72,8 +72,8 @@ A reminder weighs what the word of whoever set it weighs; the weight is fixed wh
 
 In a turn a colleague's post started, a session may list reminders and add one for its own role.
 Removing one, any option but `--via` and `--thread` (so `--role` and its abbreviations), or any variable the command sets (`AIMOST_ROLE=`, `AIMOST_MARKS_DIR=`, `env …`) is refused by the peer guard (`docs/authority.md`): a variable could change whose reminder it is or what it weighs.
-So is a command with `$` or a back-tick anywhere, a word that starts with `[`, `*`, `?`, `{` or `~`, and `xargs aimost remind`: the shell would make words the guard cannot see, an option among them.
-Write the text plainly quoted, as in `aimost remind add 15:00 "answer the release thread"`.
+So is a command with `$` or a back-tick anywhere, an unquoted `[`, `*`, `?`, `{` or `~`, and `xargs aimost remind`: the shell would make words the guard cannot see, an option among them.
+Quote the time and the text, and word them without `$` and back-ticks, as in `aimost remind add 15:00 "answer the release thread"`.
 
 ## Delivery
 

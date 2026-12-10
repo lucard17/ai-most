@@ -910,6 +910,24 @@ def _python(args: List[str], ctx: PeerContext) -> Optional[str]:
 REMIND_PEER_OPTS = ("--via", "--thread")
 
 
+def _unquoted(cmd: str, chars: str) -> Optional[str]:
+    """The first of ``chars`` standing outside quotes and not escaped in ``cmd`` (what the shell would expand)."""
+    q, i = "", 0
+    while i < len(cmd):
+        c = cmd[i]
+        if c == "\\" and q != "'":
+            i += 2
+            continue
+        if q:
+            q = "" if c == q else q
+        elif c in "'\"":
+            q = c
+        elif c in chars:
+            return c
+        i += 1
+    return None
+
+
 def _remind(args: List[str], ctx: PeerContext) -> Optional[str]:
     """``aimost remind`` in a peer turn: ``list``, and ``add`` for the own role (it carries the colleague's weight).
     Removing one, any option but ``--via``/``--thread`` (``--role`` and its abbreviations), and any variable the
@@ -917,11 +935,13 @@ def _remind(args: List[str], ctx: PeerContext) -> Optional[str]:
     if ctx.assigned:
         return f"aimost remind after {ctx.assigned[0]} — a variable may change whose reminder it is and what it weighs"
     if "$" in ctx.raw or "`" in ctx.raw:
-        return "aimost remind in a command with $ or a back-tick — the shell would make words this guard cannot see"
-    act = args[0] if args else ""
-    glob = next((x for x in args if x[:1] in ("[", "*", "?", "{", "~")), None)
+        return ("aimost remind in a command with $ or a back-tick — the shell would make words this guard cannot see; "
+                "word the reminder without $ and back-ticks")
+    glob = _unquoted(ctx.raw, "[*?{~")
     if glob:
-        return f"aimost remind with the word {glob} — the shell may expand it into an option"
+        return (f"aimost remind with an unquoted {glob} — the shell may expand it into an option; quote the time and "
+                "the text")
+    act = args[0] if args else ""
     if act not in ("list", "add"):
         return f"aimost remind {act}".strip()
     opts = [x for x in args[1:] if x.startswith("-")]
