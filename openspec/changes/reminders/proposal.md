@@ -14,7 +14,8 @@ An alarm kept there and delivered as an inbox event outlives restarts and compac
 
 - A new capability `reminders`: a reminder is a time and a text for one role, kept in the *bridge*'s state and set through its CLI, never by hand.
   The time is one moment (`08:40`, `2026-12-11 08:40`, `+30m`) or a five-field cron line (`*/30 10-19 * * 1-5`), in the machine's local time.
-- `aimost remind add [--role <role>] <when> <text>`, `aimost remind list [<role>]`, `aimost remind rm [--role <role>] <id>`; without `--role` the role is the calling session's own.
+- `aimost remind add [--role <role>] [--via <connection> --thread <root>] <when> <text>`, `aimost remind list [<role>]`, `aimost remind rm [--role <role>] <id>`; without `--role` the role is the calling session's own.
+  A reminder with a thread carries it into its event, so the session answers in that thread, as for a chat event.
   A skill `/remind` tells an agent the forms; nothing else is needed to use it.
 - When a reminder is due, the dispatcher puts one event of kind `reminder` into the role's inbox and wakes the role as for a message of a local session.
   A one-time reminder is then removed; a repeating one is set to its next time.

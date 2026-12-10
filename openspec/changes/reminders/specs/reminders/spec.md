@@ -11,11 +11,12 @@ It SHALL carry an id, the time as given, the next time it is due, who set it (a 
 A time that cannot be read, a moment in the past, a repeating time more often than every `AIMOST_REMIND_MIN_S` (300 s), an empty text, or a role over `AIMOST_REMIND_MAX` (50) reminders MUST be refused with a reason and nothing written.
 
 **Commands:**
-- `aimost remind add [--role <role>] <when> <text>` prints the id and the next time;
+- `aimost remind add [--role <role>] [--via <connection> --thread <root>] <when> <text>` prints the id and the next time;
 - `aimost remind list [<role>]` prints each reminder with its id, next time, form, text and setter;
 - `aimost remind rm [--role <role>] <id>` removes one.
 
 Without `--role` the role SHALL be the calling session's own (`AIMOST_ROLE` or the session's name); a session with no role MUST be refused.
+A reminder MAY name a connection and a thread (both or neither); its event then carries them, so that the session answers in that thread.
 
 #### Scenario: a session sets a reminder for itself
 - **WHEN** the session `deployer` runs `aimost remind add 08:40 "morning window: the list and the card"` at 21:00
@@ -33,7 +34,7 @@ Test: NEW — `tests/test_reminders.py` (Store.test_too_often_is_refused)
 Test: NEW — `tests/test_reminders.py` (Store.test_an_unreadable_time_is_refused)
 
 ### Requirement: A due reminder becomes an inbox event and wakes the role
-In each pass the dispatcher SHALL put one event of kind `reminder` into the inbox of each role with a due reminder, its text headed "⏰", naming the reminder's id and its setter.
+In each pass the dispatcher SHALL put one event of kind `reminder` into the inbox of each role with a due reminder, its text headed "⏰", naming the reminder's id and its setter, and carrying the reminder's connection and thread when it has them.
 The role SHALL then be woken as for a message of a local session: in `chat` and `auto` as any event, in `cli` only when its session is live and idle.
 A one-time reminder SHALL be removed once its event is written; a repeating one SHALL be set to its next time after now.
 
