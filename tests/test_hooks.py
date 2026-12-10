@@ -507,6 +507,21 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.confirmed("aaaa0005")
         self.assertTrue(self.denied(self.guard("AIMOST_CONFIRM=aaaa0005 gh pr merge 3 -R o/web")))
 
+    def test_a_github_merge_named_with_the_cards_mark(self):
+        """merges: ["web!3"] (the mark the cards show) covers `gh pr merge 3` of o/web, which the guard reads as web#3."""
+        self.owner_message()
+        self.confirmed("cccc0001", merges=["web!3"])
+        self.assertFalse(self.denied(self.guard("AIMOST_CONFIRM=cccc0001 gh pr merge 3 -R o/web --merge")))
+
+    def test_two_merges_under_one_confirmation_go_once_each(self):
+        self.owner_message()
+        self.confirmed("cccc0002", merges=["web#3", "web#4"])
+        self.assertFalse(self.denied(self.guard("AIMOST_CONFIRM=cccc0002 gh pr merge 3 -R o/web")))
+        self.assertFalse(confirm.peek(self.ROLE, "cccc0002")["used"], "one of two merges ran")
+        self.assertTrue(self.denied(self.guard("AIMOST_CONFIRM=cccc0002 gh pr merge 3 -R o/web")), "once each")
+        self.assertFalse(self.denied(self.guard("AIMOST_CONFIRM=cccc0002 gh pr merge 4 -R o/web")))
+        self.assertTrue(confirm.peek(self.ROLE, "cccc0002")["used"], "both ran: spent")
+
     def listed(self, cid, commands, age=0):
         self.confirmed(cid, commands=commands, at=int((time.time() - age) * 1000), mark={"at": time.time() - age})
 
@@ -600,7 +615,7 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertFalse(self.denied(self.guard("AIMOST_CONFIRM=cccc0020 gh pr merge 5 -R o/web")))
         self.confirmed("cccc0021", merges=["web#5", "api!46"])
         self.assertFalse(self.denied(self.guard("cd /r && AIMOST_CONFIRM=cccc0021 glab mr merge 46 -R g/api")))
-        self.assertTrue(confirm.peek(self.ROLE, "cccc0021")["used"])
+        self.assertFalse(confirm.peek(self.ROLE, "cccc0021")["used"], "web#5 is not merged yet: once each")
 
     def test_codex_exit_2(self):
         os.environ["AIMOST_ROLE"] = self.ROLE
