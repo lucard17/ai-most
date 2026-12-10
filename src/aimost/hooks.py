@@ -1038,7 +1038,9 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             return why
     # A line break ends a command like «;» (a backslash-newline joins lines); substitutions $(…) and `…` are commands
     # too: they become segments.
-    text = cmd.replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
+    # A process substitution <(…) / >(…) runs its body as well: a segment of its own, like $(…).
+    text = cmd.replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ") \
+        .replace("<(", " ; ").replace(">(", " ; ")
     try:
         lx = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>")
         lx.whitespace_split = True
@@ -1061,7 +1063,9 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             segs.append(cur)
             cur = []
         elif t == "<":
-            i += 2
+            # the file read in; a separator after it (``< <(…)``, now `` < ; …``) is not a file and ends the segment
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
+            i += 1 if nxt and set(nxt) <= set(";&|()<>") else 2
             continue
         else:
             cur.append(t)

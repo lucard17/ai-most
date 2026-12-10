@@ -419,6 +419,16 @@ class PeerGuard(ChatWorld, HookTest):
         for c in ["env", "env A=1 cat x", "env -i cat x", "env A=1 cat -n x", "ls | xargs cat", "ls | xargs -r grep -n x", "ls | xargs"]:
             self.assertPasses(c)
 
+    def test_a_process_substitution_is_a_command(self):
+        """review of #232: the body of <(…) and >(…) runs — it was read as words of the reading command around it."""
+        self.peer_post()
+        for c in ["cat <(rm -rf /home/x)", "cat < <(rm -rf /home/x)", "wc -l <(git push origin main)", "grep x <(rm x)",
+                  "cat <(aimost remind add --role other 15:00 x)", "cat x >(rm -rf /home/x)", "diff <(ls) <(gh pr merge 5)",
+                  "cat <( rm x )", "cat 0< <(rm x)"]:
+            self.assertDenied(c)
+        for c in ["diff <(ls a) <(git log -1)", "cat < /etc/hostname", "grep '<(rm x)' f", 'echo "<(rm x)"']:
+            self.assertPasses(c)
+
     def test_shell_loops_and_branches(self):
         # mp-harness 28.11: a read-only for loop was refused as «for»; the body is what counts
         self.peer_post()
