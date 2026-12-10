@@ -45,7 +45,8 @@ AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -k test_the_limit_is_
 ## Releasing
 
 A release is a pull request titled `chore(release): X.Y.Z` that bumps the version in four places: `.claude-plugin/plugin.json`, the Status line of `README.md`, `pyproject.toml` and `src/aimost/__init__.py`.
-After it merges, the maintainer publishes a GitHub release `vX.Y.Z` on the merge commit, with a one-paragraph note that names the pull requests it carries.
+The same pull request adds `## X.Y.Z — YYYY-MM-DD` at the top of [CHANGELOG.md](CHANGELOG.md): one line per change a user notices, each naming its pull request; `tests/test_plugin.py` wants the newest entry to be the current version.
+After it merges, the maintainer publishes a GitHub release `vX.Y.Z` on the merge commit with the same notes.
 Then each installation updates its plugin and restarts the bridge services (`aimost link` and `aimost dispatch`), so they run the new code.
 
 Check after the update that wakes still land: send a live peer message to an idle session, and the dispatcher log (`dispatch.log` in the inbox directory) must show the line `wake <role> — read within N s`.
