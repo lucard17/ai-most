@@ -161,8 +161,7 @@ class SessionCwd(Conf):
         recs += [{"type": "assistant", "text": "x" * 200}] * 50
         p = d / "s1.jsonl"
         p.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in recs))
-        self.assertEqual(claude_store.latest_title(p, tail_bytes=1000), "r")
-        self.assertEqual(claude_store.latest_title(p), "r")
+        self.assertEqual(claude_store.newest_titled("r"), p)
 
     def test_two_sessions_ending_with_the_role_give_the_newer(self):
         self.renamed("-a", "s1", ["r"], "/a")
@@ -204,7 +203,7 @@ class SessionCwd(Conf):
         recs = [{"type": "custom-title", "customTitle": "r"}, {"type": "custom-title", "customTitle": ""}]
         p = d / "s1.jsonl"
         p.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in recs))
-        self.assertEqual(claude_store.latest_title(p), "r")
+        self.assertEqual(claude_store.newest_titled("r"), p)
 
     def test_cached_in_memory_and_on_disk(self):
         self.transcript("-a", "s1", "r", cwd="/a")

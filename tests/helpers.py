@@ -25,7 +25,7 @@ ENV_KEYS = ("HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "AIMOST_CONFIG_DIR", "A
             "AIMOST_CLAUDE_HOME", "AIMOST_CLAUDE_SETTINGS", "AIMOST_UNIT_DIR", "AIMOST_LAUNCHD_DIR",
             "AIMOST_SYSTEMCTL", "AIMOST_SERVICE_MANAGER", "AIMOST_TRACE", "AIMOST_TRACE_DIR",
             "AIMOST_TRACE_MAX_BYTES", "AIMOST_TRACE_PREVIEW", "AIMOST_ADAPTERS_DIR", "CODEX_HOME", "AIMOST_CODEX_BIN",
-            "AIMOST_LOGIN_SHELL")
+            "AIMOST_LOGIN_SHELL", "AIMOST_CWD_CACHE", "AIMOST_TITLE_INDEX_DIR")
 
 
 class IsolatedTest(unittest.TestCase):
@@ -39,6 +39,7 @@ class IsolatedTest(unittest.TestCase):
         os.environ["AIMOST_STATE_DIR"] = str(self.tmp / "state")
         os.environ["AIMOST_CONFIG_DIR"] = str(self.tmp / "config")
         os.environ["AIMOST_CODEX_BIN"] = str(self.tmp / "no-codex")   # the machine's own Codex is not this test's
+        os.environ["AIMOST_CWD_CACHE"] = str(self.tmp / "cwd-cache.json")   # not the machine's own, in the runtime dir
         (self.tmp / "home").mkdir()
         from aimost import attest, trace
         attest.forget()        # what the server said about the edge account lives in the process: not across tests

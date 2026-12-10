@@ -2,20 +2,24 @@
 directories ... SHALL be read by one module").
 
 Here and nowhere else: where a session's transcript lives (``CLAUDE_CONFIG_DIR`` or ``~/.claude``), the title of a
-session (read once, then incrementally), the first working directory a transcript records, the registry of live
-sessions, the tail of a transcript, and the ``claude agents --json`` list. Hooks read through this module directly —
+session (read once, then incrementally), the newest session of a title (an index of every transcript's latest title,
+read the same way), the first working directory a transcript records, the registry of live sessions, the tail of a
+transcript, and the ``claude agents --json`` list. Hooks read through this module directly —
 they never ask the discovered adapter, which an owner may replace (design D5, Q1).
 
 Transcripts grow to hundreds of MB and the services have a memory cap: nothing here loads one whole — a title is
-searched for with ``grep`` or a stream (one line in memory), a tail is a seek, a cache keeps the offset read so far.
+read as a stream (one line in memory), a tail is a seek, a cache keeps the offset read so far.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -45,75 +49,127 @@ def last_active(sid: str) -> Optional[int]:
 
 
 # ── the titles ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-def find_transcripts(needle: str) -> List[Path]:
-    """Transcripts containing the needle. Never loads one into memory: ``grep -lF`` keeps memory flat; without grep — a
-    streaming scan."""
-    base = root() / "projects"
-    if not base.is_dir():
-        return []
+# The index of titles: per transcript ``[size, mtime, offset read, latest title, inode]``. A lookup lists the
+# transcripts (a stat each) and reads only the bytes appended since the offset — the tree (gigabytes) is read once, not
+# per lookup. It is kept in memory and in a file per Claude Code root next to the bridge's state, so a short-lived
+# process starts from it too.
+_index: dict = {"root": None, "files": {}, "saved": 0.0}
+_index_lock = threading.Lock()
+_STALE_TMP_S = 3600   # a temporary index file this old was left by a killed process
+
+
+def index_file() -> Path:
+    """Where the index of the current root is kept: ``title-index-<hash of the root>.json`` in
+    ``AIMOST_TITLE_INDEX_DIR``, else in the state directory — each root its own file, so processes of two roots
+    (``CLAUDE_CONFIG_DIR``) do not overwrite each other's index."""
+    base = str(root() / "projects")
+    d = Path(os.environ.get("AIMOST_TITLE_INDEX_DIR") or paths.state_dir())
+    return d / f"title-index-{hashlib.sha256(base.encode()).hexdigest()[:12]}.json"
+
+
+def forget() -> None:
+    """Drop the index held in memory (the file stays): the next lookup starts from the file, as a new process does."""
+    with _index_lock:
+        _index.update(root=None, files={}, saved=0.0)
+
+
+def _entry_ok(v: object) -> bool:
+    def whole(x: object) -> bool:
+        return isinstance(x, int) and not isinstance(x, bool) and x >= 0
+    return (isinstance(v, list) and len(v) == 5 and whole(v[0]) and whole(v[2]) and whole(v[4])
+            and isinstance(v[1], (int, float)) and not isinstance(v[1], bool) and (v[3] is None or isinstance(v[3], str)))
+
+
+def _load(base: str) -> None:
+    files: dict = {}
+    saved = 0.0
     try:
-        r = subprocess.run(["grep", "-rlF", "--include=*.jsonl", needle, str(base)],
-                           capture_output=True, text=True, timeout=60)
-        return [Path(x) for x in r.stdout.splitlines()]
-    except FileNotFoundError:
+        f = index_file()
+        d = json.loads(f.read_text())
+        if isinstance(d, dict) and d.get("root") == base and isinstance(d.get("files"), dict):
+            files = {k: v for k, v in d["files"].items() if _entry_ok(v)}   # a bad entry is read again, not trusted
+            saved = f.stat().st_mtime
+    except (OSError, ValueError, TypeError):
         pass
-    except subprocess.TimeoutExpired:
-        return []
-    hits = []
-    for p in base.glob("*/*.jsonl"):
+    _index.update(root=base, files=files, saved=saved)
+
+
+def _save() -> None:
+    f = index_file()
+    tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
+    try:
+        paths.private_dir(f.parent)
+        tmp.write_text(json.dumps({"root": _index["root"], "files": _index["files"]}, separators=(",", ":")))
+        os.replace(tmp, f)
+        _index["saved"] = time.time()
+    except OSError:
         try:
-            with open(p, encoding="utf-8", errors="replace") as f:
-                if any(needle in line for line in f):
-                    hits.append(p)
+            tmp.unlink()
         except OSError:
             pass
-    return hits
-
-
-def latest_title(p: Path, tail_bytes: Optional[int] = None) -> Optional[str]:
-    """The last custom title recorded in a transcript (a rename appends a new record): the tail first; when the tail
-    holds none, a line search for the title records only (``grep``, else a streaming scan) — memory stays at one line."""
-    def last(lines) -> Optional[str]:
-        title = None
-        for line in lines:
-            if '"custom-title"' not in line:
-                continue
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(rec, dict) and rec.get("type") == "custom-title" and rec.get("customTitle"):
-                title = rec["customTitle"]
-        return title
-    try:
-        t = last(tail_lines(p, tail_bytes))
-        if t:
-            return t
+        return
+    for stale in f.parent.glob(f"{f.name}.*.tmp"):   # a process killed between write and replace left it
         try:
-            with subprocess.Popen(["grep", "-aF", '"custom-title"', str(p)], stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, errors="replace") as g:
-                t = last(g.stdout)
-            return t
-        except FileNotFoundError:
+            if time.time() - stale.stat().st_mtime > _STALE_TMP_S:
+                stale.unlink()
+        except OSError:
             pass
-        with open(p, encoding="utf-8", errors="replace") as f:
-            return last(f)
-    except OSError:
-        return None
+
+
+def titles() -> dict:
+    """Every transcript's latest custom title: ``{path: [size, mtime, offset read, title or None, inode]}``, brought up
+    to date by reading only what was appended to each transcript since the last read; a transcript that got shorter or
+    was replaced (another inode) is read again from its start, a removed one leaves, one that cannot be read is skipped
+    for this lookup. The file is rewritten when a title or the set of transcripts changed, else at most every
+    ``AIMOST_TITLE_INDEX_SAVE_S`` seconds (60)."""
+    base = root() / "projects"
+    with _index_lock:
+        if _index["root"] != str(base):
+            _load(str(base))
+        old = _index["files"]
+        files: dict = {}
+        moved = changed = False
+        for p in sorted(base.glob("*/*.jsonl")) if base.is_dir() else []:
+            k = str(p)
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            e = old.get(k)
+            if e is None or st.st_size < e[2] or st.st_ino != e[4]:
+                e, changed = [0, 0.0, 0, None, st.st_ino], True
+            if st.st_size > e[2]:
+                try:
+                    got, off = title_since(k, e[2])
+                except Exception:   # one transcript that cannot be read must not fail every lookup of every role
+                    if k in old:
+                        files[k] = old[k]
+                    continue
+                if got and got != e[3]:
+                    changed = True
+                moved = moved or off != e[2]
+                e = [st.st_size, st.st_mtime, off, got or e[3], st.st_ino]
+            else:
+                e = [st.st_size, st.st_mtime, e[2], e[3], st.st_ino]
+            files[k] = e
+        changed = changed or len(files) != len(old) or any(k not in files for k in old)
+        _index["files"] = files
+        try:
+            every = float(os.environ.get("AIMOST_TITLE_INDEX_SAVE_S") or 60)
+        except ValueError:
+            every = 60.0
+        if changed or (moved and time.time() - _index["saved"] >= every):
+            _save()
+        return dict(files)
 
 
 def newest_titled(name: str) -> Optional[Path]:
     """The newest transcript whose LATEST title is ``name``: a session renamed away from it is not the role."""
-    found = []
-    for p in find_transcripts(f'"customTitle":"{name}"'):
-        try:
-            found.append((p.stat().st_mtime, p))
-        except OSError:
-            continue
-    for _, p in sorted(found, reverse=True):
-        if latest_title(p) == name:
-            return p
-    return None
+    best = None
+    for k, e in titles().items():
+        if e[3] == name and (best is None or e[1] >= best[0]):   # a tie: the later path, as before
+            best = (e[1], k)
+    return Path(best[1]) if best else None
 
 
 def title_since(path: str, off: int) -> Tuple[Optional[str], int]:
@@ -131,7 +187,8 @@ def title_since(path: str, off: int) -> Tuple[Optional[str], int]:
                 rec = json.loads(line)
             except ValueError:
                 continue
-            if rec.get("type") == "custom-title" and rec.get("customTitle"):
+            if isinstance(rec, dict) and rec.get("type") == "custom-title" and isinstance(rec.get("customTitle"), str) \
+                    and rec["customTitle"]:
                 title = rec["customTitle"]
     return title, off
 
