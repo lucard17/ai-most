@@ -788,7 +788,8 @@ class RealServer(IsolatedTest):
         t.join(20)
         self.assertEqual(out.get("code"), 2)
         msg = mm.api(self.conn, "GET", f"/posts/{post['id']}", token=self.owner_tok)["message"]
-        self.assertTrue(msg.endswith("**Rollback:** redeploy v1.1"), msg)   # not closed: a later press still counts
+        self.assertNotIn("expired", msg, "not closed: a later press still counts")
+        self.assertIn("**Rollback:** redeploy v1.1", msg)
 
     def test_owner_declines(self):
         t, out = self.run_request(timeout=20)
