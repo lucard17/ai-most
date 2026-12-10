@@ -395,6 +395,19 @@ class PeerGuard(ChatWorld, HookTest):
                   "echo f | xargs --max-l 1 cat"]:
             self.assertDenied(c)
 
+    def test_env_split_string_and_xargs_into_a_ruled_command_are_refused(self):
+        """review of #232: env -S runs a string as a command line, and xargs hands stdin's words to the command as its
+        arguments — the read rules of git, gh, sed, find, aimost never saw them."""
+        self.peer_post()
+        for c in ['env -S "X=1 gh pr merge 5"', 'env -S "X=1 rm -rf /home/x"', "env --split-string='rm -rf /home/x'",
+                  "env --split-string=rm", 'env -iS "rm -rf /home/x"', "env -u X rm -rf /home/x",
+                  "echo gh pr merge 5 | xargs env", "echo pr merge 5 | xargs gh", "echo -i s/a/b/ f.js | xargs sed",
+                  "echo push origin main | xargs git", "echo . -delete | xargs find", "echo rm x | xargs timeout 5",
+                  "echo rm x | xargs command", "echo x | xargs xargs rm"]:
+            self.assertDenied(c)
+        for c in ["env", "env A=1 cat x", "env -i cat x", "env A=1 cat -n x", "ls | xargs cat", "ls | xargs -r grep -n x", "ls | xargs"]:
+            self.assertPasses(c)
+
     def test_shell_loops_and_branches(self):
         # mp-harness 28.11: a read-only for loop was refused as «for»; the body is what counts
         self.peer_post()

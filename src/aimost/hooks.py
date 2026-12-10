@@ -967,6 +967,8 @@ def in_scratch(target: str, cwd: Optional[str]) -> bool:
     return any(p.startswith(r.rstrip("/") + "/") for r in writable_roots())
 
 
+WRAPPERS = ("timeout", "nice", "time", "command", "env")
+ENV_OPTS = ("-", "-i", "--ignore-environment", "-0", "--null")
 SHELL_WORDS = ("do", "done", "then", "else", "elif", "fi", "while", "until", "if", "{", "}", "!")
 HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
 REDIRECTS = (">", ">>", ">|", "&>", "&>>", "2>", "2>>")
@@ -1080,8 +1082,11 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             assigned.append(w[0].split("=", 1)[0] + "=")
             w = w[1:]
         # xargs <flags> <command> — the command it calls is checked; an unknown flag or an abbreviated long one is
-        # refused: otherwise the parse shifts and the wrong word is checked as the command
+        # refused: otherwise the parse shifts and the wrong word is checked as the command. Its arguments come from
+        # stdin, unseen here: only a plain reading command (no read rule, no wrapper) may take them
+        xargs = False
         while w and os.path.basename(w[0]) == "xargs":
+            xargs = True
             w = w[1:]
             while w and w[0].startswith("-") and w[0] != "--":
                 f = w[0]
@@ -1098,9 +1103,18 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
                 w = w[1:]
             if not w:
                 w = ["echo"]  # a bare xargs calls echo
-        while w and w[0] in ("timeout", "nice", "time", "command", "env"):
+        if xargs and (os.path.basename(w[0]) in READ_RULES or os.path.basename(w[0]) in WRAPPERS
+                      or os.path.basename(w[0]) not in read):
+            return f"xargs {os.path.basename(w[0])} (its arguments come from stdin)"
+        while w and w[0] in WRAPPERS:
             if w[0] == "env":
                 assigned.append("env")
+                # -S/--split-string runs a string as a command line, -u takes a value read as the command here
+                for x in w[1:]:
+                    if not x.startswith("-") and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", x):
+                        break                                 # the command: its own options are its rule's
+                    if x.startswith("-") and x not in ENV_OPTS:
+                        return f"env {x}"
             w = w[1:]
             while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or re.match(r"^[A-Za-z_]+=", w[0])):
                 w = w[1:]
