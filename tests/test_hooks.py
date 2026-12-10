@@ -213,6 +213,15 @@ class PeerGuard(ChatWorld, HookTest):
         self.assertIn("on its own", reason)
         self.assertPasses('aimost post --thread t "answer"')
 
+    def test_a_substitution_inside_double_quotes_is_a_command(self):
+        self.peer_post()
+        for c in ['aimost post --thread t "x $(rm -rf /home/a)"', 'cat "$(rm -rf /home/a)"', 'echo "`touch /home/x`"',
+                  'echo "a $(echo "$(git push)")"']:
+            self.assertDenied(c)
+        for c in ['aimost post --thread t "head $(git log -1 --format=%h)"', "echo '$(rm -rf /home/a)'",
+                  'echo "price \\$(rm x)"']:
+            self.assertPasses(c)
+
     def test_an_admin_request_in_a_peer_turn_is_refused(self):
         """A person is created only by a card the edge itself formed; a turn a peer's post started cannot ask for one
         (admin spec, "a request that arrives through `aimost admin request` is refused").

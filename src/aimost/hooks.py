@@ -890,11 +890,50 @@ def _cd_to(words: List[str], cwd: Optional[str]) -> Optional[str]:
     return os.path.normpath(os.path.join(cwd or "/", os.path.expanduser(a[0])))
 
 
+def _substitutions(cmd: str) -> List[str]:
+    """The bodies of ``$(…)`` and of back-quoted commands that stand inside double quotes (single quotes keep text literal; outside quotes
+    the caller's own split already makes them segments)."""
+    out, i, n, q = [], 0, len(cmd), ""
+    while i < n:
+        c = cmd[i]
+        if c == "\\" and q != "'":
+            i += 2
+            continue
+        if q == "'":
+            q = "" if c == "'" else q
+        elif c == "'" and not q:
+            q = "'"
+        elif c == '"':
+            q = "" if q == '"' else '"'
+        elif q == '"' and cmd.startswith("$(", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                depth += {"(": 1, ")": -1}.get(cmd[j], 0)
+                j += 1
+            out.append(cmd[i + 2:j - 1])
+            i = j
+            continue
+        elif q == '"' and c == "`":
+            j = cmd.find("`", i + 1)
+            j = n if j < 0 else j
+            out.append(cmd[i + 1:j])
+            i = j + 1
+            continue
+        i += 1
+    return out
+
+
 def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     """None if every command of the chain is read-only and every redirect goes into a scratch directory; otherwise why
     not, in a few words."""
     # A heredoc body is data, not a command: cut it out before parsing; the command itself is checked as usual.
     cmd = HEREDOC.sub(r"\3", cmd)
+    # A substitution inside double quotes runs too: the shell expands "$(…)" and "`…`", while shlex keeps them as text
+    # of one word. Each body is checked as a command of its own.
+    for body in _substitutions(cmd):
+        why = read_only_reason(body, cwd)
+        if why:
+            return why
     # A line break ends a command like «;» (a backslash-newline joins lines); substitutions $(…) and `…` are commands
     # too: they become segments.
     text = cmd.replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
@@ -1077,9 +1116,9 @@ def peer_guard(inp: dict) -> Result:
         return PASS
     why = read_only_reason(cmd, cwd)
     if why:
-        return deny(inp, f"{pre}, and «{why}» in this command is not on the read-only list, so the whole command is "
-                         "refused. The commands of it that only read — a reply in the thread with `aimost post`, "
-                         f"`aimost thread`, `git log` — pass when run as a command on its own. {how}")
+        return deny(inp, f"{pre}: «{why}» is not allowed here, so the whole command is refused. The commands of it "
+                         "that only read — a reply in the thread with `aimost post`, `aimost thread`, `git log` — pass "
+                         f"when run as a command on its own. {how}")
     return PASS
 
 
