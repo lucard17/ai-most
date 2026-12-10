@@ -14,7 +14,8 @@ checks the command post again with the full rules (co-owners) before it runs it.
 
 A command post (props ``aimost_command``): {name, sub, args, caller: {id, username}, bot, team_id, channel_id, root_id, at,
 kid?, sig}; ``sig`` = HMAC-SHA256(owner key, ``"command|" + canonical JSON without sig``). A post older than ``COMMAND_TTL_S``
-is not run silently: the bridge asks the caller first (decided 2026-11-27).
+is not run silently: the bridge asks the caller first (decided 2026-11-27) — except a command declared ``stale="run"``,
+whose handler judges the age itself (``/merge`` refuses an old post: a merge needs a fresh word).
 """
 
 from __future__ import annotations
@@ -69,6 +70,10 @@ class Command:
     role_arg: Union[int, Callable[[List[str]], Optional[int]], None] = None   # index in args of the role whose bot
     #                                       is the target, or a function of the args giving it (``remind rm <role>``)
     min_args: int = 0
+    target: Optional[Callable[["Edge", List[str], str, dict], Union[dict, str]]] = None   # the edge's own choice of the
+    #                                       target bot from (args, the thread's root id, the caller): a bot, or an answer
+    stale: str = "ask"                    # a command post older than COMMAND_TTL_S: "ask" the caller, or "run" it and let
+    #                                       the handler judge its age (``/merge`` refuses an old one, never asks)
 
     def role_index(self, args: List[str]) -> Optional[int]:
         return self.role_arg(args) if callable(self.role_arg) else self.role_arg
@@ -80,6 +85,8 @@ class Command:
             raise ValueError(f"who must be a non-empty subset of {ROLES}")
         if (self.kind == "edge") != (self.handler is not None):
             raise ValueError("an edge command needs a handler; bridge and session commands run elsewhere")
+        if self.stale not in ("ask", "run"):
+            raise ValueError("stale is ask or run")
 
 
 _REG: Dict[str, Dict[str, Command]] = {}
@@ -145,6 +152,14 @@ def verify(payload: dict, key: str) -> bool:
     return bool(key) and hmac.compare_digest(str(payload.get("sig") or "").encode(), sign(payload, key).encode())
 
 
+def owner_secret(conn: dict, payload: dict) -> Optional[str]:
+    """The owner's key that must have signed a command post: EDGE_SECRET of the connection (and its id EDGE_KEY_ID when
+    the post has kid). None — none that could have."""
+    if payload.get("kid") and payload["kid"] != conn.get("EDGE_KEY_ID"):
+        return None
+    return conn.get("EDGE_SECRET", "") or None
+
+
 def registration(public: str, slash_secret: str, team_id: str) -> List[dict]:
     """Bodies for ``POST /api/v4/commands``: one per trigger, URL keyed with the slash secret (edge spec)."""
     from .questions import action_url
@@ -206,6 +221,10 @@ def role_of(edge: "Edge", caller: dict, bot: Optional[dict]) -> str:
     return "owner" if any(b.get("owner_id") == caller.get("id") for b in _bots(edge)) else "person"
 
 
+def usage(name: str, cmd: Command) -> str:
+    return "Usage: `" + " ".join(x for x in (f"/{name}", cmd.sub, cmd.args) if x) + "`"
+
+
 def run(edge: "Edge", name: str, form: Dict[str, str]) -> str:
     subs = subcommands(name)
     words = parse(form.get("text", ""))
@@ -227,8 +246,16 @@ def run(edge: "Edge", name: str, form: Dict[str, str]) -> str:
     bot = None
     ri = cmd.role_index(args)
     if len(args) < max(cmd.min_args, 0 if ri is None else ri + 1):
-        return "Usage: `" + " ".join(x for x in (f"/{name}", cmd.sub, cmd.args) if x) + "`"
-    if ri is not None:
+        return usage(name, cmd)
+    label = " ".join(x for x in (f"/{name}", cmd.sub) if x)
+    if cmd.target is not None:
+        if caller.get("is_bot") and "peer" not in cmd.who:
+            return f"`{label}` is not open to you (you are peer here)."
+        got = cmd.target(edge, args, form.get("root_id", ""), caller)
+        if isinstance(got, str):
+            return got
+        bot = got
+    elif ri is not None:
         bot = find_bot(edge, args[ri], caller["id"])
         if bot is None:
             return f"No bot for role `{args[ri]}`."
@@ -238,7 +265,6 @@ def run(edge: "Edge", name: str, form: Dict[str, str]) -> str:
         role = "person"                  # allowed either way; the bridge resolves the role again from the caller id
     else:
         role = role_of(edge, caller, bot)
-    label = " ".join(x for x in (f"/{name}", cmd.sub) if x)
     if role not in cmd.who:
         return f"`{label}` is not open to you (you are {role} here)."
     call = Call(edge=edge, name=name, sub=cmd.sub, args=args, user_id=caller["id"],

@@ -16,6 +16,8 @@
   ``/user invite claim <request post id>`` — a colleague asks for a person, a confirmer approves, the edge creates the
   account (admin spec, ``user-invite``). The asker and the team come from the callback; the one-time password is only ever
   the ephemeral answer of the claim (and of the press).
+- ``/merge <repo>!<N>|<repo>#<N> [<role>]`` (bridge) — the owner, a co-owner or a confirmer allows one merge to a role;
+  without the role, the bot that asked in the thread where it is typed (its post, or a card it requested, is the root).
 """
 
 from __future__ import annotations
@@ -29,8 +31,8 @@ import urllib.error
 import urllib.parse
 from typing import TYPE_CHECKING, List, Optional
 
-from . import edgecards, heartbeat
-from .commands import Call, Command, owned_bots, register
+from . import attest, edgecards, heartbeat
+from .commands import Call, Command, find_bot, owned_bots, register
 from .names import P
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -730,6 +732,35 @@ def post_delete(call: Call) -> str:
             "minutes to press; until then nothing is deleted.")
 
 
+# ── /merge
+MERGE_ARGS = "<repo>!<N>|<repo>#<N> [<role>]"
+MERGE_USAGE = f"Usage: `/merge {MERGE_ARGS}`"
+MERGE_NO_ROLE = " — outside a thread where a role's bot asked, name the role: `<role>`."
+
+
+def merge_target(edge: "Edge", args: List[str], root_id: str, caller: dict):
+    """The bot a ``/merge`` command post goes to: the named role's, else the bot that asked in the thread (the root is
+    its post or a card of the edge account it requested) — never the caller's freshest bot. A string — the answer."""
+    from .confirm import MERGE_REF
+    if len(args) not in (1, 2) or not MERGE_REF.fullmatch(args[0]):
+        return MERGE_USAGE
+    if len(args) == 2:
+        bot = find_bot(edge, args[1], caller.get("id"))
+        return bot if bot is not None else f"No bot for role `{args[1]}`."
+    if not root_id:
+        return MERGE_USAGE + MERGE_NO_ROLE
+    try:
+        root = edge.api("GET", f"/posts/{root_id}") or {}
+        card = attest.card_of(root, edge.me())
+        uid = card["requester"] if card else root.get("user_id")
+        bot = edge.api("GET", f"/users/{uid}") if uid and uid != edge.me() else None
+    except Exception:
+        bot = None
+    if not bot or not bot.get("is_bot") or bot.get("delete_at"):
+        return MERGE_USAGE + MERGE_NO_ROLE
+    return bot
+
+
 register(Command("unfollow", "", "edge", "unfollow quiet bot threads", "[@<bot> [period|off] | list]",
                  who=("owner", "person"), handler=unfollow))
 register(Command("bot-token", "", "edge", "issue or revoke your bot's token or button key", "<bot> [revoke] | key [revoke]",
@@ -762,3 +793,6 @@ register(Command("user", "invite", "edge", "ask for a person; an admin confirms,
                  who=("owner", "person"), handler=user_invite))
 register(Command("post", "delete", "edge", "ask to delete posts (people named for `posts-delete`); an admin confirms, then they are deleted for good",
                  '<link or post id>… "<why>"', who=("owner", "person"), handler=post_delete))
+register(Command("merge", "", "bridge", "allow one merge request to be merged by a role's session (owner, co-owners, "
+                 "confirmers)", MERGE_ARGS, who=("owner", "person"), role_arg=lambda a: 1 if len(a) > 1 else None,
+                 min_args=1, target=merge_target, stale="run"))

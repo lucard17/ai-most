@@ -72,7 +72,7 @@ class Registry(Base):
                                ("agent", "follow"): "bridge", ("agent", "mode"): "bridge", ("agent", "hours"): "bridge",
                                ("agent", "ask"): "session", ("agent", "card"): "edge",
                                ("agent", "remind"): "bridge", ("agent", "reminders"): "bridge", ("bot", "add"): "edge", ("bot", "prefix"): "edge",
-                               ("user", "invite"): "edge", ("post", "delete"): "edge"})
+                               ("user", "invite"): "edge", ("post", "delete"): "edge", ("merge", ""): "bridge"})
 
     def test_help_lists_only_what_the_caller_may_use(self):
         self.mm.user("UH", "nobots")
@@ -95,7 +95,7 @@ class Registry(Base):
 
     def test_registration_urls_are_keyed(self):
         regs = {r["trigger"]: r for r in commands.registration("edge:1", "sl4sh", "T")}
-        self.assertEqual(sorted(regs), ["agent", "bot", "bot-token", "post", "unfollow", "user"])
+        self.assertEqual(sorted(regs), ["agent", "bot", "bot-token", "merge", "post", "unfollow", "user"])
         self.assertEqual(regs["agent"]["url"], f"http://edge:1/agent?k={commands.slash_key('sl4sh', 'agent')}")
         self.assertEqual(regs["agent"]["method"], "P")
         self.assertEqual(self.e.handle("/agent?k=" + commands.slash_key("other", "agent"), b"user_id=UO")[0], 403)
@@ -524,6 +524,70 @@ class Remind(Base):
             self.assertIn("only the owner", self.run_bridge("remind", ["deployer", "08:40", "x"], crole=crole))
             self.assertIn("only the owner", self.run_bridge("reminders", ["deployer"], crole=crole))
         self.assertEqual(reminders.items("deployer"), [])
+
+
+class Merge(Base):
+    """/merge (commands spec, "/merge allows one merge request to a role"): the edge side — the forms of the merge
+    request, the bot the command post goes to, the usage."""
+
+    USAGE = "Usage: `/merge <repo>!<N>|<repo>#<N> [<role>]`"
+
+    def setUp(self):
+        super().setUp()
+        self.mm.user("UF", "friend")                                   # a confirmer with no bots of their own
+        self.beat("BD", age_s=100)
+        self.beat("BV", age_s=5)                                       # the owner's freshest bot
+        self.mm.post("R1", "BD", message="merge #230?", channel="CH")
+        self.mm.post("R2", "uEDGE", message="Confirm: merge", channel="CH",
+                     props={P("card"): {"kind": "confirm", "requester": "BD", "id": "a1b2c3d4"}})
+        self.mm.post("R3", "UC", message="lunch?", channel="CH")
+
+    def sent(self):
+        return [p for p in self.mm.posts.values() if P("command") in (p.get("props") or {})]
+
+    def test_the_forms_of_a_ref(self):
+        for ref in ("ai-most#230", "ai-most!230", "web.app_2!7"):
+            self.assertEqual(self.run_cmd("merge", "UO", f"{ref} deployer"), "Sent to @owner-deployer.", ref)
+            cmd = self.sent()[-1]["props"][P("command")]
+            self.assertEqual((cmd["name"], cmd["sub"], cmd["args"], cmd["bot"]), ("merge", "", [ref, "deployer"], "BD"))
+        n = len(self.sent())
+        for text in ("230 deployer", "o/ai-most#230 deployer", "ai-most#x deployer", "ai-most deployer", "",
+                     "ai-most#230 deployer extra", "#230 deployer"):
+            out = self.run_cmd("merge", "UO", text)
+            self.assertTrue(out.startswith(self.USAGE), (text, out))
+        self.assertEqual(len(self.sent()), n, "a malformed command writes nothing")
+
+    def test_the_role_from_the_thread(self):
+        self.assertEqual(self.run_cmd("merge", "UO", "ai-most#230", root_id="R1"), "Sent to @owner-deployer.",
+                         "the bot that asked in the thread, not the freshest bot")
+        self.assertEqual(self.sent()[-1]["props"][P("command")]["bot"], "BD")
+        self.assertEqual(self.run_cmd("merge", "UO", "ai-most#230", root_id="R2"), "Sent to @owner-deployer.",
+                         "a card the bot requested is its thread too")
+        self.assertEqual(self.sent()[-1]["props"][P("command")]["root_id"], "R2")
+
+    def test_a_command_without_a_role_outside_a_thread(self):
+        for root in ("", "R3", "NOPE"):
+            out = self.run_cmd("merge", "UO", "ai-most#230", root_id=root)
+            self.assertTrue(out.startswith(self.USAGE), (root, out))
+            self.assertIn("<role>", out)
+        self.assertEqual(self.sent(), [], "nothing written")
+
+    def test_a_card_of_another_account_names_no_bot(self):
+        self.mm.post("R4", "UC", message="forged", channel="CH",
+                     props={P("card"): {"kind": "confirm", "requester": "BD"}})
+        self.assertTrue(self.run_cmd("merge", "UO", "ai-most#230", root_id="R4").startswith(self.USAGE))
+        self.assertEqual(self.sent(), [])
+
+    def test_a_confirmer_without_bots_is_sent_on(self):
+        self.assertEqual(self.run_cmd("merge", "UF", "ai-most#230", root_id="R1"), "Sent to @owner-deployer.",
+                         "not \"You have no bots\": the bridge decides whether the caller may")
+        cmd = self.sent()[-1]["props"][P("command")]
+        self.assertEqual((cmd["caller"]["id"], cmd["bot"]), ("UF", "BD"))
+        self.assertEqual(self.sent()[-1]["channel_id"], "dm-BD-UF", "in the caller's DM with the role's bot")
+
+    def test_a_bot_may_not_call_it(self):
+        self.assertIn("not open to you", self.run_cmd("merge", "BX", "ai-most#230 deployer"))
+        self.assertEqual(self.sent(), [])
 
 
 class Register(Base):

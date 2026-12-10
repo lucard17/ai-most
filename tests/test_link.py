@@ -598,6 +598,138 @@ class Trace(IsolatedTest):
         self.assertFalse(paths.trace_dir().exists())
 
 
+class MergeCommand(IsolatedTest):
+    """/merge (commands spec, "/merge allows one merge request to a role"): the bridge side — the right of the caller,
+    the state of the merge request, the age of the command post; one mark and one event, or a refusal in the thread."""
+
+    DM = {"id": "C", "name": "own__me-deployer", "type": "D"}
+
+    def setUp(self):
+        super().setUp()
+        (paths.config_dir() / "connections").mkdir(parents=True)
+        (paths.config_dir() / "connections" / "t.env").write_text("URL=http://x\nOWNER=own\nSESSIONS=deployer\n")
+        self.states = {"ai-most#230": "open", "ai-most#231": "merged", "ai-most#232": "closed"}
+        keys = lambda: {link.confirm.ref_key(k): v for k, v in self.states.items()}
+        card = lambda ref, conn: {"ref": ref, "title": "t", "state": keys()[link.confirm.ref_key(ref)]} \
+            if link.confirm.ref_key(ref) in keys() else None
+        patcher = mock.patch.object(link.confirm, "CARDS", [card])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def world(self):
+        x = fake_link({"EDGE_SECRET": "s", "CONFIRMERS": "deployer:cathy"})
+        x.users.update({"CAT": {"username": "cathy"}})
+        x.delivered, x.unrouted, x.full_end = {}, {}, 0.0
+        x.ctx = types.SimpleNamespace(owner_ids=lambda role: {"OWN"}, edge="EDGE", edge_id=lambda: "EDGE",
+                                      presses=lambda pid, who=None: [], state=lambda s: self.tmp / f"{s}.json",
+                                      ids_of=lambda logins: {{"own": "OWN", "cathy": "CAT"}.get(n, "") for n in logins} - {""})
+        x.unrouted_path, x.delivered_path = self.tmp / "u.json", self.tmp / "d.json"
+        x.commands_path = self.tmp / "c.json"
+        x.commands = {"done": [], "asked": {}}
+        x.asked = []
+        x.ask_stale = lambda p, who, payload, age_s: x.asked.append(p["id"])
+        return x
+
+    def merge(self, x, args=("ai-most#230",), caller=("OWN", "own"), age_s=0, post_age_s=None, pid="m" * 26):
+        at = int((time.time() - age_s) * 1000)
+        payload = {"name": "merge", "sub": "", "args": list(args), "caller": {"id": caller[0], "username": caller[1]},
+                   "bot": "BOT", "at": at, "root_id": "R" * 26, "channel_id": "CH", "team_id": "T"}
+        payload["sig"] = commands.sign(payload, "s")
+        created = at if post_age_s is None else int((time.time() - post_age_s) * 1000)
+        p = {"id": pid, "user_id": "EDGE", "channel_id": "C", "message": "`/merge`", "create_at": created,
+             "update_at": created, "root_id": "", "props": {"aimost_command": payload}}
+        x.on_post(p, "deployer", {"since": 0, "seen": [], "got": []}, self.DM, 50)
+        return p
+
+    def replies(self, x):
+        return [(b.get("root_id"), b.get("message")) for m, path, b in x.sent if m == "POST" and path == "/posts"]
+
+    def marks(self):
+        d = paths.marks_dir() / "deployer"
+        return [json.loads(f.read_text()) for f in sorted(d.glob("*.json"))] if d.is_dir() else []
+
+    def events(self):
+        return [e for _, e in inbox.Inbox("deployer").unread()]
+
+    def test_the_owner_allows_one_merge(self):
+        x = self.world()
+        p = self.merge(x)
+        (m,) = self.marks()
+        self.assertEqual((m["merges"], m["mrs"], m["commands"], m["record"], m["post"], m["via"], m["used"], m["kind"]),
+                         (["ai-most#230"], ["ai-most#230"], [], p["id"], p["id"], "t", False, "merge-command"))
+        (e,) = self.events()
+        self.assertEqual((e["kind"], e["role"], e["from"]), ("answer", "owner", "own"))
+        self.assertEqual(e["text"], f"merge ai-most#230 allowed by @own with /merge — run it with "
+                                    f"`AIMOST_CONFIRM={m['id']}`")
+        self.assertEqual(e["thread"], "R" * 26, "the thread where the command was typed")
+        ((root, text),) = self.replies(x)
+        self.assertEqual(root, p["id"], "the answer in the command post's thread")
+        self.assertIn("ai-most#230", text)
+        # the same command post again — after a pass, after the bridge forgot what it did: still one mark, one event
+        x.on_post(p, "deployer", {"since": 0, "seen": [], "got": []}, self.DM, 50)
+        x.commands = {"done": [], "asked": {}}
+        x.on_post(p, "deployer", {"since": 0, "seen": [], "got": []}, self.DM, 50)
+        self.assertEqual((len(self.marks()), len(self.events())), (1, 1), "one command post — one mark, one event")
+
+    def test_a_confirmer_and_the_role_named(self):
+        x = self.world()
+        self.merge(x, args=("ai-most!230", "deployer"), caller=("CAT", "cathy"))
+        (m,) = self.marks()
+        self.assertEqual(m["merges"], ["ai-most!230"])
+        (e,) = self.events()
+        self.assertEqual((e["role"], e["from"]), ("person", "cathy"))
+        self.assertIn("allowed by @cathy with /merge", e["text"])
+
+    def test_a_merge_request_no_plugin_knows(self):
+        x = self.world()
+        self.merge(x, args=("web#7",))
+        self.assertEqual(len(self.marks()), 1)
+        self.assertIn("not checked", self.replies(x)[-1][1], "the answer says the state was not checked")
+
+    def test_a_colleague_is_refused(self):
+        x = self.world()
+        p = self.merge(x, args=("ai-most#230", "deployer"), caller=("H1", "h1"))
+        self.assertEqual((self.marks(), self.events()), ([], []), "no mark and no event")
+        ((root, text),) = self.replies(x)
+        self.assertEqual(root, p["id"])
+        self.assertIn("not the owner", text)
+
+    def test_a_merged_or_closed_merge_request_is_refused(self):
+        for ref, state in (("ai-most#231", "merged"), ("ai-most!232", "closed")):
+            with self.subTest(ref=ref):
+                x = self.world()
+                p = self.merge(x, args=(ref,), pid=ref[-3:] * 8 + "xx")
+                self.assertEqual((self.marks(), self.events()), ([], []))
+                ((root, text),) = self.replies(x)
+                self.assertEqual(root, p["id"])
+                self.assertIn(f"already {state}", text)
+
+    def test_an_old_merge_is_refused_without_buttons(self):
+        for age, post_age in ((20 * 60, None), (0, 20 * 60), (20 * 60, 0)):
+            with self.subTest(age=age, post_age=post_age):
+                x = self.world()
+                p = self.merge(x, age_s=age, post_age_s=post_age, pid=f"o{age}{post_age}".ljust(26, "o"))
+                self.assertEqual(x.asked, [], "no \"still needed?\" buttons: a merge needs a fresh word")
+                self.assertEqual((self.marks(), self.events()), ([], []))
+                ((root, text),) = self.replies(x)
+                self.assertEqual(root, p["id"])
+                self.assertIn("a /merge older than 15 minutes — type it again", text)
+                self.assertIn(p["id"], x.commands["done"])
+
+    def test_a_merge_between_the_command_life_and_15_minutes_runs(self):
+        x = self.world()
+        self.merge(x, age_s=commands.COMMAND_TTL_S + 60)
+        self.assertEqual(x.asked, [])
+        self.assertEqual(len(self.marks()), 1, "older than other commands' life, younger than 15 minutes: allowed")
+
+    def test_a_shorter_life_by_setting(self):
+        x = self.world()
+        with mock.patch.dict(os.environ, {"AIMOST_MERGE_TTL_S": "120"}):
+            self.merge(x, age_s=180)
+        self.assertEqual(self.marks(), [])
+        self.assertIn("older than 2 minutes", self.replies(x)[-1][1])
+
+
 class Restart(IsolatedTest):
     def test_unreachable_server_stays_pending(self):
         (self.tmp / "config" / "connections").mkdir(parents=True)

@@ -44,6 +44,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import secrets
 import re
 import sys
 import threading
@@ -542,10 +543,7 @@ class Link:
 
     def command_key(self, payload: dict) -> Optional[str]:
         """The owner's key that must have signed the command: EDGE_SECRET (and its id EDGE_KEY_ID when the post has kid)."""
-        secret = self.c.get("EDGE_SECRET", "")
-        if payload.get("kid") and payload["kid"] != self.c.get("EDGE_KEY_ID"):
-            return None
-        return secret or None
+        return commands.owner_secret(self.c, payload)
 
     def on_command(self, p: dict, who: str) -> None:
         payload = (p.get("props") or {}).get(P("command")) or {}
@@ -570,7 +568,8 @@ class Link:
             log(f"[{self.name}] {who}: command post {p['id'][:6]} with a wrong key — ignored")
             return
         age_s = time.time() - (payload.get("at") or 0) / 1000
-        if age_s > commands.COMMAND_TTL_S:
+        cmd = commands.subcommands(str(payload.get("name") or "")).get(str(payload.get("sub") or ""))
+        if age_s > commands.COMMAND_TTL_S and not (cmd and cmd.stale == "run"):
             self.ask_stale(p, who, payload, age_s)
             return
         self.run_command(p, who, payload)
@@ -613,7 +612,7 @@ class Link:
             return
         fn = BRIDGE_COMMANDS.get((name, sub))
         try:
-            out = fn(self, role, dict(payload, post_id=p["id"]), crole) if fn \
+            out = fn(self, role, dict(payload, post_id=p["id"], post_at=p.get("create_at")), crole) if fn \
                 else f"`/{name} {sub}` is not available on this bridge."
         except Exception as e:
             log(f"[{self.name}] /{name} {sub}: {type(e).__name__}: {e}")
@@ -1055,6 +1054,48 @@ def _reminders(link: "Link", role: str, payload: dict, caller_role: str) -> str:
     return "\n".join(out) if out else f"no reminders for {', '.join(targets)}"
 
 
+def _merge(link: "Link", role: str, payload: dict, caller_role: str) -> str:
+    """``/merge <ref> [<role>]`` (commands spec): the owner, a co-owner or a confirmer of the role allows that one merge
+    request. Refusals — an old command post (never the "still needed?" path), a caller without the right, a merge
+    request merged or closed — write nothing; otherwise one confirmation mark whose record is the command post, and one
+    ``answer`` event."""
+    caller = payload.get("caller") or {}
+    login, uid = str(caller.get("username") or caller.get("id") or "?"), str(caller.get("id") or "")
+    now_ms = time.time() * 1000
+    ttl = confirm.merge_ttl_s()
+    at = min(float(payload.get("at") or 0), float(payload.get("post_at") or 0))
+    if now_ms - at > ttl * 1000:
+        return f"a /merge older than {confirm.ttl_words(ttl)} — type it again; nothing written."
+    owners = set(link.ctx.owner_ids(role))
+    if uid not in owners | set(link.ctx.ids_of(connections.confirmers(link.c, role))):
+        return f"@{login} is not the owner, a co-owner or a confirmer of {role} — nothing written."
+    args = [str(a) for a in payload.get("args") or []]
+    ref = args[0] if args else ""
+    if not confirm.MERGE_REF.fullmatch(ref):
+        return f"`{ref}` is not `<repo>!<N>` or `<repo>#<N>` — nothing written."
+    state = confirm.merge_state(ref, link.c)
+    if state in ("merged", "closed"):
+        return f"{ref} is already {state} — nothing to merge; nothing written."
+    post_id = str(payload.get("post_id") or "")
+    d = paths.marks_dir() / inbox.valid_name(role)
+    for f in (sorted(d.glob("*.json")) if d.is_dir() else []):
+        try:
+            if json.loads(f.read_text(encoding="utf-8")).get("record") == post_id:
+                return f"merge {ref} is already allowed by this command."      # one command post — one mark, one event
+        except (OSError, ValueError, AttributeError):
+            continue
+    cid = secrets.token_hex(4)
+    confirm.save(role, {"id": cid, "kind": confirm.MERGE_KIND, "action": f"merge {ref}", "details": f"/merge by @{login}",
+                        "by": login, "at": at / 1000, "used": False, "mrs": [ref], "merges": [ref], "commands": [],
+                        "record": post_id, "post": post_id, "via": link.name})
+    waiting.put_event(role, f"merge {ref} allowed by @{login} with /merge — run it with `AIMOST_CONFIRM={cid}`",
+                      sender=login, kind="answer", via=link.name, thread=str(payload.get("root_id") or post_id),
+                      post=post_id, role="owner" if uid in owners else "person")
+    checked = "" if state else " (its state was not checked: no plugin answers for it)"
+    return f"merge {ref} allowed for {role}{checked} — the session merges it once, within {confirm.ttl_words(ttl)}."
+
+
+BRIDGE_COMMANDS[("merge", "")] = _merge
 BRIDGE_COMMANDS[("agent", "remind")] = _remind
 BRIDGE_COMMANDS[("agent", "reminders")] = _reminders
 BRIDGE_COMMANDS[("agent", "mode")] = _mode

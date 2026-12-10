@@ -206,3 +206,26 @@ class ChatWorld(EdgeHook):
         if save:
             confirm.save(role or self.role, row)
         return {"post": pid, "record": rid, "mark": row}
+
+    def merge_command(self, cid: str, ref: str = "web#3", args: Optional[Sequence[str]] = None,
+                      caller: Optional[str] = None, author: Optional[str] = None, age_s: float = 0,
+                      post_age_s: Optional[float] = None, bot: Optional[str] = None, secret: str = "s3",
+                      name: str = "merge", mark: Optional[dict] = None, save: bool = True) -> dict:
+        """A ``/merge`` command post the edge account writes (``author``: someone else's), signed with the owner's key
+        ``secret`` (the connection's EDGE_SECRET must be it), and the mark the bridge writes for it."""
+        from aimost import commands
+        caller = caller or self.ann
+        at = int((time.time() - age_s) * 1000)
+        payload = {"name": name, "sub": "", "args": list(args if args is not None else [ref]),
+                   "caller": {"id": caller, "username": self.chat.users[caller]["username"]}, "bot": bot or self.bot,
+                   "team_id": self.team, "channel_id": self.dm, "root_id": "", "at": at}
+        payload["sig"] = commands.sign(payload, secret)
+        created = at if post_age_s is None else int((time.time() - post_age_s) * 1000)
+        pid = self.chat.post(self.dm, author or self.edge, f"`/merge {ref}`", props={P("command"): payload}, at=created)
+        row = {"id": cid, "kind": confirm.MERGE_KIND, "action": f"merge {ref}", "details": "/merge", "by": "ann",
+               "at": time.time(), "used": False, "mrs": [ref], "merges": [ref], "commands": [], "record": pid,
+               "post": pid, "via": "t"}
+        row.update(mark or {})
+        if save:
+            confirm.save(self.role, row)
+        return {"post": pid, "mark": row, "payload": payload}

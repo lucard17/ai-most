@@ -172,6 +172,63 @@ class SpendChecksTheServer(ChatWorld, IsolatedTest):
         self.assertEqual(confirm.spend("deployer", "b1b2c3d4"), "used or older than 15 minutes")
 
 
+class MergeCommand(ChatWorld, IsolatedTest):
+    """(authority: "A /merge command post confirms that one merge") the command post is the mark's record, read again
+    from the server when the mark is spent."""
+
+    def setUp(self):
+        super().setUp()
+        self.chat_world("deployer", env="EDGE_ACCOUNT=edge\nEDGE_SECRET=s3\n")
+
+    def spend(self, cid="a1b2c3d4", merge="web#3"):
+        return confirm.spend("deployer", cid, merge=merge)
+
+    def test_the_command_post_is_the_record(self):
+        self.merge_command("a1b2c3d4")
+        self.assertIsNone(self.spend())
+        self.assertEqual(self.spend(), "used or older than 15 minutes", "once")
+        self.merge_command("b1b2c3d4", "web!3", caller=self.cathy)
+        self.assertIsNone(self.spend("b1b2c3d4"), "a confirmer's /merge; the two forms name one merge request")
+
+    def test_a_widened_mark_is_not_attested(self):
+        self.merge_command("a1b2c3d4", mark={"merges": ["web#3", "web#4"], "mrs": ["web#3", "web#4"]})
+        self.assertEqual(self.spend(merge="web#4"), "not attested", "the command post names one")
+        self.assertEqual(self.spend(), "not attested")
+        self.merge_command("b1b2c3d4", mark={"merges": ["web#4"]})
+        self.assertEqual(self.spend("b1b2c3d4", "web#4"), "not attested", "another merge request")
+        self.merge_command("c1b2c3d4", mark={"commands": ["deploy.sh prod"]})
+        self.assertEqual(self.spend("c1b2c3d4"), "not attested", "a /merge mark names no commands")
+
+    def test_a_post_by_another_author_is_not_attested(self):
+        for i, who in enumerate((self.bot, self.rogue, self.ann)):
+            self.merge_command(f"a1b2c3d{i}", author=who)
+            self.assertEqual(self.spend(f"a1b2c3d{i}"), "not attested", who)
+        self.merge_command("b1b2c3d4", mark={"record": "nopenopenopenopenopenopeno", "post": "nopenopenopenopenopenopeno"})
+        self.assertEqual(self.spend("b1b2c3d4"), "not attested", "a post that does not exist")
+
+    def test_an_old_post_is_not_attested(self):
+        self.merge_command("a1b2c3d4", age_s=1000)
+        self.assertEqual(self.spend(), "used or older than 15 minutes")
+        self.merge_command("b1b2c3d4", post_age_s=1000)
+        self.assertEqual(self.spend("b1b2c3d4"), "used or older than 15 minutes", "by the server's time")
+        with mock.patch.dict(os.environ, {"AIMOST_MERGE_TTL_S": "60"}):
+            self.merge_command("c1b2c3d4", age_s=120)
+            self.assertEqual(self.spend("c1b2c3d4"), "used or older than 15 minutes", "a shorter life by setting")
+
+    def test_what_the_post_must_say(self):
+        cases = {"a0000001": dict(secret="wrong"), "a0000002": dict(caller=self.eve), "a0000003": dict(bot=self.rogue),
+                 "a0000004": dict(name="agent"), "a0000005": dict(args=["web#4"])}
+        for cid, kw in cases.items():
+            self.merge_command(cid, **kw)
+            self.assertEqual(self.spend(cid), "not attested", kw)
+
+    def test_a_card_mark_cannot_borrow_the_command_path(self):
+        self.confirmed("a1b2c3d4", merges=["web#3"], mark={"kind": confirm.MERGE_KIND})
+        self.assertEqual(self.spend(), "not attested", "a card is not a command post")
+        self.merge_command("b1b2c3d4", mark={"kind": ""})
+        self.assertEqual(self.spend("b1b2c3d4"), "not attested", "a command post is not a card")
+
+
 class TheEdgeIsWhatTheServerSays(ChatWorld, IsolatedTest):
     """(authority) the edge account's id in ``<state>/link/<conn>.edge.json`` is a hint: the server must say that the id is
     the account named by ``EDGE_ACCOUNT`` — a session can write that file, with its own bot's id."""
