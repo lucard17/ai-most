@@ -252,13 +252,14 @@ def label_prompt(role: str, turn_id: str, prompt: object) -> Optional[str]:
 
 def raise_label(role: str, turn_id: str, events) -> None:
     """The events just handed in a Codex turn not labelled ``owner`` raise its label: ``chat`` for the owner's chat
-    message, ``peer`` for a peer's post. A turn without a label of its own stays without one (the marks decide)."""
+    message, ``peer`` for a peer's post — a reminder by its weight the same. A turn without a label of its own stays
+    without one (the marks decide)."""
     cur = turn_label(role, turn_id)
     if cur is None or cur == "owner":
         return
     es = [e for _, e in events]
     new = "peer" if any(inbox.is_peer(e) for e in es) else \
-        "chat" if any(e.get("role") == "owner" and e.get("via") and e.get("kind") == "message" for e in es) else None
+        "chat" if any(inbox.is_owner_chat(e) for e in es) else None
     if new and LABEL_RANK[new] > LABEL_RANK[cur]:
         _write_json_mark(role, ".turn", {"turn_id": turn_id, "source": new})
 
@@ -342,7 +343,8 @@ def inbox_hook(inp: dict) -> Result:
             noted.parent.mkdir(exist_ok=True)
             noted.write_text(str(total))
             return _json({"systemMessage": f"📬 {n} new in the inbox of «{name}» — /inbox (the session is in CLI mode: "
-                                           "the inbox does not wake it)"})
+                                           "the inbox wakes it only for a session's message or a reminder, when it "
+                                           "is idle)"})
         return PASS
     if codex and ev == "UserPromptSubmit" and label == "owner":
         # a turn the owner started answers the owner's prompt and leaves context beside it alone: its events are handed
@@ -779,10 +781,11 @@ PY_WRITE = re.compile(r"open\s*\(|subprocess|os\.(system|popen|remove|unlink|ren
 
 
 class PeerContext:
-    """What a read rule may need: the directory the segment runs in and the scratch check."""
+    """What a read rule may need: the directory the segment runs in, the scratch check and the raw command (the
+    assignments before a head are cut from its words)."""
 
-    def __init__(self, cwd: Optional[str], writable: Callable[[str, Optional[str]], bool]):
-        self.cwd, self.writable = cwd, writable
+    def __init__(self, cwd: Optional[str], writable: Callable[[str, Optional[str]], bool], raw: str = ""):
+        self.cwd, self.writable, self.raw = cwd, writable, raw
 
 
 # Read rules for compound commands: head → fn(args, ctx) -> None (read, passes) or a short reason (refused). Plugins add
@@ -902,9 +905,24 @@ def _python(args: List[str], ctx: PeerContext) -> Optional[str]:
     return None
 
 
+def _remind(args: List[str], ctx: PeerContext) -> Optional[str]:
+    """``aimost remind`` in a peer turn: ``list``, and ``add`` for the own role (it carries the colleague's weight);
+    removing one, ``--role``, or naming the role through ``AIMOST_ROLE`` anywhere in the command is an action."""
+    if re.search(r"\bAIMOST_ROLE\s*=", ctx.raw):
+        return "aimost remind with AIMOST_ROLE — a reminder for another role"
+    act = args[0] if args else ""
+    if act == "list":
+        return None
+    if act == "add" and not any(x == "--role" or x.startswith("--role=") for x in args):
+        return None
+    return "aimost remind add --role — a reminder for another role" if act == "add" else f"aimost remind {act}".strip()
+
+
 @read_rule("aimost")
 def _aimost(args: List[str], ctx: PeerContext) -> Optional[str]:
     sub = args[0] if args else ""
+    if sub == "remind":
+        return _remind(args[1:], ctx)
     if sub not in AIMOST_READ:
         return f"aimost {sub}"
     if sub == "inbox" and args[1:2] == ["mode"] and len([x for x in args if not x.startswith("-")]) > 3:
@@ -995,6 +1013,7 @@ def _substitutions(cmd: str) -> List[str]:
 def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     """None if every command of the chain is read-only and every redirect goes into a scratch directory; otherwise why
     not, in a few words."""
+    raw = cmd
     # A heredoc body is data, not a command: cut it out before parsing; the command itself is checked as usual.
     cmd = HEREDOC.sub(r"\3", cmd)
     # A substitution inside double quotes runs too: the shell expands "$(…)" and "`…`", while shlex keeps them as text
@@ -1081,7 +1100,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         headw, args = os.path.basename(w[0]), w[1:]
         rule = READ_RULES.get(headw)
         if rule:
-            why = rule(args, PeerContext(cwd, in_scratch))
+            why = rule(args, PeerContext(cwd, in_scratch, raw))
             if why:
                 return why
             continue

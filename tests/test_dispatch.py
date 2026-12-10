@@ -2390,3 +2390,65 @@ class BgMem(DispatchTest):
         self.assertEqual(rc, 0)
         self.assertIn("50%", out)
 
+
+
+class Reminders(DispatchTest):
+    """reminders spec: the dispatcher fires a due reminder into the inbox and wakes the role as for a session's message."""
+
+    registry, codex_bin, codex_calls = Policy.registry, Policy.codex_bin, Policy.codex_calls
+
+    def setUp(self):
+        super().setUp()
+        self.box.unread(ack=True)
+
+    def due(self, role="steward", **kw):
+        from aimost import reminders
+        return reminders.add(role, "+5m", "the window", role, now=time.time() - 600, **kw)
+
+    def test_a_due_reminder_is_written_and_wakes_the_role(self):
+        self.due()
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
+        self.once()
+        (e,) = [e for _, e in self.box.unread()]
+        self.assertEqual(e["kind"], "reminder")
+        self.assertEqual(self.n("named 'steward'"), 1)
+
+    def test_a_cli_session_is_woken_by_a_reminder_with_or_without_a_connection(self):
+        sid = self.session("hand")
+        inbox.set_mode("hand", "cli")
+        self.set_agents([{"name": "hand", "sessionId": sid, "status": "idle", "kind": "interactive"}])
+        self.due("hand", via="conn", thread="a" * 26)
+        self.due("hand")
+        self.once()
+        self.assertEqual(self.n("named 'hand'"), 1)
+        self.assertIn("hand: 2 new in inbox", self.calls())
+
+    def test_a_codex_role_is_woken_by_a_reminder(self):
+        self.registry(Policy.codex_entry(self, "steward"))
+        self.due()
+        self.once()
+        self.assertIn("resume sess-1", self.codex_calls())
+
+    def test_an_unread_reminder_is_reported_once(self):
+        r = self.due()
+        with mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:
+            self.once()
+            told = lambda: [c for c in dm.call_args_list if "has not read its reminder" in c[0][0]]
+            self.assertEqual(told(), [], "not before AIMOST_REMIND_ALERT_S")
+            self.once(AIMOST_REMIND_ALERT_S="0")
+            (call,) = told()
+            self.assertIn("steward", call[0][0])
+            self.assertIn("the window", call[0][0])
+            self.once(AIMOST_REMIND_ALERT_S="0")
+            self.assertEqual(len(told()), 1, "once per firing")
+        (rec,) = [x for x in trace.read_all() if x["code"] == "reminder-unread"]
+        self.assertEqual((rec["role"], rec["data"]["id"]), ("steward", r["id"]))
+        self.assertNotIn("the window", json.dumps(trace.read_all()))
+
+    def test_a_read_reminder_is_not_reported(self):
+        self.due()
+        with mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:
+            self.once()
+            self.box.unread(ack=True)
+            self.once(AIMOST_REMIND_ALERT_S="0")
+            self.assertFalse([c for c in dm.call_args_list if "reminder" in c[0][0]])

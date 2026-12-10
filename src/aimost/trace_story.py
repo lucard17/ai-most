@@ -20,8 +20,8 @@ from . import inbox, paths, trace
 
 ID_RE = re.compile(r"^[a-z0-9]{20,32}$")
 FRESH_S = 10                      # an event younger than this has not met a dispatcher pass yet
-RANK = {"routed": 0, "not-routed": 0, "excluded-role": 0, "held": 1, "event-written": 2, "released": 3, "peer-deferred": 4,
-        "wake-skipped": 5, "wake-sent": 5, "wake-verdict": 6, "read": 7}
+RANK = {"routed": 0, "not-routed": 0, "excluded-role": 0, "held": 1, "event-written": 2, "reminder-fired": 2, "released": 3, "peer-deferred": 4,
+        "wake-skipped": 5, "wake-sent": 5, "wake-verdict": 6, "reminder-unread": 6, "read": 7}
 
 SKIP_WORDS = {
     "busy": "the session is busy in a turn, the dispatcher waits for it",
@@ -191,6 +191,11 @@ def detail(r: dict) -> str:
         return f"{d.get('result') or ''} after {d.get('seconds')} s" if d.get("seconds") is not None else str(d.get("result") or "")
     if code == "peer-deferred":
         return f"lines {_range(r)}: {r.get('why') or ''}"
+    if code == "reminder-fired":
+        late = d.get("late_min") or 0
+        return f"reminder {d.get('id') or '?'}, line {r.get('line')}" + (f", {late} min late" if late else "")
+    if code == "reminder-unread":
+        return f"reminder {d.get('id') or '?'}, line {r.get('line')}: unread, the owner was told"
     return str(r.get("why") or "")
 
 

@@ -33,7 +33,9 @@ A session is woken at most once per AIMOST_WAKE_MIN_S (120 s) unless it has read
 inbox lines that arrived since the last wake —
 except a closed session of a harness that reports its end, with unread events, that was last woken by a message (it ended
 meanwhile): it is resumed, a repeated resume at most every AIMOST_RESUME_RETRY_S (900 s); a fire-and-forget role is
-re-fired only per batch of new events. A session in CLI mode is woken only for an unread local peer message and only when it is live and idle (never launched). A wake that failed to launch is retried on
+re-fired only per batch of new events. A session in CLI mode is woken only for an unread local peer message or a reminder
+and only when it is live and idle (never launched). Due reminders (``reminders``) are put into their inboxes at the start
+of each pass; one unread AIMOST_REMIND_ALERT_S (600 s) after it was written is told to the owner, once per firing. A wake that failed to launch is retried on
 the next pass; a launched wake is never retried by itself — the log says whether the inbox cursor moved within
 AIMOST_WAKE_VERIFY_S (300 s); a resume of a liveness adapter is also asked once, on the first pass AIMOST_WAKE_SETTLE_S
 (60 s) after it: ``none`` with the cursor not moved is a role that could not start, reported at once (``_gone``). The same kind failing AIMOST_WAKE_ALERT_N (5) times in a row per role is a defect, not bad
@@ -819,6 +821,7 @@ def _pass_once() -> None:
         return
     _reap()
     _alerted_in_pass.clear()
+    _reminders()
     rows = _session_list()
     from . import services
     if rows is None:
@@ -851,6 +854,23 @@ def _pass_once() -> None:
                                               "unreadable": unreadable})
         except Exception as e:   # one role's failure must not stop the pass for the others
             _role_bug(box, n, e)
+
+
+def _reminders() -> None:
+    """Fire the due reminders (their inboxes are then handled by this pass as any), and tell the owner of the unread."""
+    from . import reminders
+    try:
+        for f in reminders.fire_due():
+            log(f"reminder {f['role']} {f['id']} fired" + (f", {int(f['late_s'] // 60)} min late" if f["late_s"] >= 60 else ""))
+    except Exception as e:
+        log(f"reminders: firing failed — {type(e).__name__}: {e}")
+    try:
+        for role, f in reminders.unread_reports():
+            log(f"reminder {role} {f.get('id')}: unread, telling the owner")
+            trace.record("reminder-unread", src="dispatch", role=role, line=f.get("line"), data={"id": f.get("id")})
+            _alert_owner(role, inbox.Inbox(role), reminders.unread_text(role, f))
+    except Exception as e:
+        log(f"reminders: the unread check failed — {type(e).__name__}: {e}")
 
 
 def _session_list() -> Optional[list]:
@@ -967,9 +987,9 @@ def _hourly(p: Path) -> bool:
 
 def _peer_lines(box: inbox.Inbox) -> List[int]:
     """Line numbers of the unread local peer events: kind ``message`` (or none), no ``via`` (put on this machine by
-    another session — a chat event carries the connection), not held."""
-    return [i for i, e in box._visible()
-            if e.get("kind", "message") == "message" and not e.get("via") and not e.get("held")]
+    another session — a chat event carries the connection), not held; and every ``reminder``, with or without ``via``."""
+    return [i for i, e in box._visible() if not e.get("held") and (
+        e.get("kind") == "reminder" or (e.get("kind", "message") == "message" and not e.get("via")))]
 
 
 def _floor(box: inbox.Inbox, last: int, now: int) -> bool:

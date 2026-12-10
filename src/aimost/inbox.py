@@ -14,7 +14,8 @@ session. Storage, all under ``paths.inbox_dir()`` (mode 0700, the trust boundary
 
 An event: ``{"at", "from", "kind", "text"}`` plus optional ``thread``, ``channel``, ``via`` (connection), ``role``
 (sender role: owner / peer / person), ``post`` (chat post id), ``held`` (put outside the hours by a non-owner — waits
-for the opening). Specs: delivery, authority, bot-hours.
+for the opening). A ``reminder`` event (reminders spec) also has ``reminder`` (its id), ``fire`` (the firing) and, set in a
+peer's turn, ``peers``; its ``role`` is its weight, with or without ``via``. Specs: delivery, authority, bot-hours, reminders.
 """
 
 from __future__ import annotations
@@ -62,8 +63,17 @@ def role_name(title: Optional[str]) -> Optional[str]:
 
 
 def is_peer(e: Event) -> bool:
-    """A chat post from someone who is not the owner (the peer guard's trigger)."""
+    """A chat post from someone who is not the owner (the peer guard's trigger), or a reminder set in a peer's turn."""
+    if e.get("kind") == "reminder":
+        return e.get("role") == "peer"
     return e.get("role") in ("peer", "person") and bool(e.get("via"))
+
+
+def is_owner_chat(e: Event) -> bool:
+    """The owner's chat message — or a reminder the owner set from the chat: the turn is "from chat"."""
+    if e.get("kind") == "reminder":
+        return e.get("role") == "owner"
+    return e.get("role") == "owner" and bool(e.get("via")) and e.get("kind") == "message"
 
 
 def now_iso() -> str:
@@ -150,7 +160,8 @@ class Inbox:
 
     # ── writing ────────────────────────────────────────────────────────────────────────────────────────────────────
     def put(self, text: str, *, sender: str = "", kind: str = "message", via: str = "", role: str = "",
-            channel: str = "", thread: str = "", post: str = "", held: bool = False, declined: bool = False) -> Event:
+            channel: str = "", thread: str = "", post: str = "", held: bool = False, declined: bool = False,
+            extra: Optional[Event] = None) -> Event:
         if not text:
             raise InboxError("empty text")
         e: Event = {"at": now_iso(), "from": sender, "kind": kind or "message", "text": text}
@@ -161,6 +172,8 @@ class Inbox:
             e["held"] = True
         if declined:
             e["declined"] = True        # an ``answer`` of the owner's "🚫 Decline": no option, the question is closed
+        for k, v in (extra or {}).items():
+            e.setdefault(k, v)
         with self._locked():
             with open(self._f(".jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
@@ -184,7 +197,7 @@ class Inbox:
         try:
             trace.record("event-written", src="inbox", role=self.name, conn=e.get("via"), post=e.get("post"),
                          thread=e.get("thread"), channel=e.get("channel"), from_=e.get("from"), sender=e.get("role"),
-                         line=line, preview=e.get("text"), data={"held": True} if e.get("held") else None)
+                         line=line, preview=None if e.get("kind") == "reminder" else e.get("text"), data={"held": True} if e.get("held") else None)
         except Exception:
             pass
 
@@ -332,7 +345,7 @@ def write_turn_marks(role: str, acked: List[Event]) -> None:
     <role>.owner-at    "<epoch> <via> <thread>" — the owner's latest chat word handed out (a message, an answer, a reaction):
                        where an unlabelled session asks the owner (``ask_place``)."""
     owner = [e for e in acked if e.get("role") == "owner" and e.get("via")]
-    peers = sorted({str(e.get("from") or "") for e in acked if is_peer(e)})
+    peers = sorted({str(e.get("peers") or e.get("from") or "") for e in acked if is_peer(e)})
     md = None
 
     def mark(suffix: str, content: str) -> None:
@@ -340,7 +353,7 @@ def write_turn_marks(role: str, acked: List[Event]) -> None:
         md = md or paths.private_dir(paths.marks_dir())
         (md / f"{role}{suffix}").write_text(content + "\n")
 
-    if any(e.get("kind") == "message" for e in owner):
+    if any(is_owner_chat(e) for e in acked):
         mark(".chat", str(int(time.time())))
     if any(e.get("kind") == "message" or (e.get("kind") == "answer" and FREE_TEXT_MARK in str(e.get("text") or ""))
            for e in owner):

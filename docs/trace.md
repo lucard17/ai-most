@@ -63,6 +63,8 @@ For a role in mode `cli` the `not woken` sentence names the mode's source and th
 | `wake-skipped` | the dispatcher | No wake was made, once per role and unread batch; the reason is `mode-cli` (with the mode's source; no local peer message is unread), `cli-no-live` (a `cli` session with a peer's message and no live session), `busy`, `waiting`, `served`, `relaunch-off`, `relaunch-warn`, `nobody`, `adapter-error`, `silent`, `ambiguous` (two live sessions carry the role's name) or `unknown-fields`. |
 | `wake-verdict` | the dispatcher | The check after a wake: `read`, `not-read` or `gone` (a resume whose session was not live a settle time later) with the seconds; a `not-read` of a message wake carries the hint of the adapter that sent it (the `claude` adapter's is `crossSessionInbound`). |
 | `peer-deferred` | a hook | A peer's post was kept out of the owner's turn; it waits for a turn of its own. |
+| `reminder-fired` | the dispatcher | A due reminder became an event: the id, the inbox line and how many minutes late; never its text (`docs/reminders.md`). |
+| `reminder-unread` | the dispatcher | A reminder's event was still unread `AIMOST_REMIND_ALERT_S` after it was written, and the owner was told; never its text. |
 
 Posts nobody could have expected to reach a role (talk between people, a bot's post that does not mention the role) leave no record.
 The dispatcher's two-minute wake floor writes nothing: every five-second pass would.

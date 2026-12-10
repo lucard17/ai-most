@@ -25,7 +25,7 @@ import json
 import shlex
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, Union
 
 from . import heartbeat
 from .names import P
@@ -66,8 +66,12 @@ class Command:
     args: str = ""                        # shown in help, e.g. "<role> \"<text>\""
     who: Tuple[str, ...] = ("owner",)
     handler: Optional[Callable[[Call], str]] = None   # edge kind only
-    role_arg: Optional[int] = None        # index in args of the role whose bot is the target
+    role_arg: Union[int, Callable[[List[str]], Optional[int]], None] = None   # index in args of the role whose bot
+    #                                       is the target, or a function of the args giving it (``remind rm <role>``)
     min_args: int = 0
+
+    def role_index(self, args: List[str]) -> Optional[int]:
+        return self.role_arg(args) if callable(self.role_arg) else self.role_arg
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -221,12 +225,13 @@ def run(edge: "Edge", name: str, form: Dict[str, str]) -> str:
             return prefix + help_text(name, role)
         cmd, args = subs[sub], words[1:]
     bot = None
-    if len(args) < max(cmd.min_args, 0 if cmd.role_arg is None else cmd.role_arg + 1):
+    ri = cmd.role_index(args)
+    if len(args) < max(cmd.min_args, 0 if ri is None else ri + 1):
         return "Usage: `" + " ".join(x for x in (f"/{name}", cmd.sub, cmd.args) if x) + "`"
-    if cmd.role_arg is not None:
-        bot = find_bot(edge, args[cmd.role_arg], caller["id"])
+    if ri is not None:
+        bot = find_bot(edge, args[ri], caller["id"])
         if bot is None:
-            return f"No bot for role `{args[cmd.role_arg]}`."
+            return f"No bot for role `{args[ri]}`."
     if caller.get("is_bot"):
         role = "peer"
     elif bot is None and {"owner", "person"} <= set(cmd.who):

@@ -203,6 +203,18 @@ class PeerGuard(ChatWorld, HookTest):
                   "awk 'BEGIN{system(\"rm x\")}'", "git config user.name x", "git branch -D main"]:
             self.assertDenied(c)
 
+    def test_a_reminder_for_its_own_role_passes(self):
+        """authority spec: a peer turn may list reminders and set one for its own role, nothing more."""
+        self.peer_post()
+        for c in ['aimost remind add 15:00 "answer the release thread"', "aimost remind list", "aimost remind list flags",
+                  'aimost remind add --via it --thread abcdefghij0123456789abcdef 15:00 "answer there"']:
+            self.assertPasses(c)
+        for c in ["aimost remind rm a1b2c3", 'aimost remind add --role other 15:00 x', "aimost remind add --role=other 15:00 x",
+                  "AIMOST_ROLE=other aimost remind add 15:00 x", "env AIMOST_ROLE=other aimost remind add 15:00 x",
+                  "AIMOST_ROLE=other aimost remind list", "aimost remind", "aimost remind edit a1b2c3",
+                  "export AIMOST_ROLE=other; aimost remind add 15:00 x"]:
+            self.assertDenied(c)
+
     def test_a_refused_chain_names_the_command_and_the_reply_that_passes(self):
         self.peer_post()
         r = self.bash('aimost post --thread t "answer"; mytool sync')

@@ -585,11 +585,14 @@ class Link:
             self.reply(p, f"`/{name} {sub}` is not a bridge or session command here.", who)
             return
         role = who
-        if cmd.role_arg is not None:
-            if len(args) <= cmd.role_arg:
+        ri = cmd.role_index(args)
+        if ri is not None:
+            if len(args) <= ri:
                 self.reply(p, f"`/{name} {sub}`: which role?", who)
                 return
-            role = args[cmd.role_arg]
+            role = args[ri]
+            if role == self.handle.get(who):
+                role = who                               # the bot named by its username (a co-owner's way to it)
             if connections.bot_role(self.c, role) != who and role != who:
                 self.reply(p, f"@{self.handle[who]} is not the bot of role {role}.", who)
                 return
@@ -601,7 +604,7 @@ class Link:
             log(f"[{self.name}] /{name} {sub} by @{caller.get('username')} ({crole}) — refused")
             return
         if cmd.kind == "session":
-            rest = [a for i, a in enumerate(args) if i != cmd.role_arg]
+            rest = [a for i, a in enumerate(args) if i != ri]
             text = f"/{name} {sub} " + " ".join(rest)
             self.put(role, text.strip(), sender=caller.get("username") or "", kind="command", role=crole,
                      channel="dm", thread=payload.get("root_id") or p["id"], post=p["id"])
@@ -1009,6 +1012,45 @@ def _hours(link: "Link", role: str, payload: dict, caller_role: str) -> str:
     return "`/agent hours [<role> [on | off [6h|90m|until HH:MM]]]`."
 
 
+def _remind(link: "Link", role: str, payload: dict, caller_role: str) -> str:
+    """``/agent remind <role> <when> <text>`` and ``/agent remind rm <role> <id>`` (reminders spec): the owner and the
+    role's co-owners only; the reminder weighs as their chat post."""
+    from . import reminders
+    if caller_role != "owner":
+        return "`/agent remind` — only the owner and the role's co-owners set reminders."
+    args = [a for a in (payload.get("args") or []) if a]
+    if args[:1] == ["rm"]:
+        rid = args[2] if len(args) > 2 else ""
+        return f"{role}: reminder {rid} removed" if rid and reminders.remove(role, rid) \
+            else f"{role} has no reminder {rid or '(which id?)'}"
+    when, text = reminders.split_when(args[1:])
+    caller = payload.get("caller") or {}
+    try:
+        r = reminders.add(role, when, text, str(caller.get("username") or caller.get("id") or "owner"), weight="owner",
+                          via=str(getattr(link, "name", "") or ""), thread=str(payload.get("root_id") or ""))
+    except (reminders.RemindError, inbox.InboxError) as e:
+        return f"Not set: {e}."
+    return f"{role}: reminder {r['id']}, next {reminders.fmt(r['next'])}"
+
+
+def _reminders(link: "Link", role: str, payload: dict, caller_role: str) -> str:
+    """``/agent reminders [<role>]`` — a role's reminders; without a role, those of every role of the bridge the caller
+    owns or co-owns."""
+    from . import reminders
+    args = [a for a in (payload.get("args") or []) if a]
+    uid = str((payload.get("caller") or {}).get("id") or "")
+    if args:
+        targets = [role] if caller_role == "owner" else []
+    else:
+        targets = [w for w in sorted(set(link.bots) - {link.relay}) if link.role(uid, w) == "owner"]
+    if not targets:
+        return "`/agent reminders` — only the owner and the role's co-owners see reminders."
+    out = [f"{w}  {reminders.line_of(r)}" for w in targets for r in reminders.items(w)]
+    return "\n".join(out) if out else f"no reminders for {', '.join(targets)}"
+
+
+BRIDGE_COMMANDS[("agent", "remind")] = _remind
+BRIDGE_COMMANDS[("agent", "reminders")] = _reminders
 BRIDGE_COMMANDS[("agent", "mode")] = _mode
 BRIDGE_COMMANDS[("agent", "mute")] = _subscribe("mute")
 BRIDGE_COMMANDS[("agent", "follow")] = _subscribe("follow")

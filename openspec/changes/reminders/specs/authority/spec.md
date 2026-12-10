@@ -7,4 +7,4 @@ It MUST refuse `aimost remind rm`, `aimost remind add` with `--role`, and any `a
 #### Scenario: a session promises a colleague to come back
 - **WHEN** in a turn a colleague's post started, the session runs `aimost remind add 15:00 "answer the release thread"`
 - **THEN** it goes through, and `aimost remind rm <id>` and `AIMOST_ROLE=other aimost remind add 15:00 x` in the same turn are refused
-Test: NEW — `tests/test_hooks.py` (PeerGuard.test_a_reminder_for_its_own_role_passes)
+Test: `tests/test_hooks.py` (PeerGuard.test_a_reminder_for_its_own_role_passes)

@@ -70,7 +70,8 @@ class Registry(Base):
         self.assertEqual(got, {("unfollow", ""): "edge", ("bot-token", ""): "edge", ("agent", "status"): "edge",
                                ("agent", "who"): "edge", ("agent", "waiting"): "bridge", ("agent", "mute"): "bridge",
                                ("agent", "follow"): "bridge", ("agent", "mode"): "bridge", ("agent", "hours"): "bridge",
-                               ("agent", "ask"): "session", ("agent", "card"): "edge", ("bot", "add"): "edge", ("bot", "prefix"): "edge",
+                               ("agent", "ask"): "session", ("agent", "card"): "edge",
+                               ("agent", "remind"): "bridge", ("agent", "reminders"): "bridge", ("bot", "add"): "edge", ("bot", "prefix"): "edge",
                                ("user", "invite"): "edge", ("post", "delete"): "edge"})
 
     def test_help_lists_only_what_the_caller_may_use(self):
@@ -471,6 +472,58 @@ class Mode(IsolatedTest):
             f"def sessions():\n    return {self.BG!r}\n"))
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertEqual(r.stderr.strip(), out)
+
+
+class Remind(Base):
+    """reminders spec, "Reminders from the chat": the edge lets the owner and a person (a co-owner is a person to the
+    edge) through, the bridge keeps it for the owner and the role's co-owners only."""
+
+    def link(self):
+        return types.SimpleNamespace(name="it", c={"NAME": "it"}, bots={"deployer": "t", "rly": "t"}, relay="rly",
+                                     role=lambda uid, who=None: "owner" if uid in ("UO", "UC") else "person")
+
+    def run_bridge(self, sub, args, caller=("UO", "owner"), crole="owner", root=""):
+        return linkmod.BRIDGE_COMMANDS[("agent", sub)](self.link(), "deployer", {
+            "args": args, "caller": {"id": caller[0], "username": caller[1]}, "root_id": root}, crole)
+
+    def test_the_edge_sends_it_to_the_roles_bot(self):
+        self.beat("BD", age_s=5)
+        self.assertEqual(self.run_cmd("agent", "UO", "remind deployer 08:40 window list"), "Sent to @owner-deployer.")
+        cmd = self.mm.posts["new1"]["props"]["aimost_command"]
+        self.assertEqual((cmd["sub"], cmd["args"], cmd["bot"]), ("remind", ["deployer", "08:40", "window", "list"], "BD"))
+        self.assertEqual(self.run_cmd("agent", "UO", "remind rm deployer a1b2c3"), "Sent to @owner-deployer.")
+        self.assertEqual(self.run_cmd("agent", "UC", "remind owner-deployer 08:40 x"), "Sent to @owner-deployer.",
+                         "a co-owner is a person to the edge; the bridge decides")
+        self.assertEqual(self.run_cmd("agent", "UO", "reminders deployer"), "Sent to @owner-deployer.")
+        self.assertIn("not open to you", self.run_cmd("agent", "BX", "remind owner-deployer 08:40 x"))
+        self.assertEqual(self.run_cmd("agent", "UO", "remind deployer"), "Usage: `/agent remind <role> <when> <text> | rm <role> <id>`")
+
+    def test_the_owner_sets_and_lists(self):
+        from aimost import reminders
+        out = self.run_bridge("remind", ["deployer", "08:40", "window", "list"])
+        self.assertIn("next", out)
+        (r,) = reminders.items("deployer")
+        self.assertEqual((r["text"], r["setter"], r["weight"]), ("window list", "owner", "owner"))
+        listing = self.run_bridge("reminders", ["deployer"])
+        self.assertIn(r["id"], listing)
+        self.assertIn("window list", listing)
+        self.assertIn("deployer", self.run_bridge("reminders", []), "without a role: every role of the bridge")
+        self.assertIn("removed", self.run_bridge("remind", ["rm", "deployer", r["id"]]))
+        self.assertEqual(reminders.items("deployer"), [])
+        self.assertIn("HH:MM", self.run_bridge("remind", ["deployer", "tomorrow", "x"]))
+
+    def test_a_co_owner_sets_one_in_a_thread(self):
+        from aimost import reminders
+        self.run_bridge("remind", ["deployer", "*/30 10-19 * * 1-5", "check"], caller=("UC", "colleague"), root="r" * 26)
+        (r,) = reminders.items("deployer")
+        self.assertEqual((r["setter"], r["weight"], r["via"], r["thread"]), ("colleague", "owner", "it", "r" * 26))
+
+    def test_anyone_else_is_refused(self):
+        from aimost import reminders
+        for crole in ("person", "peer"):
+            self.assertIn("only the owner", self.run_bridge("remind", ["deployer", "08:40", "x"], crole=crole))
+            self.assertIn("only the owner", self.run_bridge("reminders", ["deployer"], crole=crole))
+        self.assertEqual(reminders.items("deployer"), [])
 
 
 class Register(Base):
