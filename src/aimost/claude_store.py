@@ -13,6 +13,7 @@ read as a stream (one line in memory), a tail is a seek, a cache keeps the offse
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -48,54 +49,35 @@ def last_active(sid: str) -> Optional[int]:
 
 
 # ── the titles ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-def latest_title(p: Path, tail_bytes: Optional[int] = None) -> Optional[str]:
-    """The last custom title recorded in a transcript (a rename appends a new record): the tail first; when the tail
-    holds none, a line search for the title records only (``grep``, else a streaming scan) — memory stays at one line."""
-    def last(lines) -> Optional[str]:
-        title = None
-        for line in lines:
-            if '"custom-title"' not in line:
-                continue
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(rec, dict) and rec.get("type") == "custom-title" and rec.get("customTitle"):
-                title = rec["customTitle"]
-        return title
-    try:
-        t = last(tail_lines(p, tail_bytes))
-        if t:
-            return t
-        try:
-            with subprocess.Popen(["grep", "-aF", '"custom-title"', str(p)], stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, errors="replace") as g:
-                t = last(g.stdout)
-            return t
-        except FileNotFoundError:
-            pass
-        with open(p, encoding="utf-8", errors="replace") as f:
-            return last(f)
-    except OSError:
-        return None
-
-
-# The index of titles: per transcript ``[size, mtime, offset read, latest title]``. A lookup lists the transcripts (a
-# stat each) and reads only the bytes appended since the offset — the tree (gigabytes) is read once, not per lookup.
-# It is kept in memory and in a file next to the bridge's state, so a short-lived process starts from it too.
+# The index of titles: per transcript ``[size, mtime, offset read, latest title, inode]``. A lookup lists the
+# transcripts (a stat each) and reads only the bytes appended since the offset — the tree (gigabytes) is read once, not
+# per lookup. It is kept in memory and in a file per Claude Code root next to the bridge's state, so a short-lived
+# process starts from it too.
 _index: dict = {"root": None, "files": {}, "saved": 0.0}
 _index_lock = threading.Lock()
+_STALE_TMP_S = 3600   # a temporary index file this old was left by a killed process
 
 
 def index_file() -> Path:
-    """Where the index of titles is kept: ``AIMOST_TITLE_INDEX``, else ``title-index.json`` in the state directory."""
-    return Path(os.environ.get("AIMOST_TITLE_INDEX") or paths.state_dir() / "title-index.json")
+    """Where the index of the current root is kept: ``title-index-<hash of the root>.json`` in
+    ``AIMOST_TITLE_INDEX_DIR``, else in the state directory — each root its own file, so processes of two roots
+    (``CLAUDE_CONFIG_DIR``) do not overwrite each other's index."""
+    base = str(root() / "projects")
+    d = Path(os.environ.get("AIMOST_TITLE_INDEX_DIR") or paths.state_dir())
+    return d / f"title-index-{hashlib.sha256(base.encode()).hexdigest()[:12]}.json"
 
 
 def forget() -> None:
     """Drop the index held in memory (the file stays): the next lookup starts from the file, as a new process does."""
     with _index_lock:
         _index.update(root=None, files={}, saved=0.0)
+
+
+def _entry_ok(v: object) -> bool:
+    def whole(x: object) -> bool:
+        return isinstance(x, int) and not isinstance(x, bool) and x >= 0
+    return (isinstance(v, list) and len(v) == 5 and whole(v[0]) and whole(v[2]) and whole(v[4])
+            and isinstance(v[1], (int, float)) and not isinstance(v[1], bool) and (v[3] is None or isinstance(v[3], str)))
 
 
 def _load(base: str) -> None:
@@ -105,8 +87,7 @@ def _load(base: str) -> None:
         f = index_file()
         d = json.loads(f.read_text())
         if isinstance(d, dict) and d.get("root") == base and isinstance(d.get("files"), dict):
-            files = {k: v for k, v in d["files"].items() if isinstance(v, list) and len(v) == 4
-                     and all(isinstance(x, (int, float)) for x in v[:3]) and (v[3] is None or isinstance(v[3], str))}
+            files = {k: v for k, v in d["files"].items() if _entry_ok(v)}   # a bad entry is read again, not trusted
             saved = f.stat().st_mtime
     except (OSError, ValueError, TypeError):
         pass
@@ -126,13 +107,21 @@ def _save() -> None:
             tmp.unlink()
         except OSError:
             pass
+        return
+    for stale in f.parent.glob(f"{f.name}.*.tmp"):   # a process killed between write and replace left it
+        try:
+            if time.time() - stale.stat().st_mtime > _STALE_TMP_S:
+                stale.unlink()
+        except OSError:
+            pass
 
 
 def titles() -> dict:
-    """Every transcript's latest custom title: ``{path: [size, mtime, offset read, title or None]}``, brought up to date
-    by reading only what was appended to each transcript since the last read; a transcript that got shorter is read
-    again from its start, a removed one leaves. The file is rewritten when a title or the set of transcripts changed,
-    else at most every ``AIMOST_TITLE_INDEX_SAVE_S`` seconds (60)."""
+    """Every transcript's latest custom title: ``{path: [size, mtime, offset read, title or None, inode]}``, brought up
+    to date by reading only what was appended to each transcript since the last read; a transcript that got shorter or
+    was replaced (another inode) is read again from its start, a removed one leaves, one that cannot be read is skipped
+    for this lookup. The file is rewritten when a title or the set of transcripts changed, else at most every
+    ``AIMOST_TITLE_INDEX_SAVE_S`` seconds (60)."""
     base = root() / "projects"
     with _index_lock:
         if _index["root"] != str(base):
@@ -147,19 +136,21 @@ def titles() -> dict:
             except OSError:
                 continue
             e = old.get(k)
-            if e is None or st.st_size < e[2]:
-                e, changed = [0, 0.0, 0, None], True
+            if e is None or st.st_size < e[2] or st.st_ino != e[4]:
+                e, changed = [0, 0.0, 0, None, st.st_ino], True
             if st.st_size > e[2]:
                 try:
                     got, off = title_since(k, e[2])
-                except OSError:
+                except Exception:   # one transcript that cannot be read must not fail every lookup of every role
+                    if k in old:
+                        files[k] = old[k]
                     continue
                 if got and got != e[3]:
                     changed = True
                 moved = moved or off != e[2]
-                e = [st.st_size, st.st_mtime, off, got or e[3]]
+                e = [st.st_size, st.st_mtime, off, got or e[3], st.st_ino]
             else:
-                e = [st.st_size, st.st_mtime, e[2], e[3]]
+                e = [st.st_size, st.st_mtime, e[2], e[3], st.st_ino]
             files[k] = e
         changed = changed or len(files) != len(old) or any(k not in files for k in old)
         _index["files"] = files
@@ -196,7 +187,8 @@ def title_since(path: str, off: int) -> Tuple[Optional[str], int]:
                 rec = json.loads(line)
             except ValueError:
                 continue
-            if rec.get("type") == "custom-title" and rec.get("customTitle"):
+            if isinstance(rec, dict) and rec.get("type") == "custom-title" and isinstance(rec.get("customTitle"), str) \
+                    and rec["customTitle"]:
                 title = rec["customTitle"]
     return title, off
 

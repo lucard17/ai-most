@@ -70,7 +70,7 @@ class Reads:
             yield self
 
 
-class TitleIndex(SessionTest):
+class Indexed(SessionTest):
     def setUp(self):
         super().setUp()
         claude_store.forget()
@@ -79,6 +79,8 @@ class TitleIndex(SessionTest):
         for i in range(5):
             self.session(f"r{i}", cwd=f"/w/r{i}", sid=f"S{i}")
 
+
+class TitleIndex(Indexed):
     def test_lookups_of_many_roles_read_each_transcript_at_most_once(self):
         with Reads(self.base).watch() as reads:
             for i in range(5):
@@ -138,6 +140,72 @@ class TitleIndex(SessionTest):
         claude_store.forget()
         claude_store.index_file().write_text("{not json")
         self.assertEqual(claude_store.newest_titled("r4"), self.transcript("S4"))
+
+
+class Robust(Indexed):
+    """What the index must survive: a strange line, a strange index file, another Claude Code root, a replaced file."""
+
+    def test_a_json_line_that_is_not_an_object_does_not_break_lookups(self):
+        with open(self.transcript("S2"), "a") as f:
+            f.write('["custom-title"]\n' + rec("after"))
+        self.assertEqual(claude_store.newest_titled("r1"), self.transcript("S1"))
+        self.assertEqual(claude_store.newest_titled("after"), self.transcript("S2"))
+        self.assertEqual(claude_store.newest_titled("r3"), self.transcript("S3"), "a second lookup too")
+
+    def test_a_file_that_cannot_be_read_is_skipped_not_the_lookup(self):
+        real = claude_store.title_since
+
+        def boom(path, off):
+            if path.endswith("S2.jsonl"):
+                raise RuntimeError("unreadable")
+            return real(path, off)
+        with mock.patch.object(claude_store, "title_since", boom):
+            self.assertEqual(claude_store.newest_titled("r1"), self.transcript("S1"))
+        self.assertEqual(claude_store.newest_titled("r2"), self.transcript("S2"), "read once it can be")
+
+    def test_an_index_entry_of_wrong_types_is_dropped(self):
+        claude_store.newest_titled("r0")
+        claude_store.forget()
+        f = claude_store.index_file()
+        d = json.loads(f.read_text())
+        k = str(self.transcript("S1"))
+        d["files"][k] = [d["files"][k][0], d["files"][k][1], 1.0] + d["files"][k][3:]
+        k3 = str(self.transcript("S3"))
+        d["files"][k3] = [True] + d["files"][k3][1:]
+        f.write_text(json.dumps(d))
+        self.assertEqual(claude_store.newest_titled("r1"), self.transcript("S1"))
+        self.assertEqual(claude_store.newest_titled("r3"), self.transcript("S3"))
+
+    def test_each_claude_root_keeps_its_own_index(self):
+        claude_store.newest_titled("r0")
+        other = self.tmp / "other-claude"
+        (other / "projects" / "q").mkdir(parents=True)
+        (other / "projects" / "q" / "O1.jsonl").write_text(rec("o"))
+        os.environ["CLAUDE_CONFIG_DIR"] = str(other)
+        self.assertEqual(claude_store.newest_titled("o"), other / "projects" / "q" / "O1.jsonl")
+        del os.environ["CLAUDE_CONFIG_DIR"]
+        claude_store.forget()
+        with Reads(self.base).watch() as reads:
+            self.assertEqual(claude_store.newest_titled("r4"), self.transcript("S4"))
+        self.assertEqual(dict(reads.n), {}, "the other root's lookup did not wipe this root's index")
+
+    def test_a_replaced_transcript_is_read_from_its_start(self):
+        claude_store.newest_titled("r0")
+        p = self.transcript("S1")
+        tmp = p.with_name("new.tmp")
+        tmp.write_text(rec("fresh") + rec("x" * 400))      # longer than the old file: the size alone cannot tell
+        os.replace(tmp, p)
+        self.assertEqual(claude_store.newest_titled("x" * 400), p)
+        self.assertIsNone(claude_store.newest_titled("r1"))
+
+    def test_a_stale_temporary_index_file_is_removed(self):
+        claude_store.newest_titled("r0")
+        stale = claude_store.index_file().with_name(claude_store.index_file().name + ".999999.tmp")
+        stale.write_text("{}")
+        os.utime(stale, (1, 1))
+        self.session("r9", sid="S9")                       # a new transcript: the index is saved
+        claude_store.newest_titled("r9")
+        self.assertFalse(stale.exists())
 
 
 class DispatcherPass(SessionTest):
