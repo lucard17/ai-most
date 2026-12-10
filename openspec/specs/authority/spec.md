@@ -411,3 +411,73 @@ Test: `tests/test_hooks.py` (CodexPatchGuard.test_move_out_of_scratch_refused) �
 - **WHEN** in a peer turn `apply_patch` arrives with an input the reader cannot parse
 - **THEN** refused: no path known, no write allowed
 Test: `tests/test_hooks.py` (CodexPatchGuard.test_unreadable_patch_refused) — NEW
+
+### Requirement: A refusal of the peer guard names what was refused and what passes
+When the peer guard refuses a shell command in a peer-started turn, the reason SHALL name the command of the chain that is not on the read-only list.
+The reason SHALL also say that the other commands of the chain that only read — a reply in the thread with `aimost post` among them — pass when they are run as a command of their own.
+The rest of the reason stays: the *[peer mark](../../../docs/glossary.md#peer-mark)*'s senders and the way to an action through a confirmation.
+
+#### Scenario: a reply chained with a command that is not read-only
+- **WHEN** in a peer turn the session runs `aimost post --thread t "answer"; mytool sync`
+- **THEN** refused; the reason names `mytool` and says that `aimost post` passes on its own, and the same `aimost post` run alone goes through
+Test: `tests/test_hooks.py` (PeerGuard.test_a_refused_chain_names_the_command_and_the_reply_that_passes)
+
+### Requirement: A card to the owner is refused where the terminal is the place to ask
+Where the ask guard lets the terminal question dialog through, a shell command `aimost post … --ask` addressed to the *[owner](../../../docs/glossary.md#owner)* SHALL be refused: the question *[card](../../../docs/glossary.md#card)* would go to chat.
+That is a session whose label is `cli`, and a session in `auto` with a *[bot](../../../docs/glossary.md#bot)* when the *owner* typed into it after their latest chat word.
+The refusal SHALL say that the session asks in the terminal with the question dialog and ends the turn, and that `/session-config mode chat` sends questions to chat.
+
+A question is addressed to the *owner* when it has no `--to`, or when its `--to` names the *owner*.
+These pass as before:
+- a question whose `--to` names only other people;
+- `aimost confirm` and a post without `--ask`;
+- a subagent's call, as for the question dialog.
+
+#### Scenario: a session in cli posts a card to the owner
+- **WHEN** a session labelled `cli` runs `aimost post --via c --ask "Merge X?"
+  "1" "2"` with no `--to`
+- **THEN** refused; the reason says to ask in the terminal and end the turn
+Test: `tests/test_hooks.py` (AskGuard.test_a_card_to_the_owner_is_refused_in_cli)
+
+#### Scenario: a session in cli asks a colleague
+- **WHEN** a session labelled `cli` runs `aimost post --thread t --to colleague --ask "Ready?"
+  "1" "2"`
+- **THEN** it goes through
+Test: `tests/test_hooks.py` (AskGuard.test_a_card_to_a_colleague_passes_in_cli)
+
+#### Scenario: auto, the owner typed last
+- **WHEN** a session in `auto` with a *bot* got the *owner*'s chat message at 10:00, the *owner* typed into its terminal at 10:05, and the session posts a *card* to the *owner*
+- **THEN** refused, as the question dialog would be let through; had the chat message come at 10:10, the *card* would go through
+Test: `tests/test_hooks.py` (AskGuardAuto.test_a_card_to_the_owner_is_refused_when_the_owner_typed_last)
+
+### Requirement: A press on a confirmation reaches the session
+When a press on a confirmation *[card](../../../docs/glossary.md#card)* counts — ✅ or ❌, by the *[owner](../../../docs/glossary.md#owner)*, a *[co-owner](../../../docs/glossary.md#co-owner)* or a *[confirmer](../../../docs/glossary.md#confirmer)* of the role — the *[bridge](../../../docs/glossary.md#bridge)* SHALL put one `answer` event into the inbox of the session that asked, once per record.
+The event SHALL name the confirmation's id, its action and who pressed, and say what follows.
+After ✅ that is to repeat the command with `AIMOST_CONFIRM=<id>`; after ❌, not to run it.
+
+On ✅ the *bridge* SHALL write the session's local mark of the confirmation from the *[edge](../../../docs/glossary.md#edge)*'s record, the same mark `aimost confirm` writes when it sees the press, so that the repeated command passes.
+A press later than the life of a confirmation (15 minutes from the *card*'s post) SHALL write no mark, and its event SHALL say to ask again.
+The end of the wait of `aimost confirm` MUST NOT close the *card*: it SHALL say that a later press comes as an event.
+
+The event is a notice and MUST NOT count as a confirmation: a command passes only through the mark written from the *edge*'s record of the press, as before.
+A press that does not count (by someone not allowed, on a *card* someone edited) MUST NOT put an event.
+
+#### Scenario: the owner presses ✅ while the session is idle
+- **WHEN** a session asked to confirm a merge, stopped waiting and ended its turn, and the *owner* presses ✅
+- **THEN** one `answer` event names the confirmation and says to repeat the command with `AIMOST_CONFIRM=<id>`, the session is woken for it, and the repeated command passes
+Test: `tests/test_confirm.py` (EdgeCard.test_a_press_puts_one_event, EdgeCard.test_the_end_of_the_wait_leaves_the_card_open), `tests/test_link.py` (EdgeCards.test_a_press_on_a_confirmation_reaches_the_late_reader)
+
+#### Scenario: a press after the life of a confirmation
+- **WHEN** the *owner* presses ✅ 20 minutes after the *card* was posted
+- **THEN** the event says the confirmation is too old and to ask again, and `AIMOST_CONFIRM=<id>` is refused
+Test: `tests/test_confirm.py` (EdgeCard.test_a_late_press_writes_no_mark)
+
+#### Scenario: a decline
+- **WHEN** the *owner* presses ❌ on a confirmation
+- **THEN** one event says the action is declined and is not to run
+Test: `tests/test_confirm.py` (EdgeCard.test_a_decline_puts_one_event)
+
+#### Scenario: the event is not a confirmation
+- **WHEN** an event of the same text lands in the inbox without the *edge*'s record, and the session runs the command with `AIMOST_CONFIRM=<id>`
+- **THEN** refused as an unconfirmed action
+Test: `tests/test_confirm.py` (EdgeCard.test_an_inbox_event_does_not_confirm, EdgeCard.test_a_spent_mark_is_not_written_again)
