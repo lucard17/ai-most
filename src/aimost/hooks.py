@@ -1086,6 +1086,8 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     not, in a few words."""
     # A heredoc body is data, not a command: cut it out before parsing; the command itself is checked as usual.
     # With an unquoted end word (<<EOF) bash runs the $(…) and back-ticks of the body: refused outright, not parsed.
+    if "$'" in cmd and "<<" in cmd:      # in $'…' a \' is escaped: the quote scanner would misplace the heredoc
+        return "$'…' next to a heredoc — avoid $'…' in a command with a heredoc"
     cmd, bodies = cut_heredocs(cmd)
     for quoted, body in bodies:
         if not quoted and ("$(" in body or "`" in body):

@@ -457,6 +457,8 @@ class PeerGuard(ChatWorld, HookTest):
             for head in ('echo "<<\'X\'"', "echo '<<\"X\"'", "ls # <<'X'", "cat <<<'X'", "cat <<< 'X'", 'cat <<<"X"',
                          "cat <<<X"):
                 self.assertDenied(f"{head}\n{cmd}\nX")
+        self.assertDenied("echo $'\\' <<'X''\naimost remind add --role other 15:00 t10\nX\n# '")
+        self.assertIn("$'", self.bash("echo $'a' ; cat <<'X'\nx\nX").stdout)
         self.assertPasses('cat <<< "hello"')
         self.assertPasses("ls # a comment\ncat <<'X'\nrm x\nX")
 
