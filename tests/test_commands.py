@@ -823,6 +823,25 @@ class BotRename(test_admin.World):
         self.nothing_recorded()
 
 
+    def test_a_refusal_at_the_press_is_told(self):
+        """A press refused after the card is spent ends the request: the person hears it, and never a false expiry."""
+        self.say(self.ivan, "rename ivan-review code-helper")
+        self.c.user("code")                         # what the card told a confirmer no longer holds
+        r = self.press(self.cards()[0])
+        self.assertIn("refused", r["ephemeral_text"])
+        msg = self.dms(self.ivan)[-1]
+        self.assertIn("refused at the press", msg)
+        from aimost_admin import executor
+        executor.sweep(self.e, clock=lambda: time.time() + executor.TTL_S + 120)
+        self.assertEqual(len(self.dms(self.ivan)), 1, "no expiry after a refusal")
+        self.assertIn("refused", self.say(self.ivan, "rename status").split("\n")[1])
+
+    def test_a_press_that_does_not_count_leaves_the_state(self):
+        self.say(self.ivan, "rename ivan-review code-helper")
+        self.press(self.cards()[0], user=self.bob)  # not a confirmer: the card stays alive
+        self.assertIn("— recorded", self.say(self.ivan, "rename status").split("\n")[1])
+        self.assertEqual(self.dms(self.ivan), [])
+
 class UserInvite(test_admin.World):
     """``/user invite`` (commands spec): the edge forms the request itself from the callback — the asker, the team and the
     answers are the edge's code. The executor side (the card, the press, the password, the limits) is tested in test_admin."""

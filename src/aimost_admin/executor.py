@@ -137,10 +137,13 @@ class Refused(Exception):
 REVERSED = ("bot-enable", "bot-delete", "bot-rename", "bot-prefix-rename")
 RENAMES = ("bot-rename", "bot-prefix-rename")      # what `/bot rename` asks for
 NO_ROLLBACK = "no rollback: ask for the reverse action"
+HAND_STEP = ("no CLI form moves it: on the owner's machine rename the role's token file and the bot's login in "
+             "`BOT_SERVICE` by hand, then restart the bridge")
 
 
 class NotOwner(Refused):
-    """A press that does not count and spends nothing (the asker of ``user-invite`` pressing their own card)."""
+    """A press that does not count and spends nothing: the asker of ``user-invite``, or of a bot action on another
+    person's bot, pressing their own card."""
 
 
 # ── the request form (also used by ``aimost admin request`` on the owner's machine — one source of rules) ──────────────
@@ -1036,11 +1039,19 @@ class Admin:
                      + (f" (the CLI's `--prefix` refuses the prefix `{pre}`: change the bot's login to `{new}` in "
                         "`BOT_SERVICE` by hand and restart the bridge)" if pre != owner_login and not CLI_PREFIX.fullmatch(pre) else "") + "."]
         else:
-            local = f"aimost bot rename {old} {new}"
+            # the CLI's single form takes roles under the owner's prefix (the token file is stored under the role):
+            # only a rename that keeps that prefix has a local command; any other name is moved by hand
+            if pre and new.startswith(pre + "-") and (pre == owner_login or CLI_PREFIX.fullmatch(pre)):
+                local = (f"aimost bot rename {old[len(pre) + 1:]} {new[len(pre) + 1:]}"
+                         + (f" --prefix {pre}" if pre != owner_login else "") + " --local --apply")
+                step = f"`{local}` on their machine"
+            else:
+                local = None
+                step = HAND_STEP
             lines = [f"@{self.origin} renames {whose} bot @{old} to @{new}, owner @{owner_login}", disp,
                      "Stay: id, tokens, posts, threads, channels, owner — the same account under a new login",
                      f"Old posts keep the text `@{old}`; a new `@{old}` mention reaches nobody, a `@{new}` mention reaches the bot",
-                     f"Not done here: the owner's local state — `{local}` on their machine."]
+                     f"Not done here: the owner's local state — {step}."]
         lines += notes
         owners = [x for x in self.env.get("EDGE_CHANNEL_OWNERS", "").replace(" ", "").split(",") if x.endswith(":" + old)]
         if owners:
@@ -1057,7 +1068,8 @@ class Admin:
         return own + ([latest] if latest else [])
 
     def _other_person(self, word: str, login: str) -> List[str]:
-        """Notes for a word that is another person's: their login, or a bot prefix they hold."""
+        """Notes for a word that is another person's: their login, a bot prefix they hold, or a prefix they claimed
+        last (no bot carries it yet, but their next `/bot add` is named by it)."""
         out = []
         try:
             u = self.api("GET", f"/users/username/{word}")
@@ -1070,6 +1082,9 @@ class Admin:
         holder = self.prefix_holder(word)
         if holder and holder != login:
             out.append(f"Note: `{word}` is a bot prefix held by @{holder} — the name reads as theirs")
+        claimant = (self.claims().get(word) or {}).get("claimant")
+        if claimant and claimant not in (login, holder):
+            out.append(f"Note: `{word}` is the latest claim of @{claimant} — the name reads as theirs")
         return out
 
     def _name_notes(self, new: str, login: str) -> List[str]:
@@ -1156,8 +1171,12 @@ class Admin:
         # any other prefix passes: the card says whose it is, and the confirmer decides
         notes = []
         if new not in self._own_prefixes(olog):
+            holder, claimant = self.prefix_holder(new), (self.claims().get(new) or {}).get("claimant")
+            hint = (f"`/bot prefix {new}` is refused while @{holder} holds it" if holder and holder != olog else
+                    f"`/bot prefix {new}` would take it from @{claimant}, whose latest claim it is"
+                    if claimant and claimant != olog else f"to make it theirs: `/bot prefix {new}`")
             notes.append(f"Note: `{new}` is not @{olog}'s — not their login, a prefix they hold or their latest claim; "
-                         f"to make it theirs: `/bot prefix {new}`")
+                         + hint)
         notes += self._other_person(new, olog)
         longer = [x for x in [olog] + [tok for tok in self.claims() if self.prefix_holder(tok) == olog]
                   if x.startswith(old + "-")]
@@ -1179,6 +1198,11 @@ class Admin:
                 if (not NAME.fullmatch(target) or target in RESERVED_LOGINS or target.endswith(".") or ".." in target):
                     bad.append(target)
         earlier = self._earlier_pairs(oid, old, new)
+        # the owner already has bots under the new prefix (other than an earlier run of this batch moved): the reverse
+        # `--all` would move them too, so the way back is named pair by pair
+        moved = {x["id"] for x in earlier}
+        per_pair = any(b.get("owner_id") == oid and (b.get("username") or "").startswith(new + "-")
+                       and b.get("user_id") not in moved for b in self._all_bots())
         if not pairs:
             raise Refused(f"@{olog} owns no bot named `{old}-…`" + (" — everything was renamed earlier" if earlier else "")
                           + ": no bot to move")
@@ -1212,7 +1236,7 @@ class Admin:
             lines.append("Residue for the edge's admin — EDGE_CHANNEL_OWNERS names old logins: " + ", ".join(own))
         return {"lines": lines, "resolved": [oid, old, new, [[x["id"], x["old"], x["new"], x["move_display"], x["disabled"]]
                                                              for x in pairs], notes], "notes": notes,
-                "data": {"owner": oid, "prefix": old, "new_prefix": new, "pairs": pairs,
+                "data": {"owner": oid, "prefix": old, "new_prefix": new, "pairs": pairs, "per_pair": per_pair,
                          "local": f"aimost bot rename --all {old} {new} --local --apply"}}
 
     def rollback_plan(self, result: dict) -> dict:
@@ -1223,7 +1247,11 @@ class Admin:
         if str(action).startswith("rollback:"):
             raise Refused("this is a rollback: there is no rollback of a rollback")
         if action in REVERSED:
-            rev = self.reverse_of(action, (result.get("request") or {}).get("target"))
+            try:
+                data = self.backup_read(result.get("backup")).get("data")
+            except (OSError, ValueError, Refused):
+                data = None
+            rev = self.reverse_of(action, (result.get("request") or {}).get("target"), data)
             raise Refused(NO_ROLLBACK + (f" — {rev}" if rev else ""))
         if time.time() * 1000 - float(result.get("at") or 0) > ROLLBACK_TTL_S * 1000:
             raise Refused("a rollback — only within 24 h")
@@ -1846,11 +1874,16 @@ class Admin:
         raise Refused(f"no rollback for {of}")
 
     @staticmethod
-    def reverse_of(action, target) -> str:
-        """The request that undoes a bot action (admin spec, "Undo by the reverse action"); "" when unknown."""
+    def reverse_of(action, target, data=None) -> str:
+        """The request that undoes a bot action (admin spec, "Undo by the reverse action"); "" when unknown. A prefix
+        rename into a prefix under which the owner already had bots is undone pair by pair (``data["per_pair"]``):
+        the reverse `--all` would move those bots too."""
         t = target if isinstance(target, dict) else {}
+        d = data if isinstance(data, dict) else {}
         if action == "bot-rename" and t.get("username") and t.get("new_username"):
             return f"`/bot rename {t['new_username']} {t['username']}`"
+        if action == "bot-prefix-rename" and d.get("per_pair") and d.get("pairs"):
+            return ", ".join(f"`/bot rename {x['new']} {x['old']}`" for x in d["pairs"])
         if action == "bot-prefix-rename" and t.get("prefix") and t.get("new_prefix"):
             return f"`/bot rename --all {t['new_prefix']} {t['prefix']}`"
         if action in ("bot-delete", "bot-enable") and t.get("username"):
@@ -1860,7 +1893,7 @@ class Admin:
     def outcome_notes(self, action, plan, target) -> str:
         """What the result post of a bot action adds: the reverse request, and the owner's own steps after it."""
         d = plan.get("data") or {}
-        rev = self.reverse_of(action, target)
+        rev = self.reverse_of(action, target, d)
         if action == "bot-delete":
             return (f" · undo: {rev} — it comes back without its tokens, the owner takes a new one with "
                     f"`/bot-token {target.get('username')}`")
@@ -1869,6 +1902,8 @@ class Admin:
         out = f" · undo: {rev}, pressed by a confirmer like this one"
         if d.get("local"):
             out += f" · the owner's local state: `{d['local']}`"
+        elif action == "bot-rename":
+            out += f" · the owner's local state: {HAND_STEP}"
         if d.get("drop"):
             out += (" · the bridge must be restarted to learn the new login, and `BOT_SERVICE`, if it names the login, "
                     "is changed by hand")
@@ -1882,7 +1917,7 @@ class Admin:
         elif action == "user-invite":
             tail = "**no rollback exists**: the account stays until an operator removes it"
         elif action in REVERSED:
-            rev = self.reverse_of(action, (req or {}).get("target"))
+            rev = self.reverse_of(action, (req or {}).get("target"), plan.get("data"))
             tail = f"no rollback: undone by the reverse request{(' ' + rev) if rev else ''}, pressed by a confirmer like this one"
         elif rollback:
             tail = "this is a rollback: there is no rollback of it"
@@ -2197,7 +2232,8 @@ class Admin:
             os.makedirs(os.path.dirname(self._rename_file(request_id)), exist_ok=True)
             with open(self._rename_file(request_id), "w", encoding="utf-8") as f:
                 json.dump({"user": uid, "action": action, "target": target, "pairs": pairs, "local": d.get("local"),
-                           "drop": bool(d.get("drop")), "until": self.last_card[1]}, f)
+                           "drop": bool(d.get("drop")), "until": self.last_card[1],
+                           "reverse": self.reverse_of(action, target, d)}, f)
         except OSError as e:
             self.edge.log(f"admin: the rename note of {request_id} not written ({type(e).__name__})")
 
@@ -2218,9 +2254,11 @@ class Admin:
         else:
             moved = [f"@{a} → @{b}" for a, b in rec.get("pairs") or []]
         what = ", ".join(moved)
-        rev = self.reverse_of(rec.get("action"), rec.get("target"))
+        rev = rec.get("reverse") or self.reverse_of(rec.get("action"), rec.get("target"))
         if result == "declined":
             text = f"Your bot rename was declined by @{by}: {what} — nothing changed."
+        elif result == "refused":
+            text = f"Your bot rename was refused at the press: {by} — {what}, nothing changed. Ask again with `/bot rename`."
         elif result == "expired":
             text = (f"Your bot rename expired — no confirmer pressed within {TTL_S // 60} minutes: {what} — nothing "
                     "changed. Ask again with `/bot rename`.")
@@ -2230,7 +2268,7 @@ class Admin:
             text = f"Your bot rename — {head}: {what}."
             if done or result != "error":
                 text += (f"\nIf a machine of yours runs a bridge, move its local state there: `{rec.get('local')}`"
-                         if rec.get("local") else "")
+                         if rec.get("local") else f"\nIf a machine of yours runs a bridge: {HAND_STEP}.")
                 if rec.get("drop"):
                     text += ("\nThen restart the bridge to learn the new login; `BOT_SERVICE`, if it names the login, is "
                              "changed by hand.")
@@ -2375,7 +2413,8 @@ class Admin:
 
     def card_plan(self, ctx: dict, user: str):
         """The card's request, action and plan, read-only; NotOwner when ``user`` may not press it (the asker of
-        ``user-invite``). → (the request post, the request, the action, its target, the plan)."""
+        ``user-invite``, the asker of a bot action on another person's bot). → (the request post, the request, the
+        action, its target, the plan)."""
         post = self.api("GET", f"/posts/{ctx['post']}")
         if ctx.get("rb"):
             res = (post.get("props") or {}).get(RESULT) or {}
@@ -2392,11 +2431,16 @@ class Admin:
                                "(only the edge owner may press their own)")
             if action == "user-invite":
                 self._check_daily()        # the card stays alive: a refusal before the nonce is spent
+            if action in REVERSED and plan["data"]["owner"] != user and self._user(req["origin"])["id"] == user:
+                # a person named for a bot action may ask for another person's bot (the edge owner's), never approve it
+                raise NotOwner("the asker does not approve a request for another person's bot — another confirmer "
+                               "presses it")
         return post, req, action, target, plan
 
     def press(self, body: dict) -> dict:
         ctx = body.get("context") or {}
         self._begin()
+        spent = False                       # the card is over: a refusal after this point ends the request
         try:
             if ctx.get("kind") != "admin" or not hmac.compare_digest(str(ctx.get("sig") or "").encode(),
                                                                      self.sig(ctx).encode()):
@@ -2432,6 +2476,7 @@ class Admin:
             res = (post.get("props") or {}).get(RESULT) or {}
             self.no_hold = (req or {}).get("via") == "command" and not ctx.get("rb")
             self.spend(ctx["nonce"])
+            spent = True
             by = self._uname(user, {})
             fp = self.fp(action, target, plan["resolved"])
             if not hmac.compare_digest(fp, str(ctx.get("fp"))):
@@ -2554,7 +2599,9 @@ class Admin:
             return answer
         except Refused as e:
             self.journal(action=None, target=ctx.get("post"), requester=body.get("user_id"), result="refused",
-                         why=e.detail or str(e))
+                         why=e.detail or str(e), **({"spent": True} if spent else {}))
+            if spent and not ctx.get("rb") and ID.fullmatch(str(ctx.get("post") or "")):
+                self.announce_rename(ctx["post"], "refused", by=self._cl(str(e)))
             return {"ephemeral_text": self._cl(f"admin: refused — {e}")}
 
 

@@ -42,3 +42,4 @@ An idea becomes a change only through its own proposal; rejected ideas are not k
 - 2026-12-06 — the Codex adapter's `find` by name and `wake` by id: names collide, so `find` should answer the id of the newest index line naming the role and `wake` should always run `codex exec resume <id>`.
 - 2026-12-06 — a sandboxed default for Codex roles (profile, exec-policy rule, directory trust), which `aimost mcp` would make unnecessary.
 - 2026-12-09 — the Codex probe with an MCP tool and a web search call (whether `.*` reaches them, which names they carry, which never write and belong in the codex adapter's `READ_TOOLS`) and inside Codex's own sandbox (whether a hook writes under the state directory there).
+- 2026-12-11 — a CLI rename form that takes logins (`aimost bot rename --login <old> <new> --local --apply`): a *bot* renamed from the chat to a name outside the owner's prefix has no local command today, and its token file and `BOT_SERVICE` entry are moved by hand.

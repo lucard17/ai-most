@@ -690,8 +690,11 @@ def bot_rename_status(call: Call) -> str:
         if not st or act not in (None,) + executor.RENAMES:
             continue
         why = j.get("why") or (f"declined by @{j['confirmed_by']}" if j.get("confirmed_by") else "")
-        if res == "refused" and str(why).startswith("15 minutes passed"):
-            st = "expired"
+        if res == "refused" and act is None:
+            if str(why).startswith("15 minutes passed"):
+                st = "expired"
+            elif not j.get("spent"):
+                continue                    # a press that did not count (not a confirmer, the asker's own): the card lives
         at = j.get("at", 0)
         if not pid:                         # refused before any request post: a row of its own
             if act and j.get("origin") == login:

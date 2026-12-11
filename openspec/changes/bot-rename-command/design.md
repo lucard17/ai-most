@@ -14,12 +14,15 @@ A move to a prefix the caller has not claimed is recorded with the hint `/bot pr
 Every other *[admin action](../../../docs/glossary.md#admin-action)* is pressed by a *[confirmer](../../../docs/glossary.md#confirmer)* on the *[request card](../../../docs/glossary.md#request-card)* in the log channel; the rename alone was pressed by the *bot owner*, because the only asker was the *[owner](../../../docs/glossary.md#owner)*'s own *bot*.
 A person cannot see the log channel, and the maintainer settled it on 09.12: such actions are approved by admins, and the person's command is their consent.
 A rename, a prefix rename, `bot-delete` and `bot-enable` are pressed by a *confirmer*, whatever way the request came.
+One exception follows the rule of `user-invite`: a person named for such an action who asks for another person's *bot* (the *[edge owner](../../../docs/glossary.md#edge-owner)*'s) does not press that *card* themselves, even when they are a *confirmer* — another *confirmer* does, so no one approves an action on someone else's *bot* alone.
 The maintainer chose on 09.12 not to keep the old rule behind a setting: "don't complicate it — an admin confirms any such action".
 
 ### D3. Where the answers go
 
 The recording, a refusal, `status` and the help are ephemeral answers to the command, as for `/bot prefix`.
-The result — done, partial, declined, expired — is one post of the *edge* account in its direct message with the person, naming the pairs and, for a person who runs a *[bridge](../../../docs/glossary.md#bridge)*, the one command that moves the local state (`aimost bot rename --all <old> <new> --local --apply`, or the single form).
+The result — done, partial, declined, expired — is one post of the *edge* account in its direct message with the person, naming the pairs and, for a person who runs a *[bridge](../../../docs/glossary.md#bridge)*, the local step.
+For a prefix rename it is `aimost bot rename --all <old> <new> --local --apply`; for one *bot* that keeps the *bot owner*'s prefix `<p>`, the single form with roles, `aimost bot rename <old role> <new role> [--prefix <p>] --local --apply`.
+A *bot* moved to any other name has no CLI form: the post says to change the role's token file and `BOT_SERVICE` by hand and restart the *bridge*.
 
 ### D4. Any free name; the card is the guard
 
