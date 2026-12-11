@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.10 — 2026-12-11
+
+- `/merge <repo>#<N> [<role>]`: the owner, a co-owner or a confirmer allows one merge in the chat, and the typed command is the confirmation itself — no card to press; without a role it goes to the bot that asked in the thread (#233). Update the edge and run `aimost setup` to register the command.
+- `/bot rename`: a person renames their own bots from the chat — one bot, all bots under a prefix, or a prefix dropped — with a dry run, notes on doubtful names and a confirmer's press; bot actions have no rollback, the result names the reverse request (#236). Update the edge; allow people with `EDGE_ADMIN_ORIGINS=…;bot-rename=*;bot-prefix-rename=*`.
+
 ## 0.2.9 — 2026-12-10
 
 - Reminders kept by the bridge: `aimost remind add|list|rm` and `/agent remind` set a reminder at a time, a date, `+N` minutes or a cron line; the dispatcher wakes the role with a `reminder` event that weighs what its setter's word weighs, and an unread one is reported to the owner (#232).
