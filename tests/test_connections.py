@@ -201,8 +201,8 @@ class SessionCwd(Conf):
     def test_the_directory_of_a_role_comes_from_the_map(self):
         self.transcript("-a", "s1", "r", cwd="/a")
         self.transcript("-b", "s2", "r", cwd="/b")
-        for p in (self.claude / "projects").glob("*/*.jsonl"):
-            os.utime(p, (1, 1))
+        os.utime(self.claude / "projects" / "-a" / "s1.jsonl", (100, 100))
+        os.utime(self.claude / "projects" / "-b" / "s2.jsonl", (1, 1))      # older than the entry's session
         claude_store.note_role("r", "s1", cwd="/a/sub")
         with mock.patch.object(claude_store, "titles", side_effect=AssertionError("looked up among all")):
             self.assertEqual(cn.session_cwd("r"), "/a", "the entry's directory: where the session started")

@@ -11,6 +11,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import Optional
+from unittest import mock
 
 import test_dispatch as td
 from fakes import SessionTest
@@ -552,9 +553,10 @@ class Find(AdapterTest):
             self.session(f"r{i}", cwd=f"/w/r{i}", sid=f"S{i}")
 
     def note(self, role: str, sid: str, cwd: str = "/w") -> float:
-        """The entry a hook run writes; every transcript written so far is older than it."""
+        """The entry a hook run writes; the session's transcript is older than it, every other one older still."""
         for t in self.projects.glob("*.jsonl"):
-            os.utime(t, (time.time() - 3600, time.time() - 3600))
+            os.utime(t, (time.time() - 7200, time.time() - 7200))
+        os.utime(self.transcript(sid), (time.time() - 3600, time.time() - 3600))
         self.assertTrue(self.store.note_role(role, sid, cwd=cwd))
         return self.store.session_map()[role]["at"]
 
@@ -565,10 +567,11 @@ class Find(AdapterTest):
         from test_title_index import Reads
         d = self.session("deployer", cwd="/w/d", sid="SID-D")
         self.note("deployer", d, "/w/d")
+        self.append(d, {"type": "assistant", "text": "the rest of yesterday's turn"})
         self.store.index_file().unlink(missing_ok=True)
         with Reads(self.projects.parent).watch() as reads:
             self.assertEqual(self.find("deployer"), d)
-        self.assertEqual(set(reads.n), {f"{d}.jsonl"}, "the one transcript of the entry, no other")
+        self.assertEqual(set(reads.n), {f"{d}.jsonl"}, "the end of the one transcript of the entry, no other")
         self.assertFalse(self.store.index_file().exists(), "no index of every transcript was built")
 
     def test_a_stale_entry_falls_back(self):
@@ -601,6 +604,60 @@ class Find(AdapterTest):
         self.session("ops", sid="SID-C")
         self.note("ops", a)                                    # C is older than the entry: A ran the role since
         self.assertEqual(self.find("ops"), a)
+
+    def test_a_newer_session_of_the_role_before_the_entry_wins(self):
+        a = self.session("ops", sid="SID-A")
+        b = self.session("ops", sid="SID-B")
+        at = self.note("ops", a)
+        os.utime(self.transcript(a), (at - 1800, at - 1800))   # A's transcript is older than the entry
+        os.utime(self.transcript(b), (at - 600, at - 600))     # B is newer than A, though older than the entry
+        self.assertEqual(self.find("ops"), b)
+
+    def fallbacks(self, role: str) -> int:
+        real, n = self.store.newest_titled, []
+
+        def spy(name):
+            n.append(name)
+            return real(name)
+        with mock.patch.object(self.store, "newest_titled", spy):
+            self.find(role)
+        return len(n)
+
+    def test_the_slack_reaches_a_transcript_just_older_than_the_entry(self):
+        a = self.session("ops", sid="SID-A")
+        b = self.session("ops", sid="SID-B")
+        at = self.note("ops", a)
+        os.utime(self.transcript(a), (at + 5, at + 5))
+        os.utime(self.transcript(b), (at - 1, at - 1))         # inside the default 2 s: checked, it has the role
+        self.assertEqual(self.fallbacks("ops"), 1)
+        os.utime(self.transcript(b), (at - 3, at - 3))         # outside: not a rival
+        self.assertEqual(self.fallbacks("ops"), 0)
+        os.environ["AIMOST_SESSION_MAP_SLACK_S"] = "-5"        # a negative slack is no slack, not a blind spot
+        os.utime(self.transcript(b), (at + 1, at + 1))
+        self.assertEqual(self.fallbacks("ops"), 1)
+
+    def test_an_unreadable_rival_is_taken_as_having_the_role(self):
+        a = self.session("ops", sid="SID-A")
+        b = self.session("other", sid="SID-B")
+        at = self.note("ops", a)
+        os.utime(self.transcript(b), (at + 10, at + 10))
+        real = self.store.title_since
+
+        def boom(path, off):
+            if path.endswith("SID-B.jsonl"):
+                raise OSError("unreadable")
+            return real(path, off)
+        with mock.patch.object(self.store, "title_since", boom):
+            self.assertEqual(self.fallbacks("ops"), 1)
+
+    def test_a_stale_title_cache_does_not_vouch_for_the_entry(self):
+        a = self.session("ops", sid="SID-A")
+        self.note("ops", a)
+        cache = paths.inbox_dir() / ".names" / a
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps({"name": "ops", "path": str(self.tmp / "gone" / f"{a}.jsonl"), "off": 10}))
+        self.append(a, {"type": "custom-title", "customTitle": "ops-old", "sessionId": a})
+        self.assertIsNone(self.find("ops"), "the transcript the map found decides, not a cache of another path")
 
     def test_a_corrupt_map_is_read_as_empty_and_rewritten(self):
         self.store.session_map_file().parent.mkdir(parents=True, exist_ok=True)

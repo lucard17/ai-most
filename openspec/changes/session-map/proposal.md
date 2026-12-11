@@ -9,8 +9,9 @@ Yet every turn of a role's session already runs the *bridge*'s hooks, which know
 
 ## What changes
 
-- The *bridge* keeps a map, one entry per role: the id of the session that last ran a hook under that role, its working directory and the time.
-  Every hook run of a session that has a role writes its entry, and only when the session id or the directory changed; the time is the time of that write.
+- The *bridge* keeps a map, one entry per role: the id of the session that last ran a hook under that role, the directory it started in and the time.
+  A hook run of a session whose latest name is the role writes its entry, and only when the session id changed; the time is the time of that write.
+  The start directory, not the current one: a session changes directory many times, and the current one would rewrite the map on every change and move the admission by directory.
 - A lookup of a closed session by role reads the map first.
   The entry is taken only if that session's latest name is still the role, read from the end of its transcript, and no other session changed since the entry has the role as its latest name; a renamed-away, a deleted or an outdated entry falls through.
 - The index of titles stays as the fallback, for a role the map has no valid entry for (a role whose session never ran a hook since this release).

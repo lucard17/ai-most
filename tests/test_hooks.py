@@ -851,6 +851,17 @@ class InboxHook(HookTest):
         self.hook("inbox", hook_event_name="Stop", session_id="NO-TRANSCRIPT")
         self.assertFalse(claude_store.session_map_file().exists())
 
+    def test_a_session_under_aimost_role_with_another_title_writes_no_entry(self):
+        other = self.session("someone-else")
+        os.environ["AIMOST_ROLE"] = self.ROLE                  # a child that inherited the role's variable
+        self.hook("inbox", hook_event_name="Stop", session_id=other)
+        self.assertNotIn(self.ROLE, claude_store.session_map())
+        self.hook("inbox", hook_event_name="Stop")              # the role's own session, titled with the role
+        self.assertEqual(claude_store.session_map()[self.ROLE]["sid"], self.sid)
+        self.assertTrue((paths.inbox_dir() / ".names" / self.sid).is_file(), "the title cache kept current")
+        self.hook("inbox", hook_event_name="Stop", session_id=other)
+        self.assertEqual(claude_store.session_map()[self.ROLE]["sid"], self.sid, "a good entry is not overwritten")
+
     def test_a_failed_map_write_never_fails_the_hook(self):
         blocker = self.tmp / "blocker"
         blocker.write_text("a file where the directory should be")

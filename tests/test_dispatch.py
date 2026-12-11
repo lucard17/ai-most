@@ -2499,16 +2499,18 @@ class SessionMap(DispatchTest):
         connections._cwd_mem.clear()
         connections._cwd_cache_file().unlink(missing_ok=True)
         claude_store.session_map_file().unlink(missing_ok=True)
-        real, asked = claude_store.titles, []
+        from collections import Counter
+        real, asked = claude_store.newest_titled, Counter()
 
-        def spy():
-            asked.append(1)
-            return real()
-        with mock.patch.object(claude_store, "titles", spy):
+        def spy(name):
+            asked[name] += 1
+            return real(name)
+        with mock.patch.object(claude_store, "newest_titled", spy):
             dispatch.pass_once()
         for r, sid in [("steward", "SID-1")] + [(f"r{i}", f"S{i}") for i in range(4)]:
             self.assertIn(f"-n {r} --resume {sid} ", self.calls())
-        self.assertLessEqual(len(asked), len(roles), f"{len(asked)} lookups among all transcripts for {len(roles)} roles")
+        self.assertEqual(set(asked), set(roles), "every role without an entry is looked up among all transcripts")
+        self.assertEqual(max(asked.values()), 1, f"lookups among all transcripts per role: {dict(asked)}")
 
 
 if __name__ == "__main__":
