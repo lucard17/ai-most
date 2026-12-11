@@ -568,7 +568,8 @@ class BotPrefixRename(RenameChain):
         self.assertGreater(off_user["delete_at"], 0, "and left disabled")
         self.assertEqual(self.as_owner("GET", f"/channels/{self.ch}/members/{off['id']}")["user_id"], off["id"])
         self.assertEqual(self.as_owner("GET", f"/users/{other['user_id']}")["username"], f"{old}-x", "a foreign bot stays")
-        self.assertIn(f"`/bot rename --all owner {old}`", msg, "the result names the reverse request")
+        # the owner already had bots under `owner-` on this server: the way back is named pair by pair, not as --all
+        self.assertIn(f"`/bot rename owner-rev{self.sfx} {old}-rev{self.sfx}`", msg, "the result names the reverse request")
         card = self.confirm_post(f"{old}-rev{self.sfx}")
         self.assertIn("no rollback: ask for the reverse action", self.agent_admin(f"rollback {card['id']}"))
 
