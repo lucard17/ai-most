@@ -780,26 +780,36 @@ def thread_bot(edge: "Edge", root_id: str, channel_id: str, caller_id: str) -> O
 
 
 def merge_role_bot(edge: "Edge", name: str, caller_id: str, in_thread: Optional[dict]):
-    """The bot of role ``name`` the caller may confirm a merge for: the bot's owner, or one its bridge names among the
-    role's confirmers in its heartbeat. In a thread whose bot is of that role, only that bot. A string — the answer."""
+    """The bot of role ``name`` the caller may confirm a merge for. The caller's own bots of the role come first (the one
+    of the thread, when it is one of them); only without any, a bot whose bridge names the caller among the role's
+    confirmers in its heartbeat. In a thread where another's bot of that role asked, a caller it does not list is
+    refused. A string — the answer."""
     from .commands import _bots
     name = name.lstrip("@").lower()
     ids = [b["user_id"] for b in _bots(edge) if not b.get("delete_at") and b.get("user_id") != edge.me()]
     users = (edge.api("POST", "/users/ids", ids) or []) if ids else []
     exact = [u for u in users if u.get("username", "").lower() == name]
     cands = exact or [u for u in users if u.get("username", "").lower().endswith("-" + name)]
-
-    def may(u: dict) -> bool:
-        if edge.bot_owner(u["id"]) == caller_id:
-            return True
-        return caller_id in ((heartbeat.fetch(edge.api, u["id"]) or {}).get("confirmers") or [])
+    owned = [u for u in cands if edge.bot_owner(u["id"]) == caller_id]
     refused = f"You may not confirm a merge for role `{name}` — nothing sent."
-    if in_thread and any(u["id"] == in_thread["id"] for u in cands):
-        return in_thread if may(in_thread) else refused
-    ok = [u for u in cands if may(u)]
-    if len(ok) > 1:
-        return f"Several bots of role `{name}` — name one by its login: " + ", ".join("`" + u["username"] + "`" for u in ok)
-    return ok[0] if ok else refused
+
+    def pick(pool: List[dict]):
+        if in_thread and any(u["id"] == in_thread["id"] for u in pool):
+            return in_thread
+        if len(pool) > 1:
+            return f"Several bots of role `{name}` — name one by its login: " + ", ".join(
+                "`" + u["username"] + "`" for u in pool)
+        return pool[0] if pool else refused
+    if in_thread and any(u["id"] == in_thread["id"] for u in cands) \
+            and all(u["id"] != in_thread["id"] for u in owned):
+        # another's bot of the role asked here: a caller it does not list is not sent on to a bridge of their own; one it
+        # lists (a heartbeat any bot writes for itself) still goes to their own bot of the role first
+        if caller_id not in ((heartbeat.fetch(edge.api, in_thread["id"]) or {}).get("confirmers") or []):
+            return refused
+        return pick(owned) if owned else in_thread
+    if owned:
+        return pick(owned)                  # the caller's own bot of the role first: no heartbeat can outrank it
+    return pick([u for u in cands if caller_id in ((heartbeat.fetch(edge.api, u["id"]) or {}).get("confirmers") or [])])
 
 
 def merge_target(edge: "Edge", args: List[str], form: dict, caller: dict):

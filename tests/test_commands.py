@@ -635,6 +635,18 @@ class Merge(Base):
         self.assertIn("may not confirm a merge for role `deployer`", out)
         self.assertEqual(len(self.sent()), n, "refused at the edge")
 
+    def test_the_callers_own_bot_wins_over_one_that_lists_them(self):
+        """A colleague's bot may list the owner among its confirmers in its own heartbeat: the owner's own bot of the
+        role still wins, in a thread where only the colleague's bot replied and with no thread."""
+        self.mm.user("BY", "colleague-deployer", bot=True, owner="UC")
+        self.confirmers("BY", ["UC", "UO"])
+        self.mm.post("R8", "UO", message="release", channel="CH")
+        self.mm.post("P10", "BY", message="merge #230?", channel="CH", root="R8")
+        self.assertEqual(self.run_cmd("merge", "UO", "ai-most#230 deployer", root_id="R8"), "Sent to @owner-deployer.")
+        self.assertEqual(self.run_cmd("merge", "UO", "ai-most#230 deployer"), "Sent to @owner-deployer.",
+                         "not \"Several bots of role\"")
+        self.assertEqual({p["props"][P("command")]["bot"] for p in self.sent()}, {"BD"})
+
     def test_a_colleague_with_a_bot_of_that_role(self):
         self.mm.user("BY", "colleague-deployer", bot=True, owner="UC")
         self.beat("BY", age_s=5)
