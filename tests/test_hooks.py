@@ -901,11 +901,15 @@ class InboxHook(HookTest):
         f = activity.activity_dir() / f"{self.ROLE}.json"
         f.write_text(json.dumps({"name": self.ROLE, "via": "none", "root": "r", "since": time.time(),
                                  "last": 0, "n": 0, "steps": []}))
-        self.ev("PostToolUse", tool_name="Bash", tool_input={"description": "run tests"})
-        for _ in range(50):
-            if json.loads(f.read_text()).get("n") == 1:
-                break
-            time.sleep(0.1)
+        real, children = subprocess.Popen, []
+
+        def popen(*a, **kw):
+            children.append(real(*a, **kw))
+            return children[-1]
+        with mock.patch.object(subprocess, "Popen", popen):
+            self.ev("PostToolUse", tool_name="Bash", tool_input={"description": "run tests"})
+        self.assertEqual(len(children), 1, "one detached process")
+        children[0].wait(timeout=30)     # it must not write into the temporary directory while the test removes it
         self.assertEqual(json.loads(f.read_text())["steps"], ["run tests"])
 
     def test_subagent_does_not_read(self):
@@ -1882,6 +1886,17 @@ class CodexPostToolUse(CodexHookTest):
         self.wake(turn="t2")
         self.assertEqual(self.cx("Stop", "t2").stdout, "")
         self.assertFalse(self.mark(".after-tool").exists(), "a record of another turn is dropped unread")
+
+    def test_no_detached_process_outlives_the_test(self):
+        """A detached ``aimost activity`` process wrote into the test's temporary directory while it was removed (CI,
+        Python 3.8): the tests run the activity inline unless a test of the detached path asks for it."""
+        with mock.patch.object(subprocess, "Popen", side_effect=AssertionError("a detached process in a test")):
+            self.wake()
+            self.owner_msg("first", kind="answer")
+            self.tool()
+            self.owner_msg("second", kind="answer")
+            self.tool()
+            self.assertIn("second", self.blocked(self.cx("Stop")))
 
     def test_two_tool_calls_add_up(self):
         self.wake()
