@@ -537,6 +537,80 @@ class ClaudeAdapter(AdapterTest):
         self.assertEqual((self.tmp / "claude" / "agents-calls").read_text().count("q"), 1)
 
 
+class Find(AdapterTest):
+    """The map of roles (delivery: "A role's session is the one whose latest name is the role"): a hook run of a role's
+    session records it, and a lookup of a closed role reads that one transcript instead of every transcript."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from aimost import claude_store
+        self.store = claude_store
+        claude_store.forget()
+        self.addCleanup(claude_store.forget)
+        paths.private_dir(paths.inbox_dir())
+        for i in range(4):
+            self.session(f"r{i}", cwd=f"/w/r{i}", sid=f"S{i}")
+
+    def note(self, role: str, sid: str, cwd: str = "/w") -> float:
+        """The entry a hook run writes; every transcript written so far is older than it."""
+        for t in self.projects.glob("*.jsonl"):
+            os.utime(t, (time.time() - 3600, time.time() - 3600))
+        self.assertTrue(self.store.note_role(role, sid, cwd=cwd))
+        return self.store.session_map()[role]["at"]
+
+    def find(self, role: str) -> Optional[str]:
+        return adapters.load("claude").find(role)
+
+    def test_a_closed_role_is_found_from_the_map(self):
+        from test_title_index import Reads
+        d = self.session("deployer", cwd="/w/d", sid="SID-D")
+        self.note("deployer", d, "/w/d")
+        self.store.index_file().unlink(missing_ok=True)
+        with Reads(self.projects.parent).watch() as reads:
+            self.assertEqual(self.find("deployer"), d)
+        self.assertEqual(set(reads.n), {f"{d}.jsonl"}, "the one transcript of the entry, no other")
+        self.assertFalse(self.store.index_file().exists(), "no index of every transcript was built")
+
+    def test_a_stale_entry_falls_back(self):
+        a = self.session("ops", sid="SID-A")
+        self.note("ops", a)
+        self.append(a, {"type": "custom-title", "customTitle": "ops-old", "sessionId": a})
+        self.assertIsNone(self.find("ops"), "renamed away, and no other session is ops")
+        c = self.session("ops", sid="SID-C")
+        os.utime(self.transcript(c), (1, 1))                   # older than the entry: found only among all
+        self.assertEqual(self.find("ops"), c)
+
+    def test_a_newer_rename_wins_over_the_entry(self):
+        a = self.session("ops", sid="SID-A")
+        b = self.session("other", sid="SID-B")
+        at = self.note("ops", a)
+        self.append(b, {"type": "custom-title", "customTitle": "ops", "sessionId": b})
+        os.utime(self.transcript(a), (at + 5, at + 5))
+        os.utime(self.transcript(b), (at + 10, at + 10))
+        self.assertEqual(self.find("ops"), b)
+
+    def test_a_deleted_session_falls_back(self):
+        a = self.session("ops", sid="SID-A")
+        c = self.session("ops", sid="SID-C")
+        self.note("ops", a)
+        self.transcript(a).unlink()
+        self.assertEqual(self.find("ops"), c)
+
+    def test_an_older_session_of_the_role_is_not_a_rival(self):
+        a = self.session("ops", sid="SID-A")
+        self.session("ops", sid="SID-C")
+        self.note("ops", a)                                    # C is older than the entry: A ran the role since
+        self.assertEqual(self.find("ops"), a)
+
+    def test_a_corrupt_map_is_read_as_empty_and_rewritten(self):
+        self.store.session_map_file().parent.mkdir(parents=True, exist_ok=True)
+        self.store.session_map_file().write_text("{not json")
+        self.assertEqual(self.store.session_map(), {})
+        self.assertEqual(self.find("r1"), "S1", "the lookup among all transcripts answers")
+        self.assertTrue(self.store.note_role("r1", "S1", cwd="/w/r1"))
+        self.assertEqual(self.store.session_map()["r1"]["sid"], "S1")
+
+
 class Shadow(td.DispatchTest):
     """A ``claude.py`` in the adapters directory is the owner's replacement of the whole Claude Code support, liveness
     included (delivery: "an adapter file shadows the bundled claude adapter", "an unlisted role")."""

@@ -835,6 +835,12 @@ def _pass_once() -> None:
                 pass
     wl, unknown, unreadable = _load_registry()
     served = services.served()
+    with claude_store.one_pass():   # admission and the adapter's find ask for the same role: one lookup a role
+        _roles(d, wl, unknown, unreadable, served, rows)
+
+
+def _roles(d: Path, wl: Dict[str, dict], unknown: Set[str], unreadable: bool, served: dict,
+           rows: Optional[list]) -> None:
     for f in sorted(d.glob("*.jsonl")):
         name = f.stem
         try:

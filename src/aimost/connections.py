@@ -101,9 +101,9 @@ def _cwd_disk() -> dict:
 
 
 def session_cwd(role: str) -> Optional[str]:
-    """Start directory of a session: a live one from the registry, a closed one from its newest transcript (both read
-    by ``claude_store``). Closed lookups are cached in memory and on disk (shared by short-lived processes) for
-    ``CWD_TTL_S``."""
+    """Start directory of a session: a live one from the registry, a closed one from the map of roles or its newest
+    transcript (``claude_store.session_of``). Closed lookups are cached in memory and on disk (shared by short-lived
+    processes) for ``CWD_TTL_S``."""
     live = claude_store.live_cwd(role)
     if live:
         return live
@@ -111,8 +111,8 @@ def session_cwd(role: str) -> Optional[str]:
     if hit and time.time() - hit[0] < CWD_TTL_S:
         _cwd_mem[role] = tuple(hit)
         return hit[1]
-    p = claude_store.newest_titled(role)
-    cwd = claude_store.transcript_cwd(p) if p else None
+    got = claude_store.session_of(role)
+    cwd = (got[1] or claude_store.transcript_cwd(got[0])) if got else None
     _cwd_mem[role] = (time.time(), cwd)
     d = _cwd_disk()
     d[role] = [time.time(), cwd]

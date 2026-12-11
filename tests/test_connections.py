@@ -9,6 +9,7 @@ import os
 import stat
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import IsolatedTest
 
@@ -196,6 +197,19 @@ class SessionCwd(Conf):
         self.addCleanup(setattr, cn, "CWD_TTL_S", cn.CWD_TTL_S)
         cn.CWD_TTL_S = 0                                       # the lifetime is over
         self.assertIsNone(cn.session_cwd("r"))
+
+    def test_the_directory_of_a_role_comes_from_the_map(self):
+        self.transcript("-a", "s1", "r", cwd="/a")
+        self.transcript("-b", "s2", "r", cwd="/b")
+        for p in (self.claude / "projects").glob("*/*.jsonl"):
+            os.utime(p, (1, 1))
+        claude_store.note_role("r", "s1", cwd="/a/sub")
+        with mock.patch.object(claude_store, "titles", side_effect=AssertionError("looked up among all")):
+            self.assertEqual(cn.session_cwd("r"), "/a", "the entry's directory: where the session started")
+        cn._cwd_mem.clear()
+        cn._cwd_cache_file().unlink()
+        self.renamed("-a", "s1", ["r", "other"], "/a")                   # the entry's session renamed away
+        self.assertEqual(cn.session_cwd("r"), "/b", "a stale entry falls back to the lookup among all")
 
     def test_an_empty_title_record_is_ignored(self):
         d = self.claude / "projects" / "-e"
