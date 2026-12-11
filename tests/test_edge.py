@@ -16,6 +16,7 @@ from aimost import attest, commands, confirm, edgecards, questions, heartbeat, h
 
 SPEC2 = {"context": "c", "parts": [{"title": "p1", "text": "", "options": ["yes", "no"]},
                                    {"title": "p2", "text": "", "options": ["yes", "no"]}]}
+SPEC1 = {"context": "c", "parts": [{"title": "p1", "text": "", "options": ["yes", "no"]}]}   # a press is the answer
 
 
 class World(IsolatedTest):
@@ -32,9 +33,9 @@ class World(IsolatedTest):
         mm.user("BB", "bob-checker", bot=True, owner="UB")
         mm.user("BK", "key", bot=True, owner="UB")
         for pid, uid in (("PA", "BA"), ("PB", "BB"), ("PH", "UH")):
-            mm.post(pid, uid, {"aimost_question": "ask-1", "aimost_ask": json.loads(json.dumps(SPEC2)), "agent": "deployer"})
+            mm.post(pid, uid, {"aimost_question": "ask-1", "aimost_ask": json.loads(json.dumps(SPEC1)), "agent": "deployer"})
         for pid, uid in (("CA", "BA"), ("CB", "BB")):         # question cards: posts of the edge account at a bot's request
-            mm.post(pid, "uEDGE", {"aimost_question": "ask-1", "aimost_ask": json.loads(json.dumps(SPEC2)), "agent": "deployer",
+            mm.post(pid, "uEDGE", {"aimost_question": "ask-1", "aimost_ask": json.loads(json.dumps(SPEC1)), "agent": "deployer",
                                    "aimost_card": {"kind": "ask", "q": "ask-1", "requester": uid, "request": "r-" + pid,
                                                    "agent": "deployer", "nonce": "n1"}})
         self.lines = []
@@ -226,9 +227,9 @@ class Dialog(World):
         self.assertEqual((code, r), (200, {}))
         props = self.mm.posts["CA"]["props"]
         self.assertEqual(props["aimost_answers"]["1"]["text"], "mine")
-        self.assertEqual(props["aimost_ask"], SPEC2, "the spec is written back: a patch replaces props whole")
+        self.assertEqual(props["aimost_ask"], SPEC1, "the spec is written back: a patch replaces props whole")
         self.assertEqual(props["aimost_card"]["requester"], "BA", "and so is who asked")
-        self.assertIn("Answered 1 of 2", self.mm.posts["CA"]["message"])
+        self.assertIn("p1 → **«mine»** — @alice", self.mm.posts["CA"]["message"])
         self.assertFalse(any("s3" in ln for ln in self.lines))
 
     def test_a_dialog_of_another_card_or_a_bot_drawn_post_is_refused(self):
@@ -236,7 +237,7 @@ class Dialog(World):
         st = json.loads(self.open(e)["state"])
         self.mm.posts["CA"]["props"]["aimost_card"]["nonce"] = "other"          # not the card this dialog was opened on
         self.assertEqual(e.handle_dialog({"user_id": "UA", "state": json.dumps(st), "submission": {"answer": "x"}})[0], 403)
-        self.mm.post("DRAWN", "BA", {"aimost_ask": SPEC2})
+        self.mm.post("DRAWN", "BA", {"aimost_ask": SPEC1})
         st2 = dict(st, post_id="DRAWN")
         st2["sig"] = e.state_sig({k: v for k, v in st2.items() if k != "sig"})
         self.assertEqual(e.handle_dialog({"user_id": "UA", "state": json.dumps(st2), "submission": {"answer": "x"}})[0], 403)
@@ -278,9 +279,8 @@ class Addressees(World):
 
     def test_solved_question_reads_question_to_answer(self):
         e = self.edge()
-        self.mm.posts["CA"]["props"]["aimost_answers"] = {"1": {"option": 1, "by": "alice"}}
-        self.press(e, "CA", {"q": "ask-1", "part": 2, "option": 2})
-        self.assertIn("✅ c\np1 → **yes** — @alice\np2 → **no** — @alice", self.mm.posts["CA"]["message"])
+        self.press(e, "CA", {"q": "ask-1", "part": 1, "option": 2})
+        self.assertIn("✅ c\np1 → **no** — @alice", self.mm.posts["CA"]["message"])
 
     def test_withdrawn_question_is_not_answered(self):
         e = self.edge()
@@ -346,7 +346,7 @@ class PressRecords(World):
 
     def test_a_press_in_a_thread_is_recorded_in_the_same_thread(self):
         e = self.edge()
-        self.mm.post("CR", "uEDGE", {"aimost_question": "ask-1", "aimost_ask": json.loads(json.dumps(SPEC2)),
+        self.mm.post("CR", "uEDGE", {"aimost_question": "ask-1", "aimost_ask": json.loads(json.dumps(SPEC1)),
                                      "aimost_card": {"kind": "ask", "q": "ask-1", "requester": "BA", "nonce": "n1"}},
                      root="ROOT")
         self.press(e, "CR", {"q": "ask-1", "part": 1, "option": 1})
@@ -463,10 +463,8 @@ class PressRecords(World):
         self.assertEqual((rec["post"], rec["kind"], rec["part"], rec["option"], rec["user_id"], rec["requester"]),
                          ("CA", "answer", "1", 2, "UA", "BA"))
         self.assertEqual(props["aimost_answers"]["1"]["at"], rec["at"], "the choice and its record in one write")
-        self.press(e, "CA", {"q": "ask-1", "part": 2, "option": 1}, user="UA")
-        self.assertEqual([r["part"] for r in self.mm.posts["CA"]["props"]["aimost_presses"]], ["1", "2"])
         recs = attest.records(self.mm.posts.values(), "uEDGE", "CA")
-        self.assertEqual([r["record"] for r in recs], ["CA:1", "CA:2"])
+        self.assertEqual([r["record"] for r in recs], ["CA:1"])
 
     def test_a_confirmation_and_a_question_about_a_card_with_posts_off(self):
         e = self.edge(EDGE_PRESS_POSTS="off")
@@ -484,8 +482,8 @@ class PressRecords(World):
     def test_the_card_stays_pressable_after_its_own_record(self):
         e = self.edge(EDGE_PRESS_POSTS="off")
         self.press(e, "CA", {"q": "ask-1", "part": 1, "option": 1})
-        code, r = self.press(e, "CA", {"q": "ask-1", "part": 2, "option": 1})
-        self.assertEqual((code, r), (200, {}), "the edge's own write left the card unedited")
+        code, r = self.press(e, "CA", {"kind": "discuss", "q": "ask-1"})
+        self.assertIn("opens in your DM", r["ephemeral_text"], "the edge's own write left the card unedited")
 
     def test_a_pin_press_is_posted_with_posts_off(self):
         e = self.edge(EDGE_SECRET="s3", EDGE_PRESS_POSTS="off")
@@ -691,23 +689,101 @@ class EdgeCards(World):
         spec = json.loads(json.dumps(SPEC2))
         spec["to"] = ["alice"]
         card = self.card(e, self.ask_payload(spec=spec, to=["alice"]))
-        ctx = [a["integration"]["context"] for att in card["props"]["attachments"] for a in att.get("actions") or []
-               if a["integration"]["context"].get("part") == 1 and a["integration"]["context"].get("option") == 2][0]
-        code, r = e.handle_action({"user_id": "UA", "post_id": card["id"], "trigger_id": "T", "context": ctx})
-        self.assertEqual(code, 200)
+        self.hit_part(e, card, 1, 2)
         got = self.mm.posts[card["id"]]
-        self.assertIn("Answered 1 of 2", got["message"])
-        self.assertEqual(got["props"]["aimost_answers"]["1"]["option"], 2)
+        self.assertIn("Chosen 1 of 2", got["message"])
         self.assertEqual(got["props"]["aimost_card"]["requester"], "BA", "a redraw keeps who asked")
-        part2 = [a for att in got["props"]["attachments"] for a in att.get("actions") or []
-                 if a["integration"]["context"].get("part") == 2]
-        self.assertTrue(part2, "the second part still has its buttons")
         self.assertTrue(self.mm.requests("PUT", r"/posts/%s/patch" % card["id"]), "written by the edge through the posts API")
-        ctx2 = part2[0]["integration"]["context"]
-        code, r = e.handle_action({"user_id": "UA", "post_id": card["id"], "trigger_id": "T", "context": ctx2})
-        self.assertEqual(self.mm.posts[card["id"]]["props"]["aimost_answers"]["2"]["option"], ctx2["option"],
-                         "the edge's own last write does not stop the next press")
-        self.assertEqual(len(self.records()), 2)
+        self.hit_part(e, card, 2, 1)
+        self.assertIn(questions.SEND, self.buttons(self.mm.posts[card["id"]]), "the edge's own last write does not stop "
+                                                                                 "the next press")
+        self.assertEqual(self.records(), [], "choices are not answers")
+
+    # ── several questions: a press is a choice, "📨 Send answers" sends them all (questions: "Several questions …")
+    def choosing_card(self, e):
+        spec = json.loads(json.dumps(SPEC2))
+        spec["to"] = ["alice"]
+        return self.card(e, self.ask_payload(spec=spec, to=["alice"]))
+
+    def test_a_choice_can_change_and_nothing_is_recorded_until_send(self):
+        e = self.edge()
+        card = self.choosing_card(e)
+        self.hit_part(e, card, 1, 1)
+        self.hit_part(e, card, 1, 2)                                     # changed
+        got = self.mm.posts[card["id"]]
+        names = [a["name"] for a in got["props"]["attachments"][0]["actions"]]
+        self.assertEqual(names[:2], ["yes", "✅ no"], "the chosen button carries ✅, the others stay")
+        self.assertNotIn(questions.SEND, self.buttons(got), "not every part has a choice yet")
+        self.assertEqual((self.records(), got["props"].get("aimost_answers")), ([], None))
+        self.assertEqual(got["props"]["aimost_choices"]["1"]["option"], 2)
+
+    def test_send_records_every_part_under_one_batch(self):
+        e = self.edge()
+        card = self.choosing_card(e)
+        self.hit_part(e, card, 1, 2)
+        self.hit_part(e, card, 2, 1)
+        code, r = self.hit(e, self.mm.posts[card["id"]], questions.SEND)
+        self.assertEqual((code, r), (200, {}))
+        recs = sorted(self.records(), key=lambda x: x["part"])
+        self.assertEqual([(x["part"], x["option"], x["user_id"]) for x in recs], [("1", 2, "UA"), ("2", 1, "UA")])
+        self.assertEqual({x["batch"] for x in recs}, {recs[0]["batch"]})
+        self.assertEqual(recs[0]["batch_parts"], ["1", "2"])
+        got = self.mm.posts[card["id"]]
+        self.assertNotIn("aimost_choices", got["props"])
+        self.assertEqual(sorted(got["props"]["aimost_answers"]), ["1", "2"])
+        self.assertTrue(got["message"].split("\n", 1)[1].startswith("✅"), got["message"])
+
+    def test_send_before_every_part_is_chosen_records_nothing(self):
+        e = self.edge()
+        card = self.choosing_card(e)
+        self.hit_part(e, card, 1, 2)
+        ctx = dict(self.part_ctx(card, 1, 2))
+        ctx = {k: v for k, v in ctx.items() if k not in ("part", "option", "csig")}
+        ctx["kind"] = "send"
+        code, r = self.press(e, card["id"], ctx)
+        self.assertEqual(r["ephemeral_text"], edgecards.NOT_ALL_CHOSEN)
+        self.assertEqual(self.records(), [])
+
+    def test_own_answer_in_several_questions_is_a_choice(self):
+        e = self.edge()
+        card = self.choosing_card(e)
+        ctx = [c for c in self.buttons(card).values() if c.get("part") == 2 and c.get("custom")][0]
+        e.handle_action({"user_id": "UA", "post_id": card["id"], "trigger_id": "T", "context": ctx})
+        st = self.mm.requests("POST", "/actions/dialogs/open")[-1][2]["dialog"]["state"]
+        self.assertEqual(e.handle_dialog({"user_id": "UA", "state": st, "submission": {"answer": "after 18:00"}}),
+                         (200, {}))
+        got = self.mm.posts[card["id"]]
+        self.assertEqual(self.records(), [], "a typed answer is a choice too, until sent")
+        self.assertIn("✅ «after 18:00»", got["props"]["attachments"][1]["text"])
+        self.assertIn("✅ " + questions.CUSTOM, self.buttons(got))
+        self.hit_part(e, card, 2, 2)                                     # changed to a button
+        self.assertNotIn("after 18:00", json.dumps(self.mm.posts[card["id"]]["props"]["attachments"], ensure_ascii=False))
+        e.handle_action({"user_id": "UA", "post_id": card["id"], "trigger_id": "T", "context": ctx})
+        st = self.mm.requests("POST", "/actions/dialogs/open")[-1][2]["dialog"]["state"]
+        e.handle_dialog({"user_id": "UA", "state": st, "submission": {"answer": "after 18:00"}})
+        self.hit_part(e, card, 1, 1)
+        self.hit(e, self.mm.posts[card["id"]], questions.SEND)
+        recs = sorted(self.records(), key=lambda x: x["part"])
+        self.assertEqual([(x["part"], x.get("option"), x.get("text")) for x in recs],
+                         [("1", 1, None), ("2", None, "after 18:00")])
+
+    def test_send_with_posts_off_keeps_the_records_in_the_card(self):
+        e = self.edge(EDGE_PRESS_POSTS="off")
+        card = self.choosing_card(e)
+        self.hit_part(e, card, 1, 2)
+        self.hit_part(e, card, 2, 1)
+        self.hit(e, self.mm.posts[card["id"]], questions.SEND)
+        self.assertEqual(self.records(), [], "no post in the thread")
+        recs = attest.records(self.mm.posts.values(), "uEDGE", card["id"])
+        self.assertEqual([(r["record"], r["part"]) for r in recs], [(card["id"] + ":1", "1"), (card["id"] + ":2", "2")])
+        self.assertEqual(len({r["batch"] for r in recs}), 1)
+
+    def test_a_single_question_press_is_still_the_answer(self):
+        e = self.edge()
+        card = self.card(e, self.ask_payload())
+        self.hit(e, card, "yes", user="UB")
+        self.assertEqual([r.get("batch") for r in self.records()], [None])
+        self.assertEqual(self.mm.posts[card["id"]]["props"]["aimost_answers"]["1"]["option"], 1)
 
     def sink_spec(self, url, ctx=None):
         spec = json.loads(json.dumps(SPEC2))
@@ -796,6 +872,7 @@ class EdgeCards(World):
     def two_part_card(self, e, rid="RQ"):
         spec = json.loads(json.dumps(SPEC2))
         spec["to"] = ["alice"]
+        spec["sink"] = "tracker"          # done marks are a sink's; a sink's question keeps press = answer
         return self.card(e, self.ask_payload(spec=spec, to=["alice"]), rid=rid)
 
     def plugin_writes(self, card, marks, edit_at=555555):

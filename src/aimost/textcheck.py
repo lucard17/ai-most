@@ -71,6 +71,7 @@ class Draft:
             out.append(self.ask.get("context") or "")
             for p in self.ask.get("parts") or []:
                 out.append((p.get("title") or "") + "\n" + (p.get("text") or ""))
+                out += [str(x) for x in p.get("explain") or [] if x]       # the buttons' meanings stand on the card too
         return out
 
     def map_text(self, fn: Callable[[str], str]) -> None:
@@ -84,6 +85,8 @@ class Draft:
                 for k in ("title", "text"):
                     if p.get(k):
                         p[k] = fn(p[k])
+                if p.get("explain"):
+                    p["explain"] = [fn(x) if x else x for x in p["explain"]]
 
 
 def _strip_code(text: str) -> str:

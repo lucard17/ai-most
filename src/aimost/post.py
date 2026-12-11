@@ -28,7 +28,7 @@ import urllib.error
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import askstore, attest, cardreq, connections, inbox, mattermost, paths, plugins, questions, textcheck
+from . import askstore, attest, cardreq, connections, edgecards, inbox, mattermost, paths, plugins, questions, textcheck
 from .names import P
 
 
@@ -372,7 +372,8 @@ class Poster:
             spec["context"] = self.sign(spec.get("context") or "")   # in the spec: the edge redraws the post from it
         qid = questions.new_id()
         edge = self.edge_id()
-        payload = {"kind": "ask", "q": qid, "spec": spec, "to": spec["to"], "mention": spec.get("mention") or [],
+        # the meanings also folded into each part's text: an edge older than them still shows them (``questions.wire``)
+        payload = {"kind": "ask", "q": qid, "spec": questions.wire(spec), "to": spec["to"], "mention": spec.get("mention") or [],
                    "ask_button": cardreq.ask_button(self.conn)}
         try:
             p = self._as_member(lambda: self.channel_name(cid), lambda: cardreq.ask(
@@ -391,7 +392,8 @@ class Poster:
         return [f"posted ({self.conn['NAME']}, post {p['id']}) {permalink(self.conn, p['id'])}",
                 f"question {qid} — the answer comes into the inbox as an answer event" +
                 (f"; deadline {ttl:g} h — unanswered by then, the bridge cancels it" if ttl else
-                 f"; lost its point — `aimost post --cancel {qid} \"<why>\"`")]
+                 f"; lost its point — `aimost post --cancel {qid} \"<why>\"`"),
+                "the card as the person sees it:\n" + questions.preview(spec, [edgecards.DECLINE])]
 
     def edge_id(self) -> str:
         """The edge account's id as the server says it; a card is asked for only from that account."""

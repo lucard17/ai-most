@@ -283,8 +283,9 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
     # a one-part question is pressed on the text the role posted (the registry keeps its hash); a question of several parts
     # is redrawn after each part, so no single text stands for it
     one_text = reg.get("hash") if len(spec.get("parts") or []) == 1 else None
-    items = [(str(r.get("part")), {x: r[x] for x in ("option", "text", "by", "user_id", "at", "record_at") if x in r}, "")
-             for r in recs if r.get("kind") == "answer" and not r.get("declined")
+    items = [(str(r.get("part")), {x: r[x] for x in ("option", "text", "by", "user_id", "at", "record_at", "batch")
+                                   if x in r}, "")
+             for r in complete(recs) if r.get("kind") == "answer" and not r.get("declined")
              and (not one_text or r.get("hash") == one_text)]
     if sink:
         for part, c in sorted(attest.claimed(props, P("answers")).items()):
@@ -293,6 +294,7 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
                 if said:
                     items.append((part, dict(c, **said), c["done"]))
     items.sort(key=lambda x: (int(x[0]) if x[0].isdigit() else 0, x[1].get("at") or 0))
+    sent: Dict[str, List[tuple]] = {}     # a batch ("📨 Send answers") → its parts: one event for all of them
     for part, a, done in items:
         k = f"{p['id']}:{part}:{a.get('at')}"
         # ``done`` — the sink's own side took the press and recorded the answer (its plugin said so over the server):
@@ -322,12 +324,25 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
             if text is None:
                 continue
             role = "owner"
+        elif a.get("batch"):
+            sent.setdefault(a["batch"], []).append((part, title, shown, a))
+            continue
         else:
             text = f"answer to {q} item {part} «{title}»: {shown}" + (READBACK if a.get("text") else "")
             role = "owner" if a["user_id"] in ctx.owner_ids(asker) else "person"
         if connections.admitted(ctx.c, asker):
             put_event(asker, text, sender=by, kind="answer", via=ctx.name, role=role, thread=thread)
         log(f"[{ctx.name}] {q} item {part} → {asker}")
+    for got in sent.values():
+        a = got[0][3]
+        by = ctx.user(a["user_id"])["username"]
+        text = f"answers to {q}, sent together:\n" + "\n".join(f"item {part} «{title}»: {shown}"
+                                                                 for part, title, shown, _ in got) + \
+            (READBACK if any(x[3].get("text") for x in got) else "")
+        if connections.admitted(ctx.c, asker):
+            put_event(asker, text, sender=by, kind="answer", via=ctx.name, thread=p.get("root_id") or p["id"],
+                      role="owner" if a["user_id"] in ctx.owner_ids(asker) else "person")
+        log(f"[{ctx.name}] {q} items {','.join(x[0] for x in got)} → {asker}, one event")
     if first_decline and not gone:
         k = f"{p['id']}:declined:{first_decline['record']}"
         if k not in answered:
@@ -349,13 +364,24 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
         askstore.ask_record(asker, {"q": q, "state": "answered"})
 
 
+def complete(recs: List[dict]) -> List[dict]:
+    """The records without those of an unfinished "📨 Send answers": a record naming a ``batch`` counts only when the
+    records of every part its ``batch_parts`` names are there (the edge posts them one by one; one may be missing)."""
+    have: Dict[str, set] = {}
+    for r in recs:
+        if r.get("batch"):
+            have.setdefault(str(r["batch"]), set()).add(str(r.get("part")))
+    return [r for r in recs if not r.get("batch") or
+            {str(x) for x in (r.get("batch_parts") or [])} <= have.get(str(r["batch"]), set())]
+
+
 def ask_state(ctx: Ctx, post: dict, who: Optional[str] = None, unread: str = "") -> str:
     """``askstore.ask_state`` with the answered parts counted from the edge's records, not from the post's claim. When the
     records cannot be read: raises, or answers ``unread`` if one is given."""
     n = 0
     if (post.get("props") or {}).get(P("answers")):
         try:
-            n = len({str(r.get("part")) for r in ctx.presses(post["id"], who)
+            n = len({str(r.get("part")) for r in complete(ctx.presses(post["id"], who))
                      if r.get("kind") == "answer" and not r.get("declined")})
         except Exception:
             if unread:

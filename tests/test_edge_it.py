@@ -73,29 +73,36 @@ class RealEdge(unittest.TestCase):
                 "parts": [{"title": "now?", "text": "", "options": ["yes", "no"]},
                           {"title": "notify?", "text": "", "options": ["yes", "no"]}]}
         post = self.ask(spec, {"secret": self.secret})
-        self.press(post, 1, 2, self.owner)
+        self.press(post, 1, 2, self.owner)                   # several questions: a press is a choice until 📨
+        self.press(post, 2, 1, self.owner)
+        got = self.call("GET", f"/posts/{post['id']}")
+        self.assertNotIn("aimost_answers", got["props"])
+        self.assertIn("All chosen", got["message"])
+        # not the addressee: the edge answers ephemerally, the post does not change
+        self.call("POST", f"/posts/{post['id']}/actions/send", {}, token=self.colleague)
+        self.assertNotIn("aimost_answers", self.call("GET", f"/posts/{post['id']}")["props"])
+        self.call("POST", f"/posts/{post['id']}/actions/send", {}, token=self.owner)
         got = self.call("GET", f"/posts/{post['id']}")
         a = got["props"]["aimost_answers"]["1"]
         self.assertEqual((a["option"], a["by"], a["user_id"]), (2, "owner", IT["AIMOST_IT_USER_ID_OWNER"]))
         self.assertEqual(got["props"]["aimost_ask"]["parts"], spec["parts"], "the spec survives the redraw")
         self.assertEqual(got["props"]["aimost_card"]["requester"], self.bot_id, "and so does who asked")
         # the press is also a post of the edge account in the thread of a channel the edge is not a member of (Q3), with the
-        # user id of the server's callback
+        # user id of the server's callback; one record per sent part, under one batch
         th = self.call("GET", f"/posts/{post['id']}/thread")
-        (rec,) = [x for x in th["posts"].values() if (x.get("props") or {}).get("aimost_press")]
+        recs = sorted((x for x in th["posts"].values() if (x.get("props") or {}).get("aimost_press")),
+                      key=lambda x: x["props"]["aimost_press"]["part"])
+        self.assertEqual(len(recs), 2)
+        rec = recs[0]
         self.assertEqual((rec["user_id"], rec["channel_id"], rec["root_id"]),
                          (IT["AIMOST_IT_EDGE_BOT_ID"], self.channel, post["id"]))
         self.assertEqual({k: rec["props"]["aimost_press"][k] for k in ("kind", "part", "option", "user_id", "author",
-                                                                       "requester")},
+                                                                       "requester", "batch_parts")},
                          {"kind": "answer", "part": "1", "option": 2, "user_id": IT["AIMOST_IT_USER_ID_OWNER"],
-                          "author": IT["AIMOST_IT_EDGE_BOT_ID"], "requester": self.bot_id})
+                          "author": IT["AIMOST_IT_EDGE_BOT_ID"], "requester": self.bot_id, "batch_parts": ["1", "2"]})
+        self.assertEqual(rec["props"]["aimost_press"]["batch"], recs[1]["props"]["aimost_press"]["batch"])
         members = [m["user_id"] for m in self.call("GET", f"/channels/{self.channel}/members", token=self.owner)]
         self.assertNotIn(IT["AIMOST_IT_EDGE_BOT_ID"], members, "the edge is not a member of that channel")
-        self.assertIn("Answered 1 of 2", got["message"])
-        # not the addressee: the edge answers ephemerally, the post does not change
-        self.press(got, 2, 1, self.colleague)
-        again = self.call("GET", f"/posts/{post['id']}")
-        self.assertNotIn("2", again["props"]["aimost_answers"])
 
     def test_a_press_without_a_record_post(self):
         """EDGE_PRESS_POSTS=off on the real server: the record goes into the card, no post appears in its thread, and the
@@ -119,12 +126,14 @@ class RealEdge(unittest.TestCase):
             self.assertEqual(code, 200, r)
             card_id = r["text"].split()[-1]
             card = self.call("GET", f"/posts/{card_id}")
-            for part in (1, 2):
-                ctx = {"q": payload["q"], "part": part, "option": 1, "card": card["props"]["aimost_card"]["nonce"]}
+            nonce = card["props"]["aimost_card"]["nonce"]
+            for ctx in ({"q": payload["q"], "part": 1, "option": 1}, {"q": payload["q"], "part": 2, "option": 1},
+                        {"kind": "send", "q": payload["q"]}):     # two choices, then 📨 — the edge's own writes between
+                ctx = dict(ctx, card=nonce)
                 ctx["csig"] = edgecards.sign(e, ctx)
                 code, r = e.handle_action({"user_id": IT["AIMOST_IT_USER_ID_OWNER"], "post_id": card_id,
                                            "trigger_id": "T", "context": ctx})
-                self.assertEqual((code, r), (200, {}), f"part {part}")
+                self.assertEqual((code, r), (200, {}), ctx)
             th = self.call("GET", f"/posts/{card_id}/thread")
             self.assertEqual([x for x in th["posts"].values() if (x.get("props") or {}).get("aimost_press")], [],
                              "no record post")

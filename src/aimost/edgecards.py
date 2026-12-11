@@ -400,10 +400,14 @@ def _confirm(edge: "Edge", req: dict, body: dict, bot: dict) -> str:
     return _publish(edge, req, _head(mention, bot) + "\n" + msg, props)
 
 
+CHOICES = P("choices")     # the choices of a question of several parts not sent yet: display only, no record (spec: edge)
+NOT_ALL_CHOSEN = "Not every question has a choice yet — choose one in each, then send."
+
+
 def draw_question(edge: "Edge", q: str, spec: dict, answers: dict, agent: str, nonce: str, ask_button: bool,
-                  bot_name: str) -> Tuple[str, list]:
-    """The message and the sealed attachments of a question card, for the answers given so far."""
-    msg, atts = questions.render(q, spec, answers, agent, {}, edge.action_url, tag=False)
+                  bot_name: str, choices: Optional[dict] = None) -> Tuple[str, list]:
+    """The message and the sealed attachments of a question card, for the answers given so far and the choices not sent."""
+    msg, atts = questions.render(q, spec, answers, agent, {}, edge.action_url, tag=False, drafts=choices)
     if len(answers) < len(spec["parts"]):
         atts += _extra_buttons(edge, {"q": q, "agent": agent, "to": spec.get("to")}, True, ask_button)
     return _head(spec.get("mention") or [], {"username": bot_name}) + "\n" + msg, seal(edge, atts, nonce)
@@ -478,14 +482,23 @@ def _change(edge: "Edge", body: dict, bot: dict) -> str:
     spec = props.get(P("ask")) or {}
     if _load(edge)["specs"].get(post["id"]) != _spec_hash(spec):
         raise Refused("the spec on the card is not the one the edge published")
-    marks = props.get(P("answers")) or {}
-    answers = {k: {**({"option": m["option"]} if m.get("option") else {"text": m.get("text", "")}), "by": m["by"]}
-               for k, m in marks.items() if isinstance(m, dict) and m.get("by")}
-    msg, atts = draw_question(edge, meta["q"], spec, answers, meta.get("agent") or "", meta["nonce"],
-                              bool(meta.get("ask_button")), bot.get("username") or "")
+    msg, atts = draw_question(edge, meta["q"], spec, _given(props), meta.get("agent") or "", meta["nonce"],
+                              bool(meta.get("ask_button")), bot.get("username") or "", _choices(props))
     props["attachments"] = atts
     write(edge, post["id"], msg, props)
     return post["id"]
+
+
+def _given(props: dict) -> dict:
+    """The answers the card shows: ``aimost_answers`` as ``render`` takes them."""
+    marks = props.get(P("answers")) or {}
+    return {k: {**({"option": m["option"]} if m.get("option") else {"text": m.get("text", "")}), "by": m["by"]}
+            for k, m in marks.items() if isinstance(m, dict) and m.get("by")}
+
+
+def _choices(props: dict) -> dict:
+    c = props.get(CHOICES)
+    return {k: v for k, v in c.items() if isinstance(v, dict)} if isinstance(c, dict) else {}
 
 
 # ── a press on a card ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -536,6 +549,8 @@ def press(edge: "Edge", body: dict):
         return _press_discuss(edge, post, props, uid, user)
     if kind == "decline":
         return _press_decline(edge, post, props, spec, meta, uid, user)
+    if kind == "send":
+        return _press_send(edge, post, props, spec, meta, uid, user)
     return _press_part(edge, post, props, spec, meta, ctx, body, uid, user)
 
 
@@ -628,10 +643,55 @@ def _press_part(edge: "Edge", post: dict, props: dict, spec: dict, meta: dict, c
             raise ValueError
     except (KeyError, ValueError, TypeError):
         return 200, {"ephemeral_text": NOT_RECORDED}
+    if questions.choosing(spec):
+        _choose(edge, post, props, spec, meta, str(n), {"option": m}, uid, user)
+        return 200, {}
     rec = edge.record_press(post["id"], uid, user, "answer", props, part=str(n), option=m)
     if not rec:
         return 200, {"ephemeral_text": NOT_RECORDED}
     _answered(edge, post, props, spec, meta, str(n), {"option": m}, uid, user, rec)
+    return 200, {}
+
+
+def _choose(edge: "Edge", post: dict, props: dict, spec: dict, meta: dict, part: str, what: dict, uid: str,
+            user: str) -> None:
+    """A question of several parts (``questions.choosing``): a press is a choice, not an answer — the card shows it with ✅,
+    it can change, and nothing is recorded or reaches the session until "📨 Send answers"."""
+    choices = _choices(props)
+    choices[part] = dict(what, by=user, user_id=uid)
+    props[CHOICES] = choices
+    _redraw_own(edge, post, props, spec, meta)
+
+
+def _redraw_own(edge: "Edge", post: dict, props: dict, spec: dict, meta: dict) -> None:
+    msg, atts = draw_question(edge, meta["q"], spec, _given(props), meta.get("agent") or "", meta["nonce"],
+                              bool(meta.get("ask_button")), edge.username(meta["requester"]), _choices(props))
+    props["attachments"] = atts
+    write(edge, post["id"], msg, props)
+
+
+def _press_send(edge: "Edge", post: dict, props: dict, spec: dict, meta: dict, uid: str, user: str):
+    """"📨 Send answers": every chosen part becomes an answer at once. Each part is recorded as a press of its own (an
+    ``answer`` record, as a single press is), all naming the same ``batch`` and its ``batch_parts``, so the bridge puts
+    them into the session's inbox as one event; the presser of 📨 is who answers."""
+    from .edge import NOT_RECORDED, _now_ms
+    if not questions.choosing(spec):
+        return 200, {"ephemeral_text": NOT_RECORDED}
+    given, choices = _given(props), _choices(props)
+    todo = [str(n) for n in range(1, len(spec["parts"]) + 1) if str(n) not in given]
+    if not todo or any(k not in choices for k in todo):
+        return 200, {"ephemeral_text": NOT_ALL_CHOSEN}
+    batch = f"{post['id']}:{_now_ms()}"
+    marks = dict(props.get(P("answers")) or {})
+    for k in todo:
+        what = {x: choices[k][x] for x in ("option", "text") if choices[k].get(x)}
+        rec = edge.record_press(post["id"], uid, user, "answer", props, part=k, batch=batch, batch_parts=todo, **what)
+        if not rec:
+            return 200, {"ephemeral_text": NOT_RECORDED}
+        marks[k] = dict(what, by=user, user_id=uid, at=rec["at"])
+    props[P("answers")] = marks
+    props.pop(CHOICES, None)
+    _redraw_own(edge, post, props, spec, meta)
     return 200, {}
 
 
@@ -694,6 +754,9 @@ def dialog(edge: "Edge", st: dict, body: dict):
     if not text:
         return 200, {"errors": {"answer": "empty answer"}}
     part = str(st["part"])
+    if questions.choosing(spec):
+        _choose(edge, post, props, spec, meta, part, {"text": text}, uid, user)
+        return 200, {}
     rec = edge.record_press(post_id, uid, user, "answer", props, part=part, text=text)
     if not rec:
         return 200, {"errors": {"answer": NOT_RECORDED}}

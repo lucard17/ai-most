@@ -70,17 +70,43 @@ class OptionMeaning(IsolatedTest):
     def test_bare_labels_without_meaning_are_refused(self):
         m = self.refused(["What do we do with repo!58?", "1", "2", "3", "--rec", "1"])
         self.assertIn("meaning", m)
-        self.assertIn('"context"', m)
-        self.assertIn("1. ", m)
+        self.assertIn('"1 :: <what and why>"', m)
+        self.assertIn('{"label": "1", "text": "<what and why>"}', m)
         for opts in (["1.", "2."], ["A", "B"], ["a)", "b)"]):
             self.refused({"parts": [{"title": "Q?", "options": opts}]})
         self.refused({"context": "1. Merge", "parts": [{"title": "Q?", "options": ["1", "2"]}]})   # 2 has no line
 
     def test_the_list_in_context_or_text_passes(self):
-        q.check({"context": "1. Merge as it is (Recommended)\n2. Ask for changes\n3. Close",
-                 "parts": [{"title": "Q?", "options": ["1", "2", "3"]}]})
-        q.check({"parts": [{"title": "Q?", "text": "A) keep\nB) drop", "options": ["A", "B"]}]})
-        q.check({"context": "Options:\n  1 — merge\n  2 — wait", "parts": [{"title": "Q?", "options": ["1", "2"]}]})
+        s = q.check({"context": "1. Merge as it is (Recommended)\n2. Ask for changes\n3. Close",
+                     "parts": [{"title": "Q?", "options": ["1", "2", "3"]}]})
+        self.assertEqual((s["context"], s["parts"][0]["explain"]),
+                         ("", ["Merge as it is (Recommended)", "Ask for changes", "Close"]), "the lines move to the buttons")
+        s = q.check({"parts": [{"title": "Q?", "text": "A) keep\nB) drop", "options": ["A", "B"]}]})
+        self.assertEqual((s["parts"][0]["text"], s["parts"][0]["explain"]), ("", ["keep", "drop"]))
+        s = q.check({"context": "Options:\n  1 — merge\n  2 — wait", "parts": [{"title": "Q?", "options": ["1", "2"]}]})
+        self.assertEqual((s["context"], s["parts"][0]["explain"]), ("Options:", ["merge", "wait"]))
+
+    def test_a_day_summary_is_no_meaning(self):
+        """The prototype glued "1. #232 merged" of a day summary to button 1: a list that is not exactly one line per
+        button, consecutive and in order, is refused."""
+        day = "Today:\n1. #232 merged\n2. #233 open\nWhat next?\n1. Release\n2. Wait"
+        m = self.refused({"context": day, "parts": [{"title": "Q?", "options": ["1", "2"]}]})
+        self.assertIn("4 line(s)", m)
+        for ctx in ("1. Release\nnote\n2. Wait",            # not consecutive
+                    "2. Wait\n1. Release",                    # not in order
+                    "1. Release\n2. Wait\n3. Later"):        # more lines than buttons
+            with self.subTest(ctx=ctx):
+                self.refused({"context": ctx, "parts": [{"title": "Q?", "options": ["1", "2"]}]})
+
+    def test_several_parts_take_no_list_from_the_shared_context(self):
+        self.refused({"context": "1. Release\n2. Wait", "parts": [{"title": "Q?", "options": ["1", "2"]},
+                                                                  {"title": "R?", "options": ["yes", "no"]}]})
+        s = q.check({"context": "", "parts": [{"title": "Q?", "text": "1. Release\n2. Wait", "options": ["1", "2"]},
+                                              {"title": "R?", "options": ["yes", "no"]}]})
+        self.assertEqual(s["parts"][0]["explain"], ["Release", "Wait"])
+
+    def test_mixed_bare_and_word_buttons_are_refused(self):
+        self.refused({"context": "1. Release", "parts": [{"title": "Q?", "options": ["1", "Wait"]}]})
 
     def test_word_options_are_not_checked(self):
         q.from_args(["Merge now?", "Merge", "Wait"])
@@ -91,7 +117,7 @@ class OptionMeaning(IsolatedTest):
         with self.assertRaises(q.AskError) as e:
             q.from_args(["Deploy now?", "x" * 60, "No"])
         self.assertNotIn("separate post", str(e.exception))
-        self.assertIn('"context"', str(e.exception))
+        self.assertIn('"label"', str(e.exception))
 
 
 class OptionLength(IsolatedTest):
@@ -110,7 +136,8 @@ class OptionLength(IsolatedTest):
         self.assertIn("option 1", m)
         self.assertIn("200 characters", m)
         self.assertIn("at most 40", m)
-        self.assertIn("post text above the buttons", m)
+        self.assertIn("next to its button", m)
+        self.assertIn('"1 :: <what and why>"', m)
         self.assertIn("--rec 1", m)
 
     def test_a_short_option_passes(self):
@@ -173,7 +200,7 @@ class Render(unittest.TestCase):
 
     def test_buttons_signed_and_slim(self):
         msg, atts = q.render("ask-1", self.spec, {}, "deployer", AUTH, URL)
-        self.assertEqual(msg, "❓ Release 2\n_Answered 0 of 2._")
+        self.assertEqual(msg, f"❓ Release 2\n_Chosen 0 of 2 — a choice can change until {q.SEND} is pressed._")
         acts = atts[0]["actions"]
         self.assertEqual([a["name"] for a in acts], ["⭐ yes", "no", q.CUSTOM])
         ctx = acts[1]["integration"]["context"]
@@ -191,7 +218,7 @@ class Render(unittest.TestCase):
     def test_mentions_first_line_and_titles_in_body(self):
         s = dict(self.spec, mention=["ann", "bob"], context="")
         msg, _ = q.render("ask-1", s, {}, "r", AUTH, URL)
-        self.assertEqual(msg.split("\n")[:3], ["@ann @bob", "❓ 1. Deploy?", "2. Notify?"])
+        self.assertEqual(msg.split("\n")[:3], ["@ann @bob", "❓ • Deploy?", "• Notify?"])
 
     def test_already_mentioned_not_repeated(self):
         s = dict(self.spec, mention=["ann"], context="@ann-bot writes; @ann please look")
@@ -216,6 +243,111 @@ class Render(unittest.TestCase):
                          (q.DISCUSS, "discuss", ["ann"]))
         _, atts = q.render("ask-1", s, {"1": {"option": 1, "by": "a"}, "2": {"option": 1, "by": "a"}}, "r", AUTH, URL)
         self.assertNotIn(q.DISCUSS, json.dumps(atts, ensure_ascii=False))
+
+
+class CardOptions(IsolatedTest):
+    """(questions: "An option carries its meaning on the card") a label with its meaning, shown one line per button."""
+
+    def test_a_dict_option(self):
+        s = q.check(q.norm_rec({"parts": [{"title": "Merge?", "options": [
+            {"label": "✅ Merge", "text": "merge the spec, code starts"}, {"label": "⏳ Wait"}], "rec": "✅ Merge"}]}))
+        part = s["parts"][0]
+        self.assertEqual((part["options"], part["explain"], part["rec"]),
+                         (["✅ Merge", "⏳ Wait"], ["merge the spec, code starts", ""], 1))
+        with self.assertRaises(q.AskError) as e:
+            q.check({"parts": [{"title": "Q?", "options": [{"text": "no label"}, "b"]}]})
+        self.assertEqual(e.exception.code, 4)
+
+    def test_a_colon_colon_option_on_the_command_line(self):
+        s = q.from_args(["Merge?", "✅ Merge :: merge the spec", "⏳ Wait :: not yet", "--rec", "1"])
+        self.assertEqual((s["parts"][0]["options"], s["parts"][0]["explain"]),
+                         (["✅ Merge", "⏳ Wait"], ["merge the spec", "not yet"]))
+        s = q.from_args(["Which?", "std::move", "copy"])
+        self.assertEqual(s["parts"][0]["options"], ["std::move", "copy"], "no spaces around — part of the label")
+        self.assertNotIn("explain", s["parts"][0])
+
+    def test_the_label_limit_counts_the_label_only(self):
+        q.from_args(["Merge?", "Merge :: " + "x" * 300, "Wait"])
+        with self.assertRaises(q.AskError):
+            q.from_args(["Merge?", "x" * 41 + " :: meaning", "Wait"])
+
+    def test_a_numbered_button_with_its_meaning_needs_no_list(self):
+        s = q.from_args(["What do we do?", "1 :: merge", "2 :: wait", "--rec", "1"])
+        self.assertEqual(s["parts"][0]["explain"], ["merge", "wait"])
+
+    def test_one_line_per_button_above_the_buttons(self):
+        spec = q.from_args(["Merge?", "✅ Merge :: merge the spec, **code** starts", "⏳ Wait :: not yet", "--rec", "1"])
+        spec["parts"][0]["text"] = "why"
+        _, atts = q.render("ask-1", spec, {}, "r", AUTH, URL)
+        self.assertEqual(atts[0]["title"], "Merge?", "one part: the question alone, no number")
+        self.assertEqual(atts[0]["text"], "why\n\n⭐ **✅ Merge** — merge the spec, **code** starts\n**⏳ Wait** — not yet")
+        self.assertEqual([a["name"] for a in atts[0]["actions"]], ["⭐ ✅ Merge", "⏳ Wait", q.CUSTOM])
+
+    def test_an_answered_part_shows_the_label_its_meaning_and_who(self):
+        spec = q.from_args(["Merge?", "✅ Merge :: merge the spec", "⏳ Wait :: not yet"])
+        _, atts = q.render("ask-1", spec, {"1": {"option": 1, "by": "ann"}}, "r", AUTH, URL)
+        self.assertEqual(atts[0]["text"], "✅ **✅ Merge** — merge the spec · @ann")
+
+    def test_several_parts_are_titled_question_n_of_m(self):
+        spec = {"context": "", "parts": [{"title": "A?", "text": "", "options": ["y", "n"]},
+                                         {"title": "B?", "text": "", "options": ["y", "n"]}]}
+        _, atts = q.render("ask-1", spec, {}, "r", AUTH, URL)
+        self.assertEqual([a["title"] for a in atts], ["Question 1 of 2: A?", "Question 2 of 2: B?"])
+
+    def test_the_card_as_the_person_sees_it(self):
+        spec = q.from_args(["Merge?", "✅ Merge :: merge the spec", "⏳ Wait :: not yet", "--rec", "1"])
+        text = q.preview(spec, ["🚫 Decline"])
+        self.assertIn("Merge?\n⭐ **✅ Merge** — merge the spec\n**⏳ Wait** — not yet\n"
+                      f"[⭐ ✅ Merge]  [⏳ Wait]  [{q.CUSTOM}]", text)
+        self.assertTrue(text.endswith("[🚫 Decline]"))
+
+
+class OldEdge(IsolatedTest):
+    """(questions: "An option carries its meaning on the card") an edge older than the meanings still shows them."""
+
+    def test_the_meanings_are_folded_into_the_text_and_taken_out_again(self):
+        spec = q.from_args(["Merge?", "1 :: merge the spec", "2 :: wait"])
+        spec["parts"][0]["text"] = "why"
+        sent = q.wire(spec)
+        part = sent["parts"][0]
+        self.assertEqual(part["text"], "why\n\n1 — merge the spec\n2 — wait", "what an old edge draws: text")
+        self.assertEqual(spec["parts"][0]["text"], "why", "the spec itself is not touched")
+        # an old edge's own check: a bare label needs a line starting with it — the folded lines are those lines
+        for label in ("1", "2"):
+            self.assertTrue(any(ln.startswith(label + " ") for ln in part["text"].splitlines()))
+        back = q.check(q.norm_rec(json.loads(json.dumps(sent))))
+        self.assertEqual(back["parts"][0], spec["parts"][0], "a current edge takes the fold out again")
+
+    def test_nothing_is_folded_without_meanings(self):
+        spec = q.from_args(["Merge?", "Merge", "Wait"])
+        self.assertEqual(q.wire(spec), spec)
+
+
+class Choices(unittest.TestCase):
+    """(questions: "Several questions are answered together") a choice is shown and can change; 📨 sends them all."""
+    spec = {"context": "c", "parts": [{"title": "A?", "text": "", "options": ["y", "n"], "rec": 1},
+                                      {"title": "B?", "text": "", "options": ["y", "n"]}]}
+
+    def test_a_choice_carries_a_check_and_the_send_button_waits_for_every_part(self):
+        msg, atts = q.render("ask-1", self.spec, {}, "r", AUTH, URL, drafts={"1": {"option": 2, "by": "ann"}})
+        self.assertEqual([a["name"] for a in atts[0]["actions"]][:2], ["⭐ y", "✅ n"])
+        self.assertNotIn(q.SEND, json.dumps(atts, ensure_ascii=False))
+        self.assertIn("Chosen 1 of 2", msg)
+        msg, atts = q.render("ask-1", self.spec, {}, "r", AUTH, URL,
+                             drafts={"1": {"option": 2, "by": "ann"}, "2": {"text": "later", "by": "ann"}})
+        self.assertIn("✅ «later»", atts[1]["text"])
+        self.assertEqual(atts[1]["actions"][-1]["name"], "✅ " + q.CUSTOM)
+        send = atts[2]["actions"][0]
+        self.assertEqual((send["name"], send["integration"]["context"]["kind"]), (q.SEND, "send"))
+        self.assertIn("All chosen", msg)
+
+    def test_a_single_question_and_a_sinks_question_do_not_choose(self):
+        one = {"context": "", "parts": [self.spec["parts"][0]]}
+        self.assertFalse(q.choosing(one))
+        self.assertFalse(q.choosing(dict(self.spec, sink="tracker")))
+        self.assertTrue(q.choosing(self.spec))
+        msg, _ = q.render("ask-1", one, {}, "r", AUTH, URL, drafts={"1": {"option": 2, "by": "ann"}})
+        self.assertIn("Answered 0 of 1", msg)
 
 
 class Misc(unittest.TestCase):
