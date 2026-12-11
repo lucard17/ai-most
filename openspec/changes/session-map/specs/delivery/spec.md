@@ -9,7 +9,7 @@ A transcript SHALL NOT be read whole to find the latest name.
 A hook run of a session with a role SHALL write its entry when the id or the directory differs from the stored one, and MUST NOT write otherwise.
 
 **The lookup.** A lookup SHALL read the map first and take its entry only when that session's latest name, read from the end of its transcript, is still the role, and no transcript changed after the entry's time ends with the role's name.
-Those transcripts are found by their modification time and only their ends are read; the entry's time is the time it was written.
+Those transcripts are found by their modification time, and of each only what was appended since it was last read is read for a rename; the entry's time is the time it was written.
 Only a role without a valid entry SHALL be looked up among all transcripts; such a lookup MUST NOT run once per inbox in a pass of the dispatcher.
 
 #### Scenario: a session renamed away from the role
