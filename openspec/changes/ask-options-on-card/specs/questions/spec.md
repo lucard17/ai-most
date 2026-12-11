@@ -19,7 +19,7 @@ The message SHALL say that the meaning of a numbered button belongs in the *card
 **The good shape** the messages show SHALL put the numbered list into a `.json` spec, never into a separate post: into `context` for a question of one part, into each part's `text` for a question of several.
 
 **One line per button.** For a part whose buttons are bare labels, the explaining lines SHALL be one per button, labelled exactly as the buttons and in their order.
-A labelled line is one that starts with a label of the buttons' kind — digits for number buttons, the button's own letter, in its own case, for letter buttons — followed by "."
+A labelled line is one that starts with a label of the buttons' kind — a number for number buttons, any single letter in the buttons' case for letter buttons — followed by "."
 or ")" and a space.
 
 **Where, and the refusal.** They SHALL stand in the part's `text`, or in the `context` when the question has one part; a list there with more or fewer labelled lines, or a label out of order, MUST NOT be sent (exit code 4, nothing is posted).
@@ -112,3 +112,8 @@ Test: NEW — `tests/test_questions.py` (OptionMeaning.test_several_parts_need_t
 - **WHEN** the buttons are "A" and "B", the `context` holds "A) Deploy", "B) Wait" and a line "I think we should deploy"
 - **THEN** it passes: "I think" is not a labelled line
 Test: NEW — `tests/test_questions.py` (OptionMeaning.test_a_sentence_is_not_a_labelled_line)
+
+#### Scenario: more lettered points than letter buttons
+- **WHEN** the buttons are "A" and "B" and the `context` lists "A) Summary", "B) Facts", "C) Deploy", "D) Wait"
+- **THEN** refused with exit code 4: 2 buttons and 4 labelled lines
+Test: NEW — `tests/test_questions.py` (OptionMeaning.test_more_letters_than_buttons_are_refused)
