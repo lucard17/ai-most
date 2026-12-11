@@ -357,6 +357,22 @@ class EdgeCards(ChatWorld, IsolatedTest):
         self.assertTrue(self.chat.posts[card["id"]]["message"].endswith("⌛ expired without an answer"))
         self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["closed"], "expired")
 
+    def test_a_card_closed_to_the_bot_is_tried_again(self):
+        """A 403 on the card is not "gone": the record keeps no outcome, and a later pass closes the card."""
+        import fakechat
+        from aimost import confirm
+        card, cid, x, events = self.expired_world()
+
+        def forbidden(method, path):
+            if method == "GET" and path == f"/posts/{card['id']}":
+                raise fakechat.err(path, 403)
+        self.api_hook = forbidden
+        x.expire_confirmations()
+        self.assertNotIn("outcome", confirm.pending_record("deployer", cid))
+        self.api_hook = None
+        x.expire_confirmations()
+        self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["closed"], "expired")
+
     def test_a_record_older_than_a_week_is_left(self):
         from aimost import confirm
         card, cid, x, events = self.expired_world(age=confirm.PENDING_KEEP_S + 60)

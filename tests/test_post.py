@@ -714,3 +714,105 @@ class CancelConfirm(ChatWorld, IsolatedTest):
             self.poster().cancel("0badc0de", "moot")
         self.assertEqual(e.exception.code, 2)
         self.assertIn("no record of confirmation 0badc0de", str(e.exception))
+
+    # ── review of #244 ──
+    def held_request(self):
+        """``aimost confirm`` waiting, held after its first read of the card until the test lets it go: (thread, out,
+        first read done, go)."""
+        import threading
+        from aimost import confirm
+        real, first, go, n = confirm.look, threading.Event(), threading.Event(), []
+
+        def look(call, want):
+            n.append(1)
+            if len(n) == 2:
+                first.set()
+                go.wait(20)
+            return real(call, want)
+        p = mock.patch.object(confirm, "look", look)
+        p.start()
+        self.addCleanup(p.stop)
+        out = {}
+
+        def run():
+            try:
+                out["id"] = confirm.request("deployer", dict(self.SPEC), via="t", timeout=20)
+            except confirm.ConfirmError as e:
+                out["code"], out["why"] = e.code, str(e)
+        t = threading.Thread(target=run)
+        t.start()
+        self.assertTrue(first.wait(20))
+        return t, out, go
+
+    def test_a_yes_the_waiting_command_has_not_seen_stays_withdrawn_with_the_edge_down(self):
+        """A ✅ that neither the record nor a mark knows yet, then --cancel with the edge down: the waiting command must
+        not write a fresh mark that passes."""
+        from aimost import confirm
+        t, out, go = self.held_request()
+        card = self.cards()[-1]
+        cid = card["props"]["aimost_card"]["id"]
+        self.press_button(card, "✅ Confirm", self.ann)
+        self.edge_down()
+        with self.assertRaises(post.PostError) as e:
+            self.poster().cancel(cid, "moot")
+        self.assertEqual(e.exception.code, 3)
+        go.set()
+        t.join(20)
+        self.assertEqual(out.get("code"), 2, out)
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    def test_a_withdrawn_card_does_not_confirm_the_waiting_command(self):
+        from aimost import confirm
+        t, out, go = self.held_request()
+        card = self.cards()[-1]
+        cid = card["props"]["aimost_card"]["id"]
+        self.press_button(card, "✅ Confirm", self.ann)
+        self.poster().cancel(cid, "moot")
+        go.set()
+        t.join(20)
+        self.assertEqual(out.get("code"), 2, out)
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    def test_look_reads_a_withdrawn_card_as_closed(self):
+        from aimost import confirm, connections, mattermost
+        card, cid = self.pressed()
+        self.poster().cancel(cid, "moot")
+        conn = connections.connections()["t"]
+        got = confirm.look(lambda m, path, b=None: mattermost.api(conn, m, path, b, token="tok-deployer"),
+                           confirm.pending_record("deployer", cid))
+        self.assertEqual((got[0], got[1]["outcome"]), ("closed", "withdrawn"))
+
+    def test_an_older_edge_that_leaves_a_pressed_card_is_named(self):
+        from aimost import cardreq
+        card, cid = self.pressed()
+        msg = self.chat.posts[card["id"]]["message"]
+        with mock.patch.object(cardreq, "change", lambda *a, **k: None):    # answered, changed nothing
+            with self.assertRaises(post.PostError) as e:
+                self.poster().cancel(cid, "moot")
+        self.assertEqual(e.exception.code, 3)
+        self.assertIn("the card was not changed", str(e.exception))
+        self.assertEqual(self.chat.posts[card["id"]]["message"], msg)
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    def test_a_restored_mark_stays_withdrawn(self):
+        from aimost import confirm
+        card, cid = self.pressed()
+        f = confirm.record_path("deployer", cid)
+        copy = f.read_text()
+        self.edge_down()
+        with self.assertRaises(post.PostError):
+            self.poster().cancel(cid, "moot")
+        f.write_text(copy)                                   # the marks file set back from a copy
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    def test_the_bridge_writes_no_mark_over_a_withdrawal(self):
+        from aimost import confirm, connections, mattermost
+        card, cid = self.waited()
+        self.press_button(card, "✅ Confirm", self.ann)
+        self.assertEqual(confirm.withdraw("deployer", cid, "moot"), ("withdrawn", []), "a tombstone with no mark yet")
+        conn = connections.connections()["t"]
+        events = []
+        confirm.late_presses(conn, "deployer", lambda m, path, b=None: mattermost.api(conn, m, path, b, token="tok-deployer"),
+                             card["id"], lambda *a, **k: events.append(a))
+        self.assertEqual(events, [], "the session withdrew it itself: no event")
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")

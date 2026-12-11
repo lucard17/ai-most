@@ -507,7 +507,7 @@ class Poster:
         mark = confirm.peek(self.role, cid)
         withdraw = answer == "yes" or mark is not None
         ran: List[str] = []
-        if mark is not None:
+        if withdraw:                         # with no mark yet: a tombstone, so a mark written later does not pass
             state, ran = confirm.withdraw(self.role, cid, why)
             if state == "spent":
                 raise PostError(f"confirmation {cid}: the action already ran ({', '.join(ran) or 'used'}) — nothing "
@@ -524,8 +524,12 @@ class Poster:
             closed = confirm.card_closed(self.api("GET", f"/posts/{pid}"), edge) or {}
         except Exception:
             closed = {}
+        if withdraw and closed.get("outcome") != "withdrawn":
+            # an edge older than the withdrawal answers and leaves a pressed card as it was
+            raise PostError(f"confirmation {cid} is withdrawn here — AIMOST_CONFIRM={cid} no longer passes; the card was "
+                            "not changed: the edge left the pressed card as it was (an edge older than the withdrawal)", 3)
         outcome = closed.get("outcome") or ("withdrawn" if withdraw else "cancelled")
-        if outcome == "withdrawn" and not withdraw and confirm.peek(self.role, cid) is not None:
+        if outcome == "withdrawn" and not withdraw:
             confirm.withdraw(self.role, cid, why)            # pressed ✅ just before the close: the edge withdrew it
         if rec:
             confirm.settle(self.role, cid, {"closed": outcome, "why": why, "at": time.time()}, force=True)

@@ -211,7 +211,9 @@ class SpendChecksTheServer(ChatWorld, IsolatedTest):
         self.assertIsNone(self.spend(command="x"))
         self.assertEqual(confirm.withdraw("deployer", "a1b2c3d4", "moot"), ("withdrawn", ["x"]))
         self.assertEqual(self.spend(command="y"), "withdrawn")
-        self.assertEqual(confirm.withdraw("deployer", "ffffffff", "moot"), ("missing", []))
+        self.assertEqual(confirm.withdraw("deployer", "ffffffff", "moot"), ("withdrawn", []), "no mark: a tombstone")
+        self.assertEqual(confirm.spend("deployer", "ffffffff", command="x"), "withdrawn")
+        self.assertEqual(confirm.withdraw("deployer", "../x", "moot"), ("missing", []))
 
     def test_an_old_record(self):
         self.confirmed("a1b2c3d4", commands=["x"], at=int((time.time() - 1000) * 1000))

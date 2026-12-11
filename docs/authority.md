@@ -103,6 +103,7 @@ The event is only a notice: a command passes through the mark written from the r
 
 **Closing a confirmation.** `aimost post --cancel <confirmation id|post id> "<why>"` closes the role's own confirmation card: the edge removes the buttons and adds "⏹ cancelled: <why>", and a waiting `aimost confirm` stops (exit code 2).
 After ✅ it withdraws the confirmation: the mark stops passing at once, even with the edge down (then exit code 3, the card unchanged), and the card keeps "✅ confirmed" and gets "⏹ withdrawn: <why>".
+The withdrawal is kept in the mark and in the ledger, so neither a mark written later from the same ✅ nor a marks file set back from a copy passes; an edge older than the withdrawal leaves the pressed card as it was, and the command says so with exit code 3.
 An action that already ran is not withdrawn (exit code 2); of several `commands`, only those that have not run are withdrawn, and the answer names the ones that ran.
 A declined, closed or unknown confirmation is refused with exit code 2, and another role's card with exit code 3 — each changing nothing.
 The edge marks a closed card with `aimost_closed`; a press on it from a screen that still shows the buttons gets "⏹ This confirmation is closed: <why> — the press is not taken", and the hook's check against the server refuses a mark whose card is closed.

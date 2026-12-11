@@ -310,6 +310,16 @@ def ledger_read(role: str) -> Dict[str, List[str]]:
     return d if isinstance(d, dict) else {}
 
 
+def _withdrawn_key(cid: str) -> str:
+    return "\0withdrawn:" + cid
+
+
+def withdrawn(role: str, cid: str) -> bool:
+    """Confirmation ``cid`` of the role was withdrawn (``aimost post --cancel``): its mark says so, or the ledger does —
+    a marks file set back from a copy does not undo a withdrawal."""
+    return bool((peek(role, cid) or {}).get("withdrawn")) or _withdrawn_key(cid) in ledger_read(role)
+
+
 def ledger_write(role: str, d: Dict[str, List[str]]) -> None:
     p = ledger_path(role)
     paths.private_dir(p.parent)
@@ -454,7 +464,7 @@ def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[st
             return "missing"
         if not isinstance(rec, dict):
             return "missing"
-        if rec.get("withdrawn"):
+        if rec.get("withdrawn") or _withdrawn_key(cid) in ledger_read(role):
             return "withdrawn"
         if rec.get("used") is not False or now - float(rec.get("at") or 0) > TTL_S:
             return "used or older than 15 minutes"
@@ -494,20 +504,31 @@ def withdraw(role: str, cid: str, why: str, now: Optional[float] = None) -> Tupl
     """Withdraw the session's mark of confirmation ``cid`` (``aimost post --cancel`` after ✅), under the lock ``spend``
     takes. → (``missing`` | ``spent`` | ``withdrawn``, what has run under it): a spent mark — every listed command or
     merge has run — is left as it is; otherwise the mark stops passing for what has not run. What has run is read from
-    the mark and from the ledger, so a marks file set back does not hide a run."""
+    the mark and from the ledger, so a marks file set back does not hide a run. With no mark yet (a ✅ that a waiting
+    ``aimost confirm`` or the bridge has not written down) a tombstone is written, which no writer of a mark replaces.
+    The withdrawal is also journaled in the ledger, so a marks file restored from a copy does not bring the mark back."""
     if not ID_RE.match(cid or ""):
         return "missing", []
     now = time.time() if now is None else now
+    p = record_path(role, cid)
+    paths.private_dir(paths.marks_dir())
+    paths.private_dir(p.parent)
     try:
-        f = open(record_path(role, cid), "r+", encoding="utf-8")
-    except OSError:
-        return "missing", []
-    with f:
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        fd = None
+    if fd is not None:
+        with os.fdopen(fd, "w", encoding="utf-8") as t:
+            t.write(json.dumps({"id": cid, "at": now, "used": False, "withdrawn": {"why": why, "at": now}},
+                               ensure_ascii=False))
+        _journal_withdrawal(role, cid, why)
+        return "withdrawn", []
+    with open(p, "r+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         try:
             rec = json.loads(f.read() or "{}")
         except ValueError:
-            return "missing", []
+            rec = None
         if not isinstance(rec, dict):
             return "missing", []
         done = set(k for k in ledger_read(role).get(str(rec.get("record")), []) if isinstance(k, str))
@@ -524,7 +545,15 @@ def withdraw(role: str, cid: str, why: str, now: Optional[float] = None) -> Tupl
             f.seek(0)
             f.truncate()
             f.write(json.dumps(rec, ensure_ascii=False))
+        _journal_withdrawal(role, cid, why)
         return "withdrawn", ran
+
+
+def _journal_withdrawal(role: str, cid: str, why: str) -> None:
+    ledger = ledger_read(role)
+    if _withdrawn_key(cid) not in ledger:
+        ledger[_withdrawn_key(cid)] = [why]
+        ledger_write(role, ledger)
 
 
 # ── the post ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -781,6 +810,9 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
         if verdict == "changed":
             settle(role, cid, {"changed": True, "at": time.time()})
             raise ConfirmError("the post was not what this confirmation sent when it was pressed — not counted", 2)
+        if withdrawn(role, cid):            # the session withdrew it meanwhile: the ✅ does not count any more
+            raise ConfirmError("⏹ withdrawn — the confirmation was withdrawn after its ✅ (aimost post --cancel); ask "
+                               "again if the action is needed", 2)
         if peek(role, cid) is None:
             save(role, mark_of(want, done))
         settle(role, cid, press_outcome(done, "yes"))
@@ -822,13 +854,15 @@ def look(call: Callable[..., object], want: dict) -> Optional[Tuple[str, dict]]:
     yet. A failed read raises."""
     pid = want["post"]
     posts = attest.thread_of(call, pid)
+    card = next((x for x in posts if x.get("id") == pid), None)
+    mark = card_closed(card, want["edge"]) if card else None
+    if mark:                            # a closed card — also a ✅ withdrawn since — counts for nothing any more
+        return "closed", mark
     for done in attest.records(posts, want["edge"], pid):
         verdict = judge(want, done)
         if verdict is not None:
             return verdict, done
-    card = next((x for x in posts if x.get("id") == pid), None)
-    mark = card_closed(card, want["edge"]) if card else None
-    return ("closed", mark) if mark else None
+    return None
 
 
 def card_closed(post: dict, edge: str) -> Optional[dict]:
@@ -998,6 +1032,9 @@ def _tell(conn: dict, role: str, call: Callable[..., object], want: dict, put: C
     what = f"confirmation {cid} «{want['action']}»"
     if verdict == "no":
         text = f"{what}: ❌ declined by @{by} — do not run it"
+    elif withdrawn(role, cid):
+        settle(role, cid, {"closed": "withdrawn", "why": "", "at": time.time()})
+        return cid                       # the session withdrew it itself: no mark, no event
     elif time.time() - float(want.get("posted") or 0) > TTL_S:
         text = f"{what}: ✅ by @{by}, but later than 15 minutes after the card — too old; ask again"
     else:
@@ -1047,7 +1084,7 @@ def expire_pending(conn: dict, role: str, call: Callable[..., object], put: Call
                 continue
             card = call("GET", f"/posts/{want['post']}") or {}
         except urllib.error.HTTPError as e:
-            if e.code in (403, 404):
+            if e.code == 404:               # gone; a 403 may pass (a channel the bot left and rejoins): tried again
                 settle(role, cid, {"closed": "gone", "why": "", "at": time.time()})
                 out.append(cid)
             continue
