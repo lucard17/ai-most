@@ -10,9 +10,9 @@ Yet every turn of a role's session already runs the *bridge*'s hooks, which know
 ## What changes
 
 - The *bridge* keeps a map, one entry per role: the id of the session that last ran a hook under that role, its working directory and the time.
-  Every hook run of a session that has a role writes its entry, cheaply and only when something in it changed.
+  Every hook run of a session that has a role writes its entry, and only when the session id or the directory changed; the time is the time of that write.
 - A lookup of a closed session by role reads the map first.
-  The entry is taken only if that session's latest name is still the role, read from the end of its transcript; a renamed-away or a deleted session falls through.
+  The entry is taken only if that session's latest name is still the role, read from the end of its transcript, and no transcript changed since the entry ends with the role's name; a renamed-away, a deleted or an outdated entry falls through.
 - The index of titles stays as the fallback, for a role the map has no valid entry for (a role whose session never ran a hook since this release).
 - The rule of the requirement does not change: the role's session is the newest session whose latest name is the role; the map is the fast way to it.
 
@@ -20,5 +20,5 @@ Yet every turn of a role's session already runs the *bridge*'s hooks, which know
 
 - Affected specs: `delivery` (the requirement "A role's session is the one whose latest name is the role" modified).
 - Affected code: `src/aimost/claude_store.py` (the lookup), `src/aimost/hooks.py` (the entry written on a hook run), `src/aimost/connections.py` (the directory of a role).
-- Affected tests: `tests/test_adapters.py` (Find), `tests/test_connections.py` (SessionCwd), `tests/test_hooks.py`.
+- Affected tests: `tests/test_adapters.py` (Find), `tests/test_connections.py` (SessionCwd), `tests/test_hooks.py`, `tests/test_dispatch.py`.
 - Deployment: a release of the plugin and a restart of the *bridge*'s services; nothing to set.
