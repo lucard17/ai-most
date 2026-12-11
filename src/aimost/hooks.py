@@ -526,6 +526,16 @@ CONFIRM_HOW = ("first `aimost confirm --via <via> --thread <thread> --spec <acti
                "rollback, merges, commands — `aimost confirm --help`), then repeat the command with the prefix `AIMOST_CONFIRM=<id> `")
 
 
+def merge_how(cmd: str, inp: dict) -> str:
+    """For a merge, the other way to the owner's word: the owner types ``/merge <ref>`` in the thread where the bot asked
+    (commands spec), and the answer event names the id. "" — not a merge."""
+    if not confirm.MERGE_CMD.search(cmd):
+        return ""
+    ref = confirm.merge_ref(cmd, str(inp.get("cwd") or "")) or "<repo>#<N>"
+    return (f" For a merge the owner may instead type `/merge {ref}` in the thread where the bot asked (`/merge {ref} "
+            f"<role>` elsewhere); the answer event then gives the id for the prefix.")
+
+
 def merge_refused(name: str, cid: str, cmd: str, inp: dict) -> Optional[str]:
     """A merge under a confirmation is covered only when the confirmation names that merge request in ``merges`` — else a
     "yes" to, say, closing a review with the merge request in its card would cover its merge too. None — not a merge, or
@@ -607,10 +617,10 @@ def confirm_guard(inp: dict) -> Result:
                              "session is in CLI mode: ask the owner in the terminal and end the turn — their answer is a "
                              "new turn without the mark.")
         return deny(inp, f"{pre}, the command is a dangerous action (pattern «{hit}»). It needs a confirmation by "
-                         f"button: {CONFIRM_HOW}.")
+                         f"button: {CONFIRM_HOW}.{merge_how(cmd, inp)}")
     refused = merge_refused(name, m.group(1), cmd, inp)
     if refused:
-        return deny(inp, f"🛡 aimost confirm-guard: {refused}: {CONFIRM_HOW}.")
+        return deny(inp, f"🛡 aimost confirm-guard: {refused}: {CONFIRM_HOW}.{merge_how(cmd, inp)}")
     why, text = spend_confirmation(name, m.group(1), cmd, m, str(inp.get("cwd") or ""))
     if why == "missing":
         return deny(inp, f"🛡 aimost confirm-guard: session {name} has no confirmation {m.group(1)} — {CONFIRM_HOW}.")

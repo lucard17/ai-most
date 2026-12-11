@@ -32,6 +32,7 @@ class FakeMM:
         self.tokens: Dict[str, List[str]] = {}             # bot id → token ids
         self.channels: Dict[str, str] = {}
         self.kinds: Dict[str, str] = {}                    # channel id → type (O, P, D) for GET /channels/<id>
+        self.names: Dict[str, str] = {}                    # channel id → name (a DM's is "<id>__<id>")
         self.members: Dict[str, set] = {}                  # channel id → member ids for GET /channels/<id>/members/<uid>
         self.teams: Dict[str, List[dict]] = {}             # uid → its teams (GET /users/<uid>/teams)
         self.channels_of: Dict[str, List[dict]] = {}       # uid → channels of the bot (GET /users/<uid>/teams/<t>/channels)
@@ -120,7 +121,13 @@ class FakeMM:
                 return {"channel_id": m.group(1), "user_id": m.group(2)}
             m = re.fullmatch(r"/channels/([\w-]+)", p)
             if m and m.group(1) in self.kinds:
-                return {"id": m.group(1), "type": self.kinds[m.group(1)]}
+                return {"id": m.group(1), "type": self.kinds[m.group(1)], "name": self.names.get(m.group(1), "")}
+            m = re.fullmatch(r"/posts/(\w+)/thread", p)
+            if m:
+                if m.group(1) not in self.posts:
+                    raise _nf(path)
+                rows = {k: v for k, v in self.posts.items() if k == m.group(1) or v.get("root_id") == m.group(1)}
+                return {"posts": rows, "order": sorted(rows, key=lambda k: rows[k].get("create_at", 0))}
             m = re.fullmatch(r"/posts/(\w+)", p)
             if m:
                 if m.group(1) not in self.posts:
@@ -170,6 +177,7 @@ class FakeMM:
                 key = "dm-" + "-".join(sorted(body))
                 self.channels[key] = key
                 self.kinds[key], self.members[key] = "D", set(body)
+                self.names[key] = "__".join(sorted(body))
                 return {"id": key}
             if p == "/posts":
                 self._n += 1
