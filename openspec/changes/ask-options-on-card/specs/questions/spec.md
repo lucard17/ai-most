@@ -19,7 +19,7 @@ The message SHALL say that the meaning of a numbered button belongs in the *card
 **The good shape** the messages show SHALL put the numbered list into a `.json` spec, never into a separate post: into `context` for a question of one part, into each part's `text` for a question of several.
 
 **One line per button.** For a part whose buttons are bare labels, the explaining lines SHALL be one per button, labelled exactly as the buttons and in their order.
-A labelled line is one that starts with a label of the buttons' kind — digits for number buttons, one capital letter for letter buttons — followed by "."
+A labelled line is one that starts with a label of the buttons' kind — digits for number buttons, the button's own letter, in its own case, for letter buttons — followed by "."
 or ")" and a space.
 
 **Where, and the refusal.** They SHALL stand in the part's `text`, or in the `context` when the question has one part; a list there with more or fewer labelled lines, or a label out of order, MUST NOT be sent (exit code 4, nothing is posted).

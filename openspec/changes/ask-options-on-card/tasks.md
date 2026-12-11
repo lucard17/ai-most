@@ -7,7 +7,7 @@
 
 ## 2. The check and the card
 - [ ] `questions.py` `_check_meaning`: count and order of the labelled lines against the bare-label buttons, per part; the message with both counts and the good shape.
-- [ ] `questions.py` `render`: the part's explaining lines copied into its block above the buttons.
+- [ ] `questions.py` `render`: the part's explaining lines moved into its block above the buttons — taken out of the `context`, shown once.
 - Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests --top-level-directory tests` — green; the check must catch a list of five for two buttons.
 
 ## 3. Documents
