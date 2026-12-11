@@ -774,6 +774,41 @@ class EdgeCard(ChatWorld, IsolatedTest):
                          "the typed answer carries the demand to retell it")
         self.assertEqual(askstore.asks(self.role)["ask-1"]["state"], "answered")
 
+    BOTH = ("aimost_answers", {"1": {"option": 1, "by": "ann", "user_id": "x", "at": 1},
+                               "2": {"text": "after 18:00", "by": "ann", "user_id": "x", "at": 2}})
+
+    def test_sent_answers_reach_the_session_as_one_event(self):
+        pid = self.question(parts=2, card=True)
+        self.press_record(pid, "answer", part="1", option=1, batch="b1", batch_parts=["1", "2"])
+        self.press_record(pid, "answer", part="2", text="after 18:00", batch="b1", batch_parts=["1", "2"])
+        self.seen(pid, self.BOTH)
+        (e,) = self.events()
+        self.assertEqual((e["kind"], e["from"]), ("answer", "ann"))
+        self.assertEqual(e["text"], "answers to ask-1, sent together:\nitem 1 «p1»: yes\nitem 2 «p2»: after 18:00"
+                         + waiting.READBACK, "a typed answer among them carries the demand to retell it")
+        self.assertEqual(askstore.asks(self.role)["ask-1"]["state"], "answered")
+        self.seen(pid, self.BOTH)
+        self.assertEqual(self.events(), [], "once")
+
+    def test_an_unfinished_send_waits_for_its_last_record(self):
+        pid = self.question(parts=2, card=True)
+        self.press_record(pid, "answer", part="1", option=1, batch="b1", batch_parts=["1", "2"])
+        self.seen(pid, self.BOTH)
+        self.assertEqual(self.events(), [], "part 2's record is not there yet")
+        ctx = waiting.context(self.conn())
+        self.assertEqual(waiting.ask_state(ctx, self.chat.posts[pid]), "open", "and the question is not half answered")
+        self.press_record(pid, "answer", part="2", option=2, batch="b1", batch_parts=["1", "2"])
+        self.seen(pid)
+        (e,) = self.events()
+        self.assertEqual(e["text"], "answers to ask-1, sent together:\nitem 1 «p1»: yes\nitem 2 «p2»: no")
+
+    def test_a_send_by_someone_not_allowed_does_not_count(self):
+        pid = self.question(parts=2, card=True, to=["ann"])
+        for part in ("1", "2"):
+            self.press_record(pid, "answer", uid=self.eve, part=part, option=1, batch="b1", batch_parts=["1", "2"])
+        self.seen(pid, self.BOTH)
+        self.assertEqual(self.events(), [])
+
     def test_a_decline_closes_the_question(self):
         pid = self.question(parts=2, card=True)
         self.press_record(pid, "answer", part="1", option=1)

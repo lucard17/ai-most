@@ -6,6 +6,7 @@ Each test class makes its own channel (uuid name) in the shared team; nothing of
 from __future__ import annotations
 
 import json
+from unittest import mock
 import os
 import unittest
 import uuid
@@ -298,7 +299,7 @@ class Asks(World):
         p = self.get(self.post_id(out))
         self.assertEqual(p["props"]["aimost_ask"]["to"], ["owner", "colleague"])
         self.assertTrue(p["props"]["aimost_ask"]["discuss"])
-        self.assertEqual(p["message"].split("\n")[:3], ["@owner @colleague 🗂 for @deployer", "❓ 1. Merge?", "2. Notify?"])
+        self.assertEqual(p["message"].split("\n")[:3], ["@owner @colleague 🗂 for @deployer", "❓ • Merge?", "• Notify?"])
 
     def test_bot_addressee_and_non_member(self):
         ch = new_channel()
@@ -463,14 +464,39 @@ class EdgeAsks(ChatWorld, IsolatedTest):
         self.assertEqual([p for p in self.chat.posts.values() if p["user_id"] == self.bot and q in str(p["props"])], [],
                          "the bot drew no question of its own")
 
+    MEANT = {"context": "c", "parts": [{"title": "merge?", "text": "why", "rec": 1, "options": [
+        {"label": "✅ Merge", "text": "merge the spec, code starts"}, "⏳ Wait :: not yet"]}]}
+
+    def test_the_meanings_stand_next_to_the_buttons_and_the_agent_sees_the_card(self):
+        out = self.poster().ask(json.loads(json.dumps(self.MEANT)))
+        (card,) = self.cards()
+        att = card["props"]["attachments"][0]
+        self.assertEqual(att["text"], "why\n\n⭐ **✅ Merge** — merge the spec, code starts\n**⏳ Wait** — not yet",
+                         "the edge took the fold out and drew the meanings above the buttons")
+        self.assertNotIn("fold", card["props"]["aimost_ask"]["parts"][0])
+        self.assertTrue(out[-1].startswith("the card as the person sees it:\n"), out)
+        self.assertIn("⭐ **✅ Merge** — merge the spec, code starts", out[-1])
+        self.assertIn("[⭐ ✅ Merge]  [⏳ Wait]", out[-1])
+        self.assertIn("[🚫 Decline]", out[-1])
+
+    def test_an_edge_older_than_the_meanings_still_shows_them(self):
+        # an old edge: no fold taken out, no meaning lines drawn — it draws the part's text as it comes
+        with mock.patch.object(questions, "unfold", lambda part: None), \
+                mock.patch.object(questions, "legend", lambda part, pick=0: ""):
+            self.poster().ask(json.loads(json.dumps(self.MEANT)))
+        (card,) = self.cards()
+        self.assertEqual(card["props"]["attachments"][0]["text"],
+                         "why\n\n✅ Merge — merge the spec, code starts\n⏳ Wait — not yet")
+
     def test_the_question_button_follows_the_setting(self):
         self.ask()
         self.assertNotIn("❓", self.buttons(self.cards()[0]), "off unless the connection says so")
         env = self.tmp / "config" / "connections" / "t.env"
         env.write_text(env.read_text() + "ASK_BUTTON=on\n")
         self.chat.posts.clear()
-        self.ask()
+        out, _ = self.ask()
         self.assertIn("❓", self.buttons(self.cards()[0]))
+        self.assertIn("[🚫 Decline]  [❓]", out[-1], "the agent sees the button too")
 
     def test_cancel_goes_through_the_edge(self):
         out, q = self.ask()

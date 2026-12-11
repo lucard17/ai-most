@@ -194,6 +194,8 @@ The guards are hooks, not a sandbox; the threat model in short is in `SECURITY.m
   A dangerous action still waits only for a confirmation, never for an answer to a question: a typed word never counts.
 - The registry of questions (`askstore`) is a file of the session's own user: the asker, the addressees and the sink are read from it, so a session that edits its own state can rewrite them, which is the same-user limit above.
   What the bridge adds is the text hash: a one-part question is counted only for a press on the text the role posted; a question of several parts is redrawn after each part, so no single text stands for it and none is checked.
+  On a question of several parts a press is a choice the card shows and the person may change; it has no record and counts for nothing.
+  Only "📨 Send answers" is recorded, one record per part under one batch id, and the bridge tells the session once, when the records of every part of the send are there.
 - The edge listens for the chat server, and it trusts a press by the button's key and the user id the callback names; a session that can reach the edge's port and read the key can post a press itself.
   The edge must be reachable from the chat server only; `aimost setup --check` tries to connect to `EDGE_PUBLIC` from the machine and warns when it answers.
 - A message of another session on the same machine does not set the peer mark.

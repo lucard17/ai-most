@@ -3,9 +3,14 @@
   aimost post [--via <conn>] [--channel <name>|dm|dm:<login>] [--thread <root_id>|--new-thread] [--file <path>]…
              [--attach] [--invite] [--plain] ["<text>"|-]
   aimost post [--via …] [--channel …|--thread …] --ask "<question>" "<option>"… [--rec N]
-      an option is a button label, at most 40 characters: the meaning of each stands in the post text above (a numbered
-      list), the buttons are "1" "2" "3" and --rec N marks one
+      an option is "<label> :: <meaning>" (or a bare label): the label, at most 40 characters, is the button, and the card
+      shows one line per button above them — the label in bold, then its meaning (markdown); --rec N marks one with ⭐.
+      Several questions: a press is a choice that can change, "📨 Send answers" sends them all as one answer event.
+      Output adds the card as the person sees it
   aimost post [--via …] [--channel …|--thread …] --ask <spec>.json
+      {"context": "…", "parts": [{"title": "<question>", "text": "…", "options": [{"label": "✅ Merge", "text": "<what it
+      does>"}, "⏳ Wait"], "rec": 1}]}; bare numbered buttons "1" "2" take their meanings from a numbered list only when it
+      is exactly one line per button, consecutive and in order
       [--to <login>[,<login>…]] [--ttl <hours>] [--blocking] — flags may come before or after --ask
       [--sink <key> [--ref <id>]] — the owner's answer goes to a plugin's answer sink (``aimost plugins``), with the
       id of the question on its side

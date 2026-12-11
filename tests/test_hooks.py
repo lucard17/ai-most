@@ -1105,13 +1105,14 @@ class AskGuard(HookTest):
         self.assertTrue(self.denied(r))
         self.assertIn('aimost post --via it --thread <task thread> --to owner1 --ask \\"@owner1 Ship at 17:45?\\"', r.stdout)
 
-    def test_the_hint_shows_the_numbered_list_and_number_buttons(self):
+    def test_the_hint_shows_each_button_with_its_meaning(self):
         out = json.loads(self.ask(self.sid).stdout)["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertNotIn("<option (recommended)>", out)
-        self.assertIn('"1" "2" "3"', out)
+        self.assertIn('"1 :: <what and why> (Recommended)" "2 :: <…>"', out)
         self.assertIn("--rec 1", out)
-        self.assertIn("1. <what and why> (Recommended)", out)
+        self.assertIn('{"label": "1", "text": "<what and why>"}', out)
         self.assertIn("at most 40", out)
+        self.assertNotIn("post that list first", out)
 
     def card(self, sid, cmd, **kw):
         return self.hook("ask-guard", session_id=sid, hook_event_name="PreToolUse", tool_name="Bash",
