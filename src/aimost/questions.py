@@ -60,6 +60,9 @@ def split_options(part: dict, k: int = 0) -> None:
                                '{"label": "<button>", "text": "<what it means>"}', 4)
         elif isinstance(o, str) and SEP in o:
             label, text = (x.strip() for x in o.split(SEP, 1))
+            if not label:
+                raise AskError(f"--ask: option {m}{f' of item {k}' if k else ''} has no label before \"{SEP.strip()}\" — "
+                               '"<button> :: <what it means>"', 4)
         else:
             label, text = o, str(old[m - 1] if m <= len(old) and old[m - 1] else "")
         labels.append(label)
@@ -154,7 +157,9 @@ MEANING_EXAMPLE = ('aimost post --ask "<the question>" "1 :: <what and why>" "2 
 
 
 def _list_line(core: str):
-    return re.compile(r"^\s*%s(?![\w])[.):]?\s*(?:[-—–:]\s*)?(.*)$" % re.escape(core), re.I)
+    """A list item of that label: "1. …", "1) …", "1 - …", "1 — …" — the label, then "." or ")" or a dash, then a space.
+    Case-sensitive: "A merge is pending" or "1:30 deploy" is prose, not the meaning of a button."""
+    return re.compile(r"^\s*%s(?:[.)]|\s+[-—–])\s+(.*)$" % re.escape(core))
 
 
 def _refuse_meaning(missing: List[str], k: int, why: str) -> None:
@@ -166,17 +171,21 @@ def _refuse_meaning(missing: List[str], k: int, why: str) -> None:
         "numbered: " + MEANING_EXAMPLE, 4)
 
 
-def lift_numbered(part: dict, spec: dict, k: int, single: bool) -> None:
+def lift_numbered(part: dict, spec: dict, k: int, single: bool, strict: bool = True) -> None:
     """A bare label ("1", "2)", "A.") is a reference: its meaning stands on the card (spec: questions). Buttons that carry
     their meaning pass. Bare buttons without it take it from a numbered list — the part's text, or the question's context
     when it has one part — and only when that list is exactly one line per button, consecutive and in the buttons' order,
     with no other line starting with a button's label: the lines leave the text and become the meanings. Anything else is
-    refused (a day summary "1. #232 merged" is no meaning of button 1)."""
+    refused (a day summary "1. #232 merged" is no meaning of button 1). ``strict=False`` — the edge's own check of a
+    request: a list that is not plainly the buttons' is left where it is, drawn as the bridge that asked sent it (a bridge
+    older than this rule checked it its own way)."""
     opts = [str(o).strip() for o in part.get("options") or []]
     bare = [m for m, o in enumerate(opts, 1) if BARE_LABEL.match(o) and not meaning(part, m)]
     if not bare:
         return
     if len(bare) < len(opts):
+        if not strict:
+            return
         _refuse_meaning([opts[m - 1] for m in bare], k, "a card mixing bare buttons with others takes no list.")
     pats = [_list_line(o.rstrip(".)")) for o in opts]
     found = []          # (holder, field, line index, button number, meaning)
@@ -197,6 +206,8 @@ def lift_numbered(part: dict, spec: dict, k: int, single: bool) -> None:
           and [i for _, _, i, _, _ in found] == list(range(found[0][2], found[0][2] + len(opts)))
           and all(x[4] for x in found))
     if not ok:
+        if not strict:
+            return
         why = ("no line on the card starts with it." if not found else
                f"the card has {len(found)} line(s) starting with a button's label for {len(opts)} button(s) — the list "
                "must be exactly one line per button, consecutive, in order, with a meaning after the label.")
@@ -232,7 +243,7 @@ def wire(spec: dict) -> dict:
     return out
 
 
-def check(spec: dict) -> dict:
+def check(spec: dict, strict: bool = True) -> dict:
     parts = spec.get("parts")
     if not isinstance(parts, list) or not parts:
         raise AskError("--ask spec: \"parts\" — a non-empty list")
@@ -260,7 +271,7 @@ def check(spec: dict) -> dict:
                 "spec ({\"context\": …, \"parts\": [{\"title\": <question>, \"text\": <explanation>, …}]}).", 4)
         part.setdefault("text", "")
         spec.setdefault("context", "")
-        lift_numbered(part, spec, k if len(parts) > 1 else 0, len(parts) == 1)
+        lift_numbered(part, spec, k if len(parts) > 1 else 0, len(parts) == 1, strict)
     spec.setdefault("context", "")
     return spec
 
@@ -290,7 +301,7 @@ def choosing(spec: dict) -> bool:
     return len(parts) > 1 and not spec.get("sink") and not any(p.get("actions") for p in parts)
 
 
-def _legend(part: dict, pick: int = 0) -> str:
+def legend(part: dict, pick: int = 0) -> str:
     """One line per button, in the buttons' order, right above them: the label in bold, then its meaning."""
     if not any(part.get("explain") or []):
         return ""
@@ -333,7 +344,7 @@ def render(q: str, spec: dict, answers: Dict[str, dict], agent: Optional[str], a
         else:
             d = drafts.get(str(n)) or {}
             pick = int(d.get("option") or 0)
-            att["text"] = _with(att["text"], _legend(part, pick))
+            att["text"] = _with(att["text"], legend(part, pick))
             if d.get("text"):
                 att["text"] = _with(att["text"], f"✅ «{d['text']}»", "\n")
             ctx = {"q": q, "part": n, **auth, "agent": agent}
@@ -379,7 +390,8 @@ def render(q: str, spec: dict, answers: Dict[str, dict], agent: Optional[str], a
 def preview(spec: dict, extra: Optional[List[str]] = None) -> str:
     """The card as the person will see it, in plain text — what ``aimost post --ask`` prints after the link, so the agent
     sees what it sent: the message, each part (title, text, the meaning lines) and its buttons in brackets; ``extra`` —
-    the buttons the edge adds to every question card."""
+    the buttons the edge adds to every question card. A card with meanings ends with a note on how an older edge shows
+    them."""
     msg, atts = render("ask-…", spec, {}, None, {}, "")
     out = [msg]
     for att in atts:
@@ -388,7 +400,13 @@ def preview(spec: dict, extra: Optional[List[str]] = None) -> str:
         out.append("\n".join(body + (["  ".join(f"[{x}]" for x in names)] if names else [])))
     if extra:
         out.append("  ".join(f"[{x}]" for x in extra))
+    if any(any(p.get("explain") or []) for p in spec.get("parts") or []):
+        out.append(OLD_EDGE_NOTE)
     return "\n\n".join(x for x in out if x)
+
+
+OLD_EDGE_NOTE = ("(an edge older than the meanings shows them as plain lines \"<label> — <meaning>\" at the end of the "
+                 "part's text, with the buttons below)")
 
 
 def sink_actions(got, n: int) -> List[dict]:

@@ -98,6 +98,30 @@ class OptionMeaning(IsolatedTest):
             with self.subTest(ctx=ctx):
                 self.refused({"context": ctx, "parts": [{"title": "Q?", "options": ["1", "2"]}]})
 
+    def test_prose_is_no_meaning(self):
+        """Only a list item — the label, then "." or ")" or a dash, then a space — is a meaning; prose that starts with a
+        button's letter or number is not."""
+        for ctx, opts in (("A merge is pending.\nB-side tests are red.", ["A", "B"]),
+                          ("Plan:\n1:30 deploy\n2:00 notify", ["1", "2"]),
+                          ("1 file was removed\n2 files were kept", ["1", "2"]),
+                          ("a) keep\nb) drop", ["A", "B"])):            # letters are case-sensitive
+            with self.subTest(ctx=ctx):
+                self.refused({"context": ctx, "parts": [{"title": "Q?", "options": opts}]})
+        s = q.check({"context": "1 - merge\n2 — wait", "parts": [{"title": "Q?", "options": ["1", "2"]}]})
+        self.assertEqual(s["parts"][0]["explain"], ["merge", "wait"])
+
+    def test_the_edge_draws_an_older_bridges_list_as_it_came(self):
+        """The edge checks a request with strict=False: a list that is not plainly the buttons' is the asking bridge's
+        to refuse, and an older bridge did not."""
+        for spec in ({"context": "1. Release\n2. Wait", "parts": [{"title": "Q?", "options": ["1", "2"]},
+                                                                   {"title": "R?", "options": ["yes", "no"]}]},
+                     {"context": "1. Release\n2. Wait\n3. Later", "parts": [{"title": "Q?", "options": ["1", "2"]}]}):
+            with self.subTest(spec=spec):
+                got = q.check(json.loads(json.dumps(spec)), strict=False)
+                self.assertEqual(got["context"], spec["context"], "no lift")
+                self.assertNotIn("explain", got["parts"][0])
+                self.refused(json.loads(json.dumps(spec)))           # the bridge itself refuses it
+
     def test_several_parts_take_no_list_from_the_shared_context(self):
         self.refused({"context": "1. Release\n2. Wait", "parts": [{"title": "Q?", "options": ["1", "2"]},
                                                                   {"title": "R?", "options": ["yes", "no"]}]})
@@ -159,7 +183,7 @@ class OptionLength(IsolatedTest):
         self.refused("yes", "д" * 30 + "я" * 11)
 
     def test_a_non_string_option_is_read_as_text(self):
-        q.check({"context": "1 one\n2 two", "parts": [{"title": "Q?", "options": [1, 2]}]})
+        q.check({"context": "1. one\n2. two", "parts": [{"title": "Q?", "options": [1, 2]}]})
         with self.assertRaises(q.AskError):
             q.check({"parts": [{"title": "Q?", "options": [10 ** 60, 2]}]})
 
@@ -299,7 +323,14 @@ class CardOptions(IsolatedTest):
         text = q.preview(spec, ["🚫 Decline"])
         self.assertIn("Merge?\n⭐ **✅ Merge** — merge the spec\n**⏳ Wait** — not yet\n"
                       f"[⭐ ✅ Merge]  [⏳ Wait]  [{q.CUSTOM}]", text)
-        self.assertTrue(text.endswith("[🚫 Decline]"))
+        self.assertTrue(text.endswith("[🚫 Decline]\n\n" + q.OLD_EDGE_NOTE), "and says how an older edge shows them")
+        self.assertNotIn(q.OLD_EDGE_NOTE, q.preview(q.from_args(["Merge?", "Merge", "Wait"])), "no meanings, no note")
+
+    def test_an_empty_label_before_the_separator_is_refused(self):
+        for opt in (" :: meaning", "   :: meaning"):
+            with self.subTest(opt=opt), self.assertRaises(q.AskError) as e:
+                q.from_args(["Merge?", opt, "Wait"])
+            self.assertEqual(e.exception.code, 4)
 
 
 class OldEdge(IsolatedTest):

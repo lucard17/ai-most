@@ -393,7 +393,8 @@ class Poster:
                 f"question {qid} — the answer comes into the inbox as an answer event" +
                 (f"; deadline {ttl:g} h — unanswered by then, the bridge cancels it" if ttl else
                  f"; lost its point — `aimost post --cancel {qid} \"<why>\"`"),
-                "the card as the person sees it:\n" + questions.preview(spec, [edgecards.DECLINE])]
+                "the card as the person sees it:\n" + questions.preview(
+                    spec, [edgecards.DECLINE] + ([edgecards.ASK_ABOUT] if cardreq.ask_button(self.conn) else []))]
 
     def edge_id(self) -> str:
         """The edge account's id as the server says it; a card is asked for only from that account."""

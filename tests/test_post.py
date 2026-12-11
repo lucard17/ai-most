@@ -482,7 +482,7 @@ class EdgeAsks(ChatWorld, IsolatedTest):
     def test_an_edge_older_than_the_meanings_still_shows_them(self):
         # an old edge: no fold taken out, no meaning lines drawn — it draws the part's text as it comes
         with mock.patch.object(questions, "unfold", lambda part: None), \
-                mock.patch.object(questions, "_legend", lambda part, pick=0: ""):
+                mock.patch.object(questions, "legend", lambda part, pick=0: ""):
             self.poster().ask(json.loads(json.dumps(self.MEANT)))
         (card,) = self.cards()
         self.assertEqual(card["props"]["attachments"][0]["text"],
@@ -494,8 +494,9 @@ class EdgeAsks(ChatWorld, IsolatedTest):
         env = self.tmp / "config" / "connections" / "t.env"
         env.write_text(env.read_text() + "ASK_BUTTON=on\n")
         self.chat.posts.clear()
-        self.ask()
+        out, _ = self.ask()
         self.assertIn("❓", self.buttons(self.cards()[0]))
+        self.assertIn("[🚫 Decline]  [❓]", out[-1], "the agent sees the button too")
 
     def test_cancel_goes_through_the_edge(self):
         out, q = self.ask()

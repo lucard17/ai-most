@@ -778,6 +778,38 @@ class EdgeCards(World):
         self.assertEqual([(r["record"], r["part"]) for r in recs], [(card["id"] + ":1", "1"), (card["id"] + ":2", "2")])
         self.assertEqual(len({r["batch"] for r in recs}), 1)
 
+    def test_a_second_send_is_already_sent(self):
+        e = self.edge()
+        card = self.choosing_card(e)
+        self.hit_part(e, card, 1, 2)
+        self.hit_part(e, card, 2, 1)
+        stale = json.loads(json.dumps(self.mm.posts[card["id"]]))      # what a second 📨 read before the first wrote
+        self.hit(e, stale, questions.SEND)
+        self.assertEqual(len(self.records()), 2)
+        props = dict(stale["props"])
+        spec, meta = props["aimost_ask"], props["aimost_card"]
+        code, r = edgecards._press_send(e, stale, props, spec, meta, "UA", "alice")
+        self.assertEqual(r["ephemeral_text"], edgecards.ALREADY_SENT)
+        code, r = self.hit(e, stale, questions.SEND)                     # a stale button pressed later
+        self.assertEqual(r["ephemeral_text"], edgecards.ALREADY_SENT)
+        self.assertEqual(len(self.records()), 2, "no second batch")
+
+    def test_the_edge_draws_an_older_bridges_list_as_it_came(self):
+        e = self.edge()
+        spec = {"context": "1. Release\n2. Wait", "to": ["alice"],
+                "parts": [{"title": "Q?", "text": "", "options": ["1", "2"]}, {"title": "R?", "text": "", "options": ["y", "n"]}]}
+        card = self.card(e, self.ask_payload(spec=spec, to=["alice"]))
+        self.assertIn("1. Release", card["message"], "drawn as the older bridge sent it, not refused")
+
+    def test_the_own_answer_dialog_shows_the_meanings(self):
+        e = self.edge()
+        spec = {"context": "c", "to": ["bob"], "parts": [{"title": "p1", "text": "why", "options": ["go", "stop"],
+                                                          "explain": ["deploy now", "wait"]}]}
+        card = self.card(e, self.ask_payload(spec=spec))
+        self.hit(e, card, questions.CUSTOM, user="UB")
+        intro = self.mm.requests("POST", "/actions/dialogs/open")[-1][2]["dialog"]["introduction_text"]
+        self.assertTrue(intro.startswith("why\n\n**go** — deploy now\n**stop** — wait\n\n"), intro)
+
     def test_a_single_question_press_is_still_the_answer(self):
         e = self.edge()
         card = self.card(e, self.ask_payload())
