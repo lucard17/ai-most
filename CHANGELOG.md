@@ -3,6 +3,13 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.11 — 2026-12-11
+
+- Question cards: every option carries its meaning — `{"label", "text"}` in a spec or `"label :: meaning"` on the command line — shown one line per button right above the buttons; a classic numbered list moves next to its buttons only when it matches them exactly, otherwise the question is refused with a hint; no bare number before a question (#243).
+- Several questions on one card: a press is a choice that can change, "📨 Send answers" sends them all at once and the session gets one event; `aimost post --ask` prints the card as the person will see it (#243). Update the edge.
+- `aimost confirm` refuses to post a card for a command that matches `confirm-deny`, naming the pattern and its `# hint:` line; `aimost post --cancel` closes the role's own confirmation card and, after ✅, withdraws the approval; a card closes itself at the end of its 15 minutes (#244). Update the edge.
+- The bridge remembers which session is a role (session map), so waking a role no longer searches transcripts (#240).
+
 ## 0.2.10 — 2026-12-11
 
 - `/merge <repo>#<N> [<role>]`: the owner, a co-owner or a confirmer allows one merge in the chat, and the typed command is the confirmation itself — no card to press; without a role it goes to the bot that asked in the thread (#233). Update the edge and run `aimost setup` to register the command.
