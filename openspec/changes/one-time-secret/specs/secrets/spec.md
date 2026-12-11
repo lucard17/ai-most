@@ -78,7 +78,7 @@ A line SHALL carry the fingerprint once the handoff is filled; an opened, unfill
 `/secret cancel <id>` SHALL be open to the same two: it SHALL erase an open handoff of that *bot* and write `cancelled`.
 
 **The fingerprint** SHALL be the first 12 hex characters of HMAC-SHA-256 over the id and the value, keyed with `EDGE_SECRET_HASH_KEY`, in every journal line of the handoff from the fill on.
-`EDGE_SECRET_HASH_KEY` SHALL be required once `EDGE_SECRET_SENDERS` names a *bot*, and SHALL differ from every other key of the *edge*; without it `/secret put` SHALL answer that the handoff is not set up.
+`EDGE_SECRET_HASH_KEY` SHALL be required once `EDGE_SECRET_SENDERS` names a *bot*, and SHALL differ from every other key of the *edge*; when it is missing or equals another key of the *edge*, `/secret put` SHALL answer that the handoff is not set up.
 
 **The fill check** SHALL be the first 12 hex characters of plain SHA-256 over the id and the value, kept in memory with the value.
 The first `/secret status <id>` of the sending *bot* after the fill SHALL show it once; it SHALL NOT be written to the journal, shown to the *bot owner*, or kept after the value is erased.
@@ -103,6 +103,11 @@ Test: NEW — `tests/test_secrets.py` (Status.test_bot_owner_cancels)
 - **THEN** "k7x2m9qa → @ann: taken by @ann at 16:32, fingerprint 3f9c0a1b7e2d"; no value and no fill check
 Test: NEW — `tests/test_secrets.py` (Status.test_taken_line)
 
+#### Scenario: the journal does not give a short password away
+- **WHEN** a reader of the journal tries every 8-character password against a fingerprint
+- **THEN** no guess can be tested without `EDGE_SECRET_HASH_KEY`, and no journal line holds the fill check
+Test: NEW — `tests/test_secrets.py` (Status.test_fingerprint_is_keyed)
+
 ### Requirement: `aimost secret` sends a value from a file and prints none of it
 `aimost secret put <login> --file <path>` SHALL read the value from the file, or from standard input with `--file -`.
 A file that its group or others may read SHALL be refused, and the value SHALL never be an argument.
@@ -124,8 +129,3 @@ Test: NEW — `tests/test_secrets.py` (Client.test_readable_file_is_refused)
 - **WHEN** the fill check `status` reports differs from the client's own, or `status` shows none
 - **THEN** the client cancels the handoff, says so and exits 1
 Test: NEW — `tests/test_secrets.py` (Client.test_fill_check_mismatch_cancels)
-
-#### Scenario: the journal does not give a short password away
-- **WHEN** a reader of the journal tries every 8-character password against a fingerprint
-- **THEN** no guess can be tested without `EDGE_SECRET_HASH_KEY`, and no journal line holds the fill check
-Test: NEW — `tests/test_secrets.py` (Status.test_fingerprint_is_keyed)
