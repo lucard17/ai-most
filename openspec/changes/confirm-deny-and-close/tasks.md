@@ -1,0 +1,29 @@
+# Tasks — confirm-deny-and-close
+
+## 1. Red tests first
+- [ ] `tests/test_confirm.py` (Deny): a denied entry of `commands` is refused with exit code 4 before any server call, naming the entry, the pattern and its hint; a free comment is no hint; a blank line between a hint and its pattern drops the hint; a step in words is not matched.
+- [ ] `tests/test_hooks.py` (ConfirmGuard): the refusal of a denied command names the hint, and is unchanged for a pattern without one.
+- [ ] `tests/test_post.py` (CancelConfirm): a confirmation id and a post id close the role's own card; a pressed one, another role's one and an unknown id are refused with their codes; the pending file is gone after a close.
+- [ ] `tests/test_confirm.py` (EdgeCard): the default wait closes the card as expired at the end of its life; a short wait leaves it open; a closed card ends the wait with exit code 2.
+- [ ] `tests/test_link.py` (EdgeCards): the bridge closes an expired pending confirmation once, does not close a pressed one, and tries again after the edge did not answer.
+- [ ] `tests/test_edge.py` (EdgeCards): a close writes `aimost_closed`; a press on a closed card gets the closed text and no record; a second close changes nothing.
+- Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests --top-level-directory tests -k Deny -k CancelConfirm -k EdgeCard -k ConfirmGuard` — the new tests fail on main.
+
+## 2. The deny check
+- [ ] `confirm.py`: the deny file read with its hints (pattern → hint, one line, at most 300 characters); `match` unchanged for callers that need no hint.
+- [ ] `cli_confirm.py` / `confirm.request`: each entry of `commands` matched before anything is posted; exit code 4 with the entry, the pattern and the hint.
+- [ ] `hooks.py`: the guard's deny refusal adds "Hint: <text>" when the pattern has one.
+- Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests --top-level-directory tests -k Deny -k ConfirmGuard` — green.
+
+## 3. Closing a confirmation card
+- [ ] `edgecards.py`: the close of a confirmation writes `aimost_closed`; `_press_confirm` refuses a press on a closed card; a second close is a no-op.
+- [ ] `post.py`, `cli_post.py`: `--cancel` takes an eight-hex-digit confirmation id (through the pending file, `--via` from it) or a confirmation card's post id; the refusals; the pending file removed after the close.
+- [ ] `confirm.py`: at the end of the wait, a wait that reached the end of the life closes the card as expired and leaves no pending file; a closed card seen in the thread ends the wait with exit code 2.
+- [ ] `confirm.py`, `link.py`: on the bridge's pass, a pending confirmation of the connection past its life — presses read first, then `close` as expired, then the pending file removed; the edge down keeps the file for the next pass.
+- [ ] `cli_confirm.py` and `cli_post.py`: the help names the close at the end of the life and `--cancel <confirmation id|post id>`.
+- Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests --top-level-directory tests` — green; the check must catch a card left open after its life, and a press taken on a closed card.
+
+## 4. Documents
+- [ ] `docs/authority.md`, section 4: the deny check of `aimost confirm`, the `# hint:` line with an example, `--cancel` of a confirmation, the close at the end of the life.
+- [ ] `SECURITY.md`: nothing to change unless it describes the deny file's format; checked.
+- Verify: `AIMOST_IT=0 python3 -m unittest tests.test_openspec_shape tests.test_glossary tests.test_prose_lines` — green.
