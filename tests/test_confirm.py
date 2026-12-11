@@ -230,6 +230,12 @@ class MergeCommand(ChatWorld, IsolatedTest):
             self.merge_command(f"e2e2e2e{i}", args=["web#3", name])
             self.assertIsNone(self.spend(f"e2e2e2e{i}"), name)
 
+    def test_a_shared_bot_does_not_name_another_role(self):
+        (paths.config_dir() / "connections" / "t.env").write_text(
+            (paths.config_dir() / "connections" / "t.env").read_text() + "BOT_SHARED=helper:deployer\n")
+        self.merge_command("f1f1f1f1", args=["web#3", "helper"])
+        self.assertEqual(self.spend("f1f1f1f1"), "not attested", "a post for role helper is not deployer's")
+
     def test_what_the_post_must_say(self):
         cases = {"a0000001": dict(secret="wrong"), "a0000002": dict(caller=self.eve), "a0000003": dict(bot=self.rogue),
                  "a0000004": dict(name="agent"), "a0000005": dict(args=["web#4"])}

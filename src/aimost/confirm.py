@@ -364,9 +364,9 @@ def _verify_merge_command(conn: dict, role: str, mark: dict, now: float, posts: 
         return "not attested"
     if len(args) == 2:
         named = str(args[1]).lstrip("@").lower()
-        if named not in (role.lower(), str(me_user.get("username") or "").lower()) \
-                and connections.bot_role(conn, named) != role:
-            return "not attested"
+        own_login = str(me_user.get("username") or "").lower() if role in connections.bots(conn) else ""
+        if named != role.lower() and not (own_login and named == own_login):
+            return "not attested"           # a shared bot's login or another role's name is not this role
     ttl_ms = merge_ttl_s() * 1000
     if now * 1000 - float(post.get("create_at") or 0) > ttl_ms or now * 1000 - float(payload.get("at") or 0) > ttl_ms:
         return "used or older than 15 minutes"
