@@ -299,7 +299,7 @@ class Asks(World):
         p = self.get(self.post_id(out))
         self.assertEqual(p["props"]["aimost_ask"]["to"], ["owner", "colleague"])
         self.assertTrue(p["props"]["aimost_ask"]["discuss"])
-        self.assertEqual(p["message"].split("\n")[:3], ["@owner @colleague 🗂 for @deployer", "❓ 1. Merge?", "2. Notify?"])
+        self.assertEqual(p["message"].split("\n")[:3], ["@owner @colleague 🗂 for @deployer", "❓ • Merge?", "• Notify?"])
 
     def test_bot_addressee_and_non_member(self):
         ch = new_channel()
