@@ -74,19 +74,38 @@ The mark also goes away at the end of a turn when nothing waits in the inbox.
 A turn that starts from the owner's chat message has the mark `<role>.chat`, and the confirmation guard then looks at Bash commands.
 
 - A command that matches `confirm-deny` never runs from chat; the built-in pattern is writing SQL through a database client.
+  A line `# hint: <text>` right above a pattern, with no blank line between them, tells the session what to do instead, and the guard's refusal shows it; any other comment is free text, and `confirm-patterns` takes no hints.
 - A command that matches `confirm-patterns` runs only with a confirmation.
   The built-ins are `terraform apply`, `ansible-playbook`, `kubectl` and `helm` changes, `glab mr merge`, `gh pr merge`, restarts over `ssh` and silences in Alertmanager.
   The owner's files add patterns and never remove a built-in.
 
 The session asks with `aimost confirm --spec <action.json>`.
 The spec says what the action is, why and at whose request, the steps, what stays the same and how to undo it; a spec with a missing field is refused before anything is posted.
+An entry of `commands` that matches `confirm-deny` is refused too, with exit code 4 and nothing posted, in any turn: a "yes" could not let it through.
+The refusal names the entry, the pattern and its hint; `steps` are words and are not matched.
+
+```text
+# hint: write a migration and ask the owner to run it
+\bpsql\b.*\bdelete\b
+```
+
+With this `confirm-deny`, a spec whose `commands` hold `psql -c "delete from jobs"` is refused as `commands[1]`, naming the pattern and "write a migration and ask the owner to run it".
 The bot posts a short [card](glossary.md#card) request and calls the slash command `/agent card` with its own bot; the [edge](glossary.md#edge) reads the request from the chat server and publishes the card itself, with ✅ and ❌ that it wrote.
 The card is a post of the [edge account](glossary.md#edge-account), never of the bot, and its first line names the bot that asks; the bridge takes it as its own only when its author is the edge account, it answers this request and it names this bot, then deletes the request and waits.
 When the wait ends with a press, `aimost confirm --json` prints who pressed — the login and id from the edge account's record, never from the card — so a tool that runs a step of a particular person checks it was that person; `--to` only mentions.
 With the edge down, the confirmation is refused with exit code 3 before anything is shown to the owner.
-When the wait runs out first (exit code 2), the card stays open for the life of a confirmation, 15 minutes from its post, and the session need not wait.
+A confirmation lives 15 minutes from the post of its card, and the default wait of `aimost confirm` is that life: when it ends with no press, the command ends with exit code 2 and closes the card as "⌛ expired without an answer".
+When a shorter `--timeout` runs out first (exit code 2), the card stays open for the rest of the life, and the session need not wait; at the end of the life the bridge closes the card on its next pass, after reading the presses on it first.
+When the edge does not answer a close, the bridge tries again on each pass, within a week.
+The session keeps a record of each confirmation from the post of its card, `pending/<id>.json` beside its marks, for a week; the record gets the outcome — the answer and who pressed, or the close — and the bridge reads only a record with no outcome whose wait has ended, so a press is told once.
 A later press reaches the session as an `answer` event that wakes it: after ✅ the bridge writes the mark from the edge's record, as the waiting command would have, and the event says to repeat the command with `AIMOST_CONFIRM=<id>`; after ❌ it says not to run it; a press later than 15 minutes writes no mark and says to ask again.
 The event is only a notice: a command passes through the mark written from the record, never through the inbox, and a mark the session already has, spent or not, is not written again.
+
+**Closing a confirmation.** `aimost post --cancel <confirmation id|post id> "<why>"` closes the role's own confirmation card: the edge removes the buttons and adds "⏹ cancelled: <why>", and a waiting `aimost confirm` stops (exit code 2).
+After ✅ it withdraws the confirmation: the mark stops passing at once, even with the edge down (then exit code 3, the card unchanged), and the card keeps "✅ confirmed" and gets "⏹ withdrawn: <why>".
+An action that already ran is not withdrawn (exit code 2); of several `commands`, only those that have not run are withdrawn, and the answer names the ones that ran.
+A declined, closed or unknown confirmation is refused with exit code 2, and another role's card with exit code 3 — each changing nothing.
+The edge marks a closed card with `aimost_closed`; a press on it from a screen that still shows the buttons gets "⏹ This confirmation is closed: <why> — the press is not taken", and the hook's check against the server refuses a mark whose card is closed.
 The edge records the press as a post of its own account in the card's thread, with the pressing user's id taken from the chat server's callback, and the bridge, which reads that record from the server, writes a mark with a fresh id that names the record.
 Where the edge runs with `EDGE_PRESS_POSTS=off`, the record goes into the card itself instead — its own list `aimost_presses`, written in the same change that shows the choice — and the thread gets no "🔒 press recorded" line; the record is as trusted, because no role's bot can change the edge account's card, and the bridge reads records from both places, never from a list on anyone else's post.
 Turn the setting off only after the bridges of the server run a release after 0.2.1: an older bridge reads only record posts and takes the presses as missing.
