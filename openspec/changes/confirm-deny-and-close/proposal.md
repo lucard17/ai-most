@@ -14,9 +14,10 @@ So a *card* whose action the session dropped, or whose life ran out, keeps live 
 
 - `aimost confirm` refuses with exit code 4, before anything is posted, when an entry of `commands` matches a `confirm-deny` pattern; the refusal names the entry, the pattern and the pattern's hint.
 - A deny file may give a pattern a hint: a comment line `# hint: <text>` right above it.
-  Other comment lines stay free text, so the files in use keep their meaning.
+  Other comment lines stay free text, so the files in use keep their meaning; `confirm-patterns` takes no hints.
   The guard's own refusal of a denied command names the hint too.
 - `aimost post --cancel <confirmation id|post id> "<why>"` closes the role's own confirmation *card* in place with "⏹ cancelled: <why>"; the `ask-` form for questions stays as it is.
+  After ✅ it withdraws the confirmation: the mark stops passing and the *card* gets "⏹ withdrawn: <why>"; an action that already ran is not withdrawn, and the command says so.
 - At the end of a confirmation's life, 15 minutes from its post, its *card* is closed as "⌛ expired without an answer".
   `aimost confirm` does it when its wait reaches that end (the default wait does); otherwise the *[bridge](../../../docs/glossary.md#bridge)* does it on its next pass.
 - The session keeps a record of each confirmation from the post of its *card*, and a told press or a close settles it instead of removing it, so `--cancel <id>` names a ❌ the *bridge* already told.

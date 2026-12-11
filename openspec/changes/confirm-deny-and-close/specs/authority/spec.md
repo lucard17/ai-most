@@ -9,6 +9,7 @@ It SHALL refuse in any turn, as a confirmation of a denied command never lets it
 A line `# hint: <text>` in `confirm-deny` SHALL give its text as the hint of the first pattern line after it, when no blank line stands between them.
 Every other comment line SHALL stay free text that means nothing, so a file written before this rule keeps its meaning.
 The guard's refusal of a denied command in a chat-started turn SHALL name the pattern's hint too.
+`confirm-patterns` SHALL take no hints: a `# hint:` line there is a free comment like any other.
 
 #### Scenario: a card for a database write
 - **WHEN** `confirm-deny` holds `# hint: write a migration and ask the owner to run it` above `\bpsql\b.*\bdelete\b`, and a session runs `aimost confirm` with `commands` = [`deploy.sh prod`, `psql -c "delete from jobs"`]
@@ -44,9 +45,18 @@ Test: NEW — `tests/test_confirm.py` (Record.test_a_told_press_settles_the_reco
 A confirmation id SHALL be found through the session's record of the confirmation, from the post of its *card* on; a post id SHALL be taken when the post is a confirmation *card* of the *[edge account](../../../../../docs/glossary.md#edge-account)* whose requester is the role's *[bot](../../../../../docs/glossary.md#bot)*.
 The `ask-` form and a question's post id SHALL cancel a question as before.
 
-The command SHALL refuse, closing nothing:
+**After ✅ the cancel withdraws the confirmation.** The session's mark SHALL be withdrawn first, so the guard refuses `AIMOST_CONFIRM=<id>` from then on and the action needs a new confirmation.
+The *card* SHALL then be closed: it keeps "✅ confirmed — @…" and gets "⏹ withdrawn: <why>".
+The guard's check of a mark against the server SHALL refuse a confirmation whose *card* is closed, so the withdrawal holds even where the local mark was kept.
+
+With the *edge* not answering, the mark stays withdrawn, and the command says so with exit code 3 and that the *card* was not changed.
+A confirmation of several `commands` of which some have run SHALL be withdrawn for the rest, and the command SHALL name those that ran.
+A press the record does not know yet SHALL be read from the *edge*'s record before anything is decided.
+
+**Refusals.** The command SHALL refuse, changing nothing:
 - with exit code 3 a *card* another role asked for;
-- with exit code 2 a confirmation pressed already, naming the answer and who pressed ("✅ confirmed by @…", "❌ declined by @…"); a press the record does not know yet is read from the *edge*'s record, and the session's mark, if any, stays;
+- with exit code 2 a confirmation whose mark is spent — every listed command or merge has run — saying that the action already ran;
+- with exit code 2 a confirmation declined already, naming who pressed ("❌ declined by @…");
 - with exit code 2 a confirmation closed already, naming the outcome;
 - with exit code 2 a confirmation id the session has no record of.
 
@@ -63,10 +73,20 @@ Test: NEW — `tests/test_post.py` (CancelConfirm.test_a_confirmation_id_closes_
 - **THEN** the *card* is closed, and the waiting `aimost confirm` stops with exit code 2 and "⏹ cancelled: moot"
 Test: NEW — `tests/test_post.py` (CancelConfirm.test_a_post_id_closes_the_card), `tests/test_confirm.py` (EdgeCard.test_a_closed_card_ends_the_wait)
 
-#### Scenario: already confirmed
-- **WHEN** the *owner* pressed ✅, and the session runs `aimost post --cancel <id> "moot"`
-- **THEN** exit code 2, the *card* keeps "✅ confirmed", and the mark stays
-Test: NEW — `tests/test_post.py` (CancelConfirm.test_a_pressed_confirmation_is_not_closed)
+#### Scenario: withdrawn after ✅
+- **WHEN** the *owner* pressed ✅ on a deploy, the session has not run it, and the session runs `aimost post --cancel <id> "the fix went into the next release"`
+- **THEN** exit code 0, the *card* shows "✅ confirmed — @…" and "⏹ withdrawn: the fix went into the next release", and `AIMOST_CONFIRM=<id> deploy.sh prod` is refused as unconfirmed
+Test: NEW — `tests/test_post.py` (CancelConfirm.test_a_confirmed_one_is_withdrawn), `tests/test_hooks.py` (ConfirmGuard.test_a_withdrawn_confirmation_does_not_pass), `tests/test_confirm.py` (SpendChecksTheServer.test_a_closed_card_is_not_attested)
+
+#### Scenario: the action already ran
+- **WHEN** the *owner* pressed ✅ on a merge, the merge ran, and the session runs `aimost post --cancel <id> "moot"`
+- **THEN** exit code 2, the answer says the action already ran, and the *card* and the mark are unchanged
+Test: NEW — `tests/test_post.py` (CancelConfirm.test_a_spent_confirmation_is_not_withdrawn)
+
+#### Scenario: part of the commands ran
+- **WHEN** a confirmation lists `migrate.sh` and `deploy.sh prod`, `migrate.sh` has run, and the session runs `aimost post --cancel <id> "rolled back"`
+- **THEN** the confirmation is withdrawn, `AIMOST_CONFIRM=<id> deploy.sh prod` is refused, and the answer names `migrate.sh` as already run
+Test: NEW — `tests/test_post.py` (CancelConfirm.test_a_partly_run_confirmation_is_withdrawn_for_the_rest)
 
 #### Scenario: already declined
 - **WHEN** the *owner* pressed ❌ after the wait ended, the *bridge* told the session, and the session runs `aimost post --cancel <id> "moot"`

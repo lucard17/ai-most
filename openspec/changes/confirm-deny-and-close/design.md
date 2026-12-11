@@ -26,6 +26,7 @@ Every other comment line is free text, as now, so a file written before this cha
 The only file that changes its meaning is one with a comment that starts with exactly `# hint:`, which is unlikely and harmless: that text then shows in a refusal.
 The hint is one line, at most 300 characters, and belongs to the *[owner](../../../docs/glossary.md#owner)*'s file, which the guard already trusts.
 A built-in pattern has no hint, and a user line equal to a built-in one gives it the user's hint.
+Only `confirm-deny` takes hints (the *owner*'s word of 11.12): a pattern of `confirm-patterns` is met by a confirmation, and its refusal already says how to ask for one.
 
 ### D2. `commands` are checked, `steps` are not
 `commands` are exactly what runs: the guard compares the command after the prefix with them as a whole, so a match in `commands` is a command the press cannot let through.
@@ -52,8 +53,12 @@ A press on a closed *card* gets no record (D6), so no event.
 ### D5. `--cancel` takes a confirmation id or the card's post id
 An eight-hex-digit target is a confirmation id and is found through the session's record (D7).
 A target of another shape is a post id, and the post decides: a confirmation *card* of the *[edge account](../../../docs/glossary.md#edge-account)* whose `requester` is the role's *[bot](../../../docs/glossary.md#bot)* is closed, a question goes the old way.
-A confirmation pressed already (✅ or ❌) is not closed, and the refusal names the answer and who pressed, from the record or, when the record does not know it yet, from the *edge*'s record of the press.
-The session's mark, if any, stays: closing a confirmation is about the *card*, not about a word the *owner* has given.
+After ✅ the cancel withdraws the confirmation (the *owner*'s word of 11.12): a session that dropped its action must not keep a live "yes" for 15 minutes.
+The local mark is withdrawn first, so the guard refuses at once, even with the *edge* down; then the *edge* closes the *card*, keeping "✅ confirmed" and adding "⏹ withdrawn: <why>".
+The guard's server check (`confirm.verify`) also refuses a mark whose *card* carries `aimost_closed`, so a copy of the mark from before the withdrawal does not pass either.
+A spent mark (every listed command or merge has run) cannot be withdrawn: the command says the action already ran and changes nothing.
+For several `commands` of which some ran, the rest is withdrawn and the ran ones are named; withdrawing only what has not happened is the same rule as for a spent mark, applied per command.
+A ❌ is refused with its presser named: there is nothing to withdraw.
 The close is written into the record as its outcome, so the *bridge* does not try to close the *card* again, and a second `--cancel` names it.
 
 ### D6. The edge marks a closed confirmation and refuses a press on it
