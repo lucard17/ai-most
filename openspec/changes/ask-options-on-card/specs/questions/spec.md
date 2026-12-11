@@ -15,10 +15,11 @@ The buttons the *[bridge](../../../../../docs/glossary.md#bridge)* adds itself a
 or ")", SHALL have its meaning on the *[card](../../../../../docs/glossary.md#card)* itself: the question's context or the item's text SHALL hold a line that starts with that label (for example "1. Merge as it is (Recommended) — …").
 A question with a bare label whose meaning is not on the *card* MUST NOT be sent (exit code 4, nothing is posted).
 The message SHALL say that the meaning of a numbered button belongs in the *card* and show a `.json` spec with the numbered list in `context`; on the command line, which has no field for the list, it SHALL say to use that spec.
-The good shape the messages show SHALL put the numbered list into `context` of a `.json` spec, never into a separate post.
+
+**The good shape** the messages show SHALL put the numbered list into `context` of a `.json` spec, never into a separate post.
 
 **One line per button.** For a part whose buttons are bare labels, the explaining lines SHALL be one per button, labelled exactly as the buttons and in their order.
-They SHALL stand in the part's `text`, or in the `context` when the question has one part; a list there with more or fewer labelled lines, or a label out of order MUST NOT be sent (exit code 4, nothing is posted).
+They SHALL stand in the part's `text`, or in the `context` when the question has one part; a list there with more or fewer labelled lines, or a label out of order, MUST NOT be sent (exit code 4, nothing is posted).
 The message SHALL say how many buttons and how many explaining lines it found, and show the good shape again.
 
 **Next to the buttons.** The *card* SHALL show a part's explaining lines in that part's block, right above its buttons, even when they were given in the `context`; a long `context` never puts the meaning out of sight of the buttons.
