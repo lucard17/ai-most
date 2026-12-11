@@ -594,6 +594,7 @@ class Start(IsolatedTest):
         gone = d / f"courier-settings-{dead.pid}.json"
         gone.write_text("{}")
         live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(live.wait)
         self.addCleanup(live.kill)
         alive = d / f"courier-settings-{live.pid}.json"
         alive.write_text("{}")

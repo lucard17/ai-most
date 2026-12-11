@@ -13,6 +13,7 @@ read as a stream (one line in memory), a tail is a seek, a cache keeps the offse
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -135,32 +136,61 @@ def titles() -> dict:
                 st = p.stat()
             except OSError:
                 continue
-            e = old.get(k)
-            if e is None or st.st_size < e[2] or st.st_ino != e[4]:
-                e, changed = [0, 0.0, 0, None, st.st_ino], True
-            if st.st_size > e[2]:
-                try:
-                    got, off = title_since(k, e[2])
-                except Exception:   # one transcript that cannot be read must not fail every lookup of every role
-                    if k in old:
-                        files[k] = old[k]
-                    continue
-                if got and got != e[3]:
-                    changed = True
-                moved = moved or off != e[2]
-                e = [st.st_size, st.st_mtime, off, got or e[3], st.st_ino]
-            else:
-                e = [st.st_size, st.st_mtime, e[2], e[3], st.st_ino]
-            files[k] = e
+            e, c, m = _update(k, st, old.get(k))
+            changed, moved = changed or c, moved or m
+            if e is not None:
+                files[k] = e
         changed = changed or len(files) != len(old) or any(k not in files for k in old)
         _index["files"] = files
-        try:
-            every = float(os.environ.get("AIMOST_TITLE_INDEX_SAVE_S") or 60)
-        except ValueError:
-            every = 60.0
-        if changed or (moved and time.time() - _index["saved"] >= every):
-            _save()
+        _maybe_save(changed, moved)
         return dict(files)
+
+
+def _update(k: str, st: os.stat_result, e: Optional[list]) -> Tuple[Optional[list], bool, bool]:
+    """One transcript's index entry brought up to date from its stat → (entry, a title or the file changed, the offset
+    moved); the entry is the old one (None when there was none) when the appended bytes cannot be read."""
+    old, changed = e, False
+    if e is None or st.st_size < e[2] or st.st_ino != e[4]:
+        e, changed = [0, 0.0, 0, None, st.st_ino], True
+    if st.st_size > e[2]:
+        try:
+            got, off = title_since(k, e[2])
+        except Exception:   # one transcript that cannot be read must not fail every lookup of every role
+            return old, False, False
+        return [st.st_size, st.st_mtime, off, got or e[3], st.st_ino], changed or bool(got and got != e[3]), off != e[2]
+    return [st.st_size, st.st_mtime, e[2], e[3], st.st_ino], changed, False
+
+
+def _maybe_save(changed: bool, moved: bool) -> None:
+    try:
+        every = float(os.environ.get("AIMOST_TITLE_INDEX_SAVE_S") or 60)
+    except ValueError:
+        every = 60.0
+    if changed or (moved and time.time() - _index["saved"] >= every):
+        _save()
+
+
+def latest_titles(stats: List[Tuple[Path, os.stat_result]]) -> dict:
+    """The latest title of just these transcripts, through the index: each is read only for what was appended since the
+    index last read it (from its start when the index has not seen it), and the index keeps what was read — the other
+    transcripts are neither listed nor read. ``{path: title or None}``; a transcript that cannot be read is left out."""
+    base = root() / "projects"
+    out: dict = {}
+    with _index_lock:
+        if _index["root"] != str(base):
+            _load(str(base))
+        files = _index["files"]
+        changed = moved = False
+        for p, st in stats:
+            k = str(p)
+            e, c, m = _update(k, st, files.get(k))
+            if e is None or e is files.get(k):
+                continue                     # could not be read: no answer for it
+            changed, moved = changed or c, moved or m
+            files[k] = e
+            out[k] = e[3]
+        _maybe_save(changed, moved)
+    return out
 
 
 def newest_titled(name: str) -> Optional[Path]:
@@ -170,6 +200,144 @@ def newest_titled(name: str) -> Optional[Path]:
         if e[3] == name and (best is None or e[1] >= best[0]):   # a tie: the later path, as before
             best = (e[1], k)
     return Path(best[1]) if best else None
+
+
+# ── the map of roles ───────────────────────────────────────────────────────────────────────────────────────────────────
+# One entry per role — ``{"sid", "cwd", "at"}``: the session that last ran a hook of the bridge under the role, the
+# directory it started in, and when the entry was written. A hook run writes it only when the id or the directory
+# changed, so a role's closed session is found by reading one transcript, not the whole tree; the lookup checks the
+# entry against the transcripts, so a stale entry costs a fallback, never a wrong session.
+_memo: Optional[dict] = None   # role → lookup, inside ``one_pass``
+
+
+def session_map_file() -> Path:
+    """``session-map-<hash of the root>.json`` in ``AIMOST_SESSION_MAP_DIR``, else in the state directory — per Claude
+    Code root, like the index of titles: a session id means something only under its own root."""
+    base = str(root() / "projects")
+    d = Path(os.environ.get("AIMOST_SESSION_MAP_DIR") or paths.state_dir())
+    return d / f"session-map-{hashlib.sha256(base.encode()).hexdigest()[:12]}.json"
+
+
+def _map_entry_ok(v: object) -> bool:
+    return (isinstance(v, dict) and isinstance(v.get("sid"), str) and bool(v["sid"])
+            and (v.get("cwd") is None or isinstance(v.get("cwd"), str))
+            and isinstance(v.get("at"), (int, float)) and not isinstance(v.get("at"), bool))
+
+
+def session_map() -> dict:
+    """The map, role → entry; a missing or corrupt file is an empty map (the next write replaces it), a bad entry is
+    dropped."""
+    try:
+        d = json.loads(session_map_file().read_text())
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in d.items() if isinstance(k, str) and _map_entry_ok(v)} if isinstance(d, dict) else {}
+
+
+def note_role(role: str, sid: str, transcript: Optional[str] = None, cwd: Optional[str] = None) -> bool:
+    """Record that session ``sid`` runs under ``role`` → True when the entry was written. Only a session whose latest
+    title is the role writes (read incrementally by ``title``, which keeps the title cache current for the lookup): a
+    child that inherited ``AIMOST_ROLE`` or a session renamed away never overwrites the role's entry. The directory is
+    the one the session started in (the transcript's first ``cwd``, else ``cwd``) — a hook's own directory follows every
+    ``cd`` — read only when the id differs from the stored one, so a hook run of the role's own session writes nothing.
+    The write is atomic (a temporary file, then a rename). Two sessions writing at once may lose one entry: the map
+    then has no entry or an older one, which the lookup's checks reject or the next hook run rewrites — a lost write
+    costs a lookup among all transcripts, never a wrong session. Never raises: a hook must not fail over the map."""
+    try:
+        if not role or not sid or title(sid) != role:   # the cache path the hooks and the lookup share
+            return False
+        m = session_map()
+        e = m.get(role)
+        if e is not None and e["sid"] == sid:
+            return False
+        tp = Path(transcript) if transcript else transcript_of(sid)
+        start = (first_cwd(tp) if tp else None) or cwd
+        m[role] = {"sid": sid, "cwd": start, "at": time.time()}
+        f = session_map_file()
+        tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
+        try:
+            paths.private_dir(f.parent)
+            tmp.write_text(json.dumps(m, separators=(",", ":")))
+            os.replace(tmp, f)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return False
+        for stale in f.parent.glob(f"{f.name}.*.tmp"):   # a hook killed between write and replace left it
+            try:
+                if time.time() - stale.stat().st_mtime > _STALE_TMP_S:
+                    stale.unlink()
+            except OSError:
+                pass
+        return True
+    except Exception:
+        return False
+
+
+def _slack() -> float:
+    try:
+        return max(0.0, float(os.environ.get("AIMOST_SESSION_MAP_SLACK_S") or 2))
+    except ValueError:
+        return 2.0
+
+
+def _from_map(name: str) -> Optional[Tuple[Path, Optional[str]]]:
+    """The map's entry for ``name`` as (transcript, directory) when it is still the role's session: its transcript
+    exists and its latest title is ``name`` (read through ``title``, which the hooks keep read up to the end), and no
+    other transcript changed after the entry or after that transcript, whichever is earlier (less
+    ``AIMOST_SESSION_MAP_SLACK_S``, 2 s, for a file clock coarser than the wall clock), has ``name`` as its latest
+    title; one of those that cannot be read counts as having it. None — not taken."""
+    e = session_map().get(name)
+    if e is None:
+        return None
+    base = root() / "projects"
+    own: Optional[Tuple[Path, os.stat_result]] = None
+    others: List[Tuple[Path, os.stat_result]] = []
+    for p in sorted(base.glob("*/*.jsonl")) if base.is_dir() else []:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if p.stem == e["sid"] and own is None:
+            own = (p, st)
+        else:
+            others.append((p, st))
+    if own is None or title(e["sid"], str(own[0])) != name:
+        return None
+    since = min(e["at"], own[1].st_mtime) - _slack()
+    rivals = [(p, st) for p, st in others if p.stem != e["sid"] and st.st_mtime > since]
+    got = latest_titles(rivals)
+    if len(got) < len(rivals) or any(t == name for t in got.values()):
+        return None
+    return own[0], e["cwd"]
+
+
+@contextlib.contextmanager
+def one_pass():
+    """Inside it a role is looked up once: a dispatcher pass asks for the same role from admission and from ``find``."""
+    global _memo
+    outer, _memo = _memo, ({} if _memo is None else _memo)
+    try:
+        yield
+    finally:
+        _memo = outer
+
+
+def session_of(name: str) -> Optional[Tuple[Path, Optional[str]]]:
+    """The role's session as (transcript, the directory it started in or None — unknown): the map's entry when it is
+    still the role's (``_from_map``), else the newest transcript whose latest title is ``name`` among all."""
+    memo = _memo   # this pass's: a lookup still running in an abandoned thread must not fill the next pass's
+    if memo is not None and name in memo:
+        return memo[name]
+    got = _from_map(name)
+    if got is None:
+        p = newest_titled(name)
+        got = (p, None) if p else None
+    if memo is not None:
+        memo[name] = got
+    return got
 
 
 def title_since(path: str, off: int) -> Tuple[Optional[str], int]:
@@ -193,11 +361,12 @@ def title_since(path: str, off: int) -> Tuple[Optional[str], int]:
     return title, off
 
 
-def title(sid: str) -> Optional[str]:
+def title(sid: str, transcript: Optional[str] = None) -> Optional[str]:
     """The last custom title of the session's transcript (``/rename``, ``claude -n``). Reading the whole transcript on
     every tool call is expensive, so the cache next to the inboxes keeps the title with the transcript's path and the
     offset read so far; a call reads only what was appended since. A shorter transcript is read again. The cache keeps
-    the raw title: a rename to a free title must not bring back the previous role."""
+    the raw title: a rename to a free title must not bring back the previous role. With ``transcript`` the title is
+    of that file: a cache of another path is dropped, and a file that cannot be read has no title."""
     if not sid or not re.match(r"^[A-Za-z0-9-]{1,80}$", sid):
         return None
     cache = paths.inbox_dir() / ".names" / sid
@@ -207,12 +376,14 @@ def title(sid: str) -> Optional[str]:
     except (OSError, ValueError, KeyError, TypeError):
         tp = transcript_of(sid)
         name, path, off = None, str(tp) if tp else None, 0
+    if transcript and path != str(transcript):
+        name, path, off = None, str(transcript), 0
     if not path:
         return None
     try:
         size = os.path.getsize(path)
     except OSError:
-        return name
+        return None if transcript else name
     if size < off:
         name, off = None, 0
     if size > off:

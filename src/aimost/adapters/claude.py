@@ -84,10 +84,11 @@ def refuse(reason: str) -> Tuple[str, str, int]:
 
 
 def find(name: str) -> Optional[str]:
-    """The newest session whose latest title (the transcripts' custom title) is ``name``."""
+    """The newest session whose latest title (the transcripts' custom title) is ``name``: the map's entry when it is
+    still the role's, else the lookup among all transcripts (``claude_store.session_of``)."""
     from .. import claude_store
-    p = claude_store.newest_titled(name)
-    return p.stem if p else None
+    got = claude_store.session_of(name)
+    return got[0].stem if got else None
 
 
 def session_dir(sid: str) -> str:

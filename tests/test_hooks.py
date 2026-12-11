@@ -832,6 +832,50 @@ class InboxHook(HookTest):
         self.assertIn("later", r["reason"])
         self.assertEqual(self.ev("Stop").stdout, "")
 
+    def test_a_role_session_writes_its_map_entry_once(self):
+        self.append(self.sid, {"type": "user", "cwd": "/w/start"})
+        self.ev("PostToolUse", cwd="/w/start/sub")
+        f = claude_store.session_map_file()
+        e = claude_store.session_map()[self.ROLE]
+        self.assertEqual((e["sid"], e["cwd"]), (self.sid, "/w/start"), "the directory the session started in")
+        ino = f.stat().st_ino, f.stat().st_mtime_ns
+        self.ev("Stop", cwd="/w/start/other")
+        self.assertEqual((f.stat().st_ino, f.stat().st_mtime_ns), ino, "the same id and directory: nothing written")
+        other = self.session(self.ROLE)
+        self.hook("inbox", hook_event_name="Stop", session_id=other)
+        self.assertEqual(claude_store.session_map()[self.ROLE]["sid"], other, "another session took the role")
+
+    def test_a_session_without_a_role_writes_no_entry(self):
+        sid = self.session("not a role name")
+        self.hook("inbox", hook_event_name="Stop", session_id=sid)
+        self.hook("inbox", hook_event_name="Stop", session_id="NO-TRANSCRIPT")
+        self.assertFalse(claude_store.session_map_file().exists())
+
+    def test_a_session_under_aimost_role_with_another_title_writes_no_entry(self):
+        other = self.session("someone-else")
+        os.environ["AIMOST_ROLE"] = self.ROLE                  # a child that inherited the role's variable
+        self.hook("inbox", hook_event_name="Stop", session_id=other)
+        self.assertNotIn(self.ROLE, claude_store.session_map())
+        self.hook("inbox", hook_event_name="Stop")              # the role's own session, titled with the role
+        self.assertEqual(claude_store.session_map()[self.ROLE]["sid"], self.sid)
+        self.assertTrue((paths.inbox_dir() / ".names" / self.sid).is_file(), "the title cache kept current")
+        self.hook("inbox", hook_event_name="Stop", session_id=other)
+        self.assertEqual(claude_store.session_map()[self.ROLE]["sid"], self.sid, "a good entry is not overwritten")
+
+    def test_a_failed_map_write_never_fails_the_hook(self):
+        blocker = self.tmp / "blocker"
+        blocker.write_text("a file where the directory should be")
+        os.environ["AIMOST_SESSION_MAP_DIR"] = str(blocker / "sub")
+        self.box.put("yes", sender="owner1", kind="answer", via="it", role="owner")
+        out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("yes", out, "the hook delivered as if the map were not there")
+
+    def test_the_hook_never_builds_the_index_of_titles(self):
+        with mock.patch.object(claude_store, "titles", side_effect=AssertionError("a full index build in a hook")):
+            self.ev("PostToolUse")
+            self.ev("Stop")
+        self.assertIn(self.ROLE, claude_store.session_map())
+
     def test_activity_step_and_end_only_in_an_open_chat_turn(self):
         from unittest import mock
         from aimost import activity
@@ -857,11 +901,15 @@ class InboxHook(HookTest):
         f = activity.activity_dir() / f"{self.ROLE}.json"
         f.write_text(json.dumps({"name": self.ROLE, "via": "none", "root": "r", "since": time.time(),
                                  "last": 0, "n": 0, "steps": []}))
-        self.ev("PostToolUse", tool_name="Bash", tool_input={"description": "run tests"})
-        for _ in range(50):
-            if json.loads(f.read_text()).get("n") == 1:
-                break
-            time.sleep(0.1)
+        real, children = subprocess.Popen, []
+
+        def popen(*a, **kw):
+            children.append(real(*a, **kw))
+            return children[-1]
+        with mock.patch.object(subprocess, "Popen", popen):
+            self.ev("PostToolUse", tool_name="Bash", tool_input={"description": "run tests"})
+        self.assertEqual(len(children), 1, "one detached process")
+        children[0].wait(timeout=30)     # it must not write into the temporary directory while the test removes it
         self.assertEqual(json.loads(f.read_text())["steps"], ["run tests"])
 
     def test_subagent_does_not_read(self):
@@ -1838,6 +1886,17 @@ class CodexPostToolUse(CodexHookTest):
         self.wake(turn="t2")
         self.assertEqual(self.cx("Stop", "t2").stdout, "")
         self.assertFalse(self.mark(".after-tool").exists(), "a record of another turn is dropped unread")
+
+    def test_no_detached_process_outlives_the_test(self):
+        """A detached ``aimost activity`` process wrote into the test's temporary directory while it was removed (CI,
+        Python 3.8): the tests run the activity inline unless a test of the detached path asks for it."""
+        with mock.patch.object(subprocess, "Popen", side_effect=AssertionError("a detached process in a test")):
+            self.wake()
+            self.owner_msg("first", kind="answer")
+            self.tool()
+            self.owner_msg("second", kind="answer")
+            self.tool()
+            self.assertIn("second", self.blocked(self.cx("Stop")))
 
     def test_two_tool_calls_add_up(self):
         self.wake()

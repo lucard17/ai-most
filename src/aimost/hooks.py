@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import activity, confirm, connections, inbox, paths, stale_asks, trace, turn_origin
+from . import activity, claude_store, confirm, connections, inbox, paths, stale_asks, trace, turn_origin
 
 
 
@@ -303,6 +303,8 @@ def inbox_hook(inp: dict) -> Result:
     name = role_of(sid, inp)
     if not name:
         return PASS
+    if not codex:   # the map of roles: a closed session of the role is found without reading every transcript
+        claude_store.note_role(name, sid, inp.get("transcript_path") or None, inp.get("cwd") or None)
     tid, label = "", None
     if codex:   # the first event of a codex session that names its role joins the codex adapter's map
         from .adapters import codex as codex_adapter

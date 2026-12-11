@@ -2010,9 +2010,6 @@ class Cli(DispatchTest):
         self.assertEqual(self.aimost("dispatch", "once").returncode, 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class LaunchEnv(DispatchTest):
     """One environment for every launch of an adapter (delivery: "A launch of an adapter starts in an environment the
@@ -2480,3 +2477,41 @@ class Reminders(DispatchTest):
             self.box.unread(ack=True)
             self.once(AIMOST_REMIND_ALERT_S="0")
             self.assertFalse([c for c in dm.call_args_list if "reminder" in c[0][0]])
+
+
+class SessionMap(DispatchTest):
+    """A pass over roles the map has no valid entry for: each is looked up among all transcripts at most once, though
+    both the admission by directory and the adapter's ``find`` ask for it."""
+
+    def test_a_pass_looks_each_role_up_among_all_transcripts_at_most_once(self):
+        from aimost import claude_store, connections
+        claude_store.forget()
+        self.addCleanup(claude_store.forget)
+        d = paths.config_dir() / "connections"
+        d.mkdir(parents=True)
+        (d / "work.env").write_text("SESSIONS=listed\nSESSIONS_CWD=/w\n")
+        roles = ["steward"] + [f"r{i}" for i in range(4)]
+        for i in range(4):
+            self.session(f"r{i}", cwd=f"/w/r{i}", sid=f"S{i}")
+            inbox.Inbox(f"r{i}").put("x", sender="owner1")
+        paths.wake_list().write_text("version = 1\n" + "".join(f'\n[[entry]]\nname = "{r}"\nrelaunch = "on"\n'
+                                                                for r in roles))
+        connections._cwd_mem.clear()
+        connections._cwd_cache_file().unlink(missing_ok=True)
+        claude_store.session_map_file().unlink(missing_ok=True)
+        from collections import Counter
+        real, asked = claude_store.newest_titled, Counter()
+
+        def spy(name):
+            asked[name] += 1
+            return real(name)
+        with mock.patch.object(claude_store, "newest_titled", spy):
+            dispatch.pass_once()
+        for r, sid in [("steward", "SID-1")] + [(f"r{i}", f"S{i}") for i in range(4)]:
+            self.assertIn(f"-n {r} --resume {sid} ", self.calls())
+        self.assertEqual(set(asked), set(roles), "every role without an entry is looked up among all transcripts")
+        self.assertEqual(max(asked.values()), 1, f"lookups among all transcripts per role: {dict(asked)}")
+
+
+if __name__ == "__main__":
+    unittest.main()
