@@ -12,17 +12,20 @@ The buttons the *[bridge](../../../../../docs/glossary.md#bridge)* adds itself a
 - show the good shape: a numbered list of the options in the post text, the buttons "1", "2", "3", the label "(Recommended)" on the recommended option in the list and `--rec N` for its button.
 
 **A bare label.** An option that is a number or a single letter, optionally followed by "."
-or ")", SHALL have its meaning on the *[card](../../../../../docs/glossary.md#card)* itself: the question's context or the item's text SHALL hold a line that starts with that label (for example "1. Merge as it is (Recommended) — …").
+or ")", SHALL have its meaning on the *[card](../../../../../docs/glossary.md#card)* itself: the part's `text`, or the `context` of a question of one part, SHALL hold a line that starts with that label (for example "1. Merge as it is (Recommended) — …").
 A question with a bare label whose meaning is not on the *card* MUST NOT be sent (exit code 4, nothing is posted).
 The message SHALL say that the meaning of a numbered button belongs in the *card* and show a `.json` spec with the numbered list in `context`; on the command line, which has no field for the list, it SHALL say to use that spec.
 
-**The good shape** the messages show SHALL put the numbered list into `context` of a `.json` spec, never into a separate post.
+**The good shape** the messages show SHALL put the numbered list into a `.json` spec, never into a separate post: into `context` for a question of one part, into each part's `text` for a question of several.
 
 **One line per button.** For a part whose buttons are bare labels, the explaining lines SHALL be one per button, labelled exactly as the buttons and in their order.
-They SHALL stand in the part's `text`, or in the `context` when the question has one part; a list there with more or fewer labelled lines, or a label out of order, MUST NOT be sent (exit code 4, nothing is posted).
+A labelled line is one that starts with a label of the buttons' kind — digits for number buttons, one capital letter for letter buttons — followed by "."
+or ")" and a space.
+
+**Where, and the refusal.** They SHALL stand in the part's `text`, or in the `context` when the question has one part; a list there with more or fewer labelled lines, or a label out of order, MUST NOT be sent (exit code 4, nothing is posted).
 The message SHALL say how many buttons and how many explaining lines it found, and show the good shape again.
 
-**Next to the buttons.** The *card* SHALL show a part's explaining lines in that part's block, right above its buttons, even when they were given in the `context`; a long `context` never puts the meaning out of sight of the buttons.
+**Next to the buttons.** The *card* SHALL show a part's explaining lines in that part's block, right above its buttons, and once: lines given in the `context` move from it into the block, so a long `context` never puts the meaning out of sight of the buttons.
 
 #### Scenario: a sentence with consequences as an option
 - **WHEN** an option of 200 characters ("Yes (Recommended): I will do A, then B, because …") is passed to `--ask`
@@ -94,3 +97,18 @@ Test: NEW — `tests/test_questions.py` (Render.test_the_explaining_lines_stand_
 - **WHEN** a spec has two parts with bare-label buttons, each with its own "1. …", "2. …" in its `text`
 - **THEN** both pass, and each block shows its own lines above its buttons
 Test: NEW — `tests/test_questions.py` (OptionMeaning.test_two_parts_a_list_each)
+
+#### Scenario: fewer lines than buttons, or out of order
+- **WHEN** three buttons "1", "2", "3" stand under "1. Deploy" and "2. Wait" only, and then under "1. Deploy", "3. Skip", "2. Wait"
+- **THEN** both are refused with exit code 4; the first message says 3 buttons and 2 labelled lines
+Test: NEW — `tests/test_questions.py` (OptionMeaning.test_fewer_lines_or_out_of_order_are_refused)
+
+#### Scenario: several parts, the lists in the context
+- **WHEN** a spec has two parts with buttons "1", "2" each and both lists stand in `context`
+- **THEN** refused with exit code 4: each part's list belongs in its own `text`
+Test: NEW — `tests/test_questions.py` (OptionMeaning.test_several_parts_need_their_own_text)
+
+#### Scenario: a line that only starts with a capital
+- **WHEN** the buttons are "A" and "B", the `context` holds "A) Deploy", "B) Wait" and a line "I think we should deploy"
+- **THEN** it passes: "I think" is not a labelled line
+Test: NEW — `tests/test_questions.py` (OptionMeaning.test_a_sentence_is_not_a_labelled_line)
