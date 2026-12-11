@@ -505,7 +505,7 @@ class ConfirmGuard(ChatWorld, HookTest):
 
     def setUp(self):
         super().setUp()
-        self.chat_world(self.ROLE)
+        self.chat_world(self.ROLE, env="EDGE_ACCOUNT=edge\nEDGE_SECRET=s3\n")
 
     DEPLOY = 'ssh ops-1 "cd /src && ansible-playbook -i inv.ini --limit web-6 deploy-web.yml"'
 
@@ -592,6 +592,55 @@ class ConfirmGuard(ChatWorld, HookTest):
         r = self.guard("ssh web-1 systemctl restart nginx")
         self.assertTrue(self.denied(r))
         self.assertIn("CLI mode: ask the owner in the terminal", r.stdout)
+
+    def test_a_merge_command_mark_passes_once(self):
+        """commands spec, "the owner allows a merge in the session's thread": the mark of /merge passes its merge once."""
+        self.owner_message()
+        self.merge_command("e0e0e0e1", "ai-most#230")
+        self.assertFalse(self.denied(self.guard("AIMOST_CONFIRM=e0e0e0e1 gh pr merge 230 -R o/ai-most")))
+        self.assertTrue(self.denied(self.guard("AIMOST_CONFIRM=e0e0e0e1 gh pr merge 230 -R o/ai-most")), "once")
+        self.merge_command("e0e0e0e2", "ai-most#230")
+        r = self.guard("AIMOST_CONFIRM=e0e0e0e2 gh pr merge 231 -R o/ai-most")
+        self.assertTrue(self.denied(r), "another merge request")
+        self.assertFalse(confirm.peek(self.ROLE, "e0e0e0e2")["used"])
+
+    def test_the_mark_the_bridge_writes_passes_once(self):
+        """End to end: the bridge's /merge handler writes the mark from the command post, verify takes it, the guard
+        lets the merge through once."""
+        import types
+        from aimost import link as linkmod
+        self.owner_message()
+        c = self.merge_command("00000000", "ai-most#230", save=False)
+        post = self.chat.posts[c["post"]]
+        by_login = {u["username"]: uid for uid, u in self.chat.users.items()}
+        stub = types.SimpleNamespace(c=self.conn(), name="t", ctx=types.SimpleNamespace(
+            owner_ids=lambda role: {self.ann}, ids_of=lambda logins: {by_login[n] for n in logins if n in by_login}))
+        out = linkmod._merge(stub, self.ROLE, dict(c["payload"], post_id=post["id"], post_at=post["create_at"]), "owner")
+        self.assertIn("allowed for deployer", out)
+        (e,) = [e for _, e in self.box.unread() if e.get("kind") == "answer"]
+        cid = e["text"].rsplit("AIMOST_CONFIRM=", 1)[1].strip("`")
+        self.assertIsNone(confirm.verify(self.ROLE, confirm.peek(self.ROLE, cid), cid, time.time()))
+        cmd = f"AIMOST_CONFIRM={cid} gh pr merge 230 -R o/ai-most"
+        self.assertFalse(self.denied(self.guard(cmd)))
+        self.assertTrue(self.denied(self.guard(cmd)), "once")
+
+    def test_a_merge_command_mark_covers_no_command(self):
+        self.owner_message()
+        self.merge_command("e0e0e0e3", "ai-most#230")
+        r = self.guard(f"AIMOST_CONFIRM=e0e0e0e3 {self.DEPLOY}")
+        self.assertTrue(self.denied(r))
+        self.assertIn("lists no commands", r.stdout)
+        self.assertFalse(confirm.peek(self.ROLE, "e0e0e0e3")["used"], "a refused command does not spend it")
+
+    def test_the_hint_for_a_merge_names_merge(self):
+        self.owner_message()
+        r = self.guard("gh pr merge 230 -R o/ai-most")
+        self.assertTrue(self.denied(r))
+        self.assertIn("/merge ai-most#230", r.stdout, "the owner may type the merge instead of pressing a card")
+        self.confirmed("e0e0e0e4", merges=["api!47"])
+        r = self.guard("AIMOST_CONFIRM=e0e0e0e4 gh pr merge 3 -R o/web")
+        self.assertIn("/merge web#3", r.stdout)
+        self.assertNotIn("/merge", self.guard(self.DEPLOY).stdout, "not for a command that is not a merge")
 
     def test_a_merge_only_for_the_merge_requests_in_merges(self):
         self.owner_message()

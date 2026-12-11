@@ -33,6 +33,7 @@ and keeps a per-command ledger of what has run — a hand-written mark has no re
 from __future__ import annotations
 
 import fcntl
+import math
 import json
 import urllib.error
 import os
@@ -47,6 +48,8 @@ from . import names
 from .names import P
 
 TTL_S = 900
+MERGE_KIND = "merge-command"     # the ``kind`` of a mark the bridge writes for a ``/merge`` command post
+MERGE_REF = re.compile(r"[A-Za-z0-9._-]+[!#][0-9]+")
 PENDING_KEEP_S = 7 * 24 * 3600   # a late press on an old card is still told "too old, ask again" for a week
 ID_RE = re.compile(r"^[0-9a-f]{8}$")
 # the command prefix that spends a confirmation: AIMOST_CONFIRM=<id>; on a server with another props prefix (D17) also
@@ -171,6 +174,36 @@ def merge_ref(command: str, cwd: str = "") -> Optional[str]:
     return f"{repo.rstrip('/').rsplit('/', 1)[-1]}{'!' if gl else '#'}{nums[0]}"
 
 
+def merge_ttl_s() -> float:
+    """How old a ``/merge`` command post may be when the bridge takes it and when the guard spends its mark:
+    ``AIMOST_MERGE_TTL_S``, by default the life of a confirmation (15 minutes), never longer."""
+    try:
+        v = float(os.environ.get("AIMOST_MERGE_TTL_S") or TTL_S)
+    except ValueError:
+        v = TTL_S
+    if not math.isfinite(v):
+        v = TTL_S                        # nan would pass every age check, inf would be clamped anyway
+    return min(max(v, 0.0), float(TTL_S))
+
+
+def ttl_words(seconds: float) -> str:
+    mins = int(seconds // 60)
+    return f"{mins} minute{'' if mins == 1 else 's'}" if seconds >= 60 and seconds % 60 == 0 else f"{int(seconds)} s"
+
+
+def merge_state(ref: str, conn: dict) -> Optional[str]:
+    """The state of a merge request as the first merge request card of a plugin says (open, draft, merged, closed);
+    None — no plugin answers for it."""
+    for fn in CARDS:
+        try:
+            card = fn(ref, conn)
+        except Exception:
+            card = None
+        if card:
+            return card.get("state") or None
+    return None
+
+
 def ref_key(ref: str) -> str:
     """One merge request however it is written: ``repo!N`` (GitLab's mark, the one the cards show) and ``repo#N``
     (GitHub's) name the same one, case aside."""
@@ -271,7 +304,8 @@ def verify(role: str, mark: dict, cid: str, now: float, budget_s: float = attest
         return mattermost.api(conn, method, path, body, token=token, timeout=left)
     try:
         posts = attest.thread_of(call, pid)
-        me = call("GET", "/users/me")["id"]
+        me_user = call("GET", "/users/me")
+        me = me_user["id"]
         allowed = _allowed_ids(conn, role, call)
         edge = attest.resolve_edge(conn, call)
     except urllib.error.HTTPError as e:
@@ -280,6 +314,8 @@ def verify(role: str, mark: dict, cid: str, now: float, budget_s: float = attest
         return UNREACHABLE
     if not edge:
         return "not attested"
+    if mark.get("kind") == MERGE_KIND:
+        return _verify_merge_command(conn, role, mark, now, posts, me_user, allowed, edge)
     rec = next((r for r in attest.records(posts, edge, pid) if r["record"] == rid), None)
     post = next((x for x in posts if x.get("id") == pid), None)
     if not rec or not post or rec.get("kind") != "confirm" or rec.get("id") != cid or rec.get("answer") != "yes":
@@ -299,6 +335,41 @@ def verify(role: str, mark: dict, cid: str, now: float, budget_s: float = attest
            and r["record_at"] <= rec["record_at"]
            for r in allrecs):
         return "not attested"               # a "no" came first: this confirmation was declined, whatever pressed after
+    return None
+
+
+def _verify_merge_command(conn: dict, role: str, mark: dict, now: float, posts: List[dict], me_user: dict,
+                          allowed: set, edge: str) -> Optional[str]:
+    """A mark the bridge wrote for a ``/merge`` command post (authority: "A /merge command post confirms that one
+    merge"): the post is its record — written by the edge account, signed with the owner's key, addressed to the role's
+    bot (and, when it names a role, this one), by a caller allowed to confirm, young enough by the server's time and by its
+    own, and naming the one merge request of the mark, which names no commands."""
+    from . import commands
+    me = me_user.get("id")
+    post = next((x for x in posts if x.get("id") == mark.get("record")), None)
+    if mark.get("post") != mark.get("record") or not post or post.get("user_id") != edge or post.get("root_id"):
+        return "not attested"
+    payload = (post.get("props") or {}).get(P("command"))
+    if not isinstance(payload, dict) or payload.get("name") != "merge" or payload.get("sub") != "":
+        return "not attested"
+    key = commands.owner_secret(conn, payload)
+    if not key or not commands.verify(payload, key) or payload.get("bot") != me:
+        return "not attested"
+    if (payload.get("caller") or {}).get("id") not in allowed:
+        return "not attested"
+    args = payload.get("args") or []
+    merges, cmds = mark.get("merges") or [], mark.get("commands") or []
+    if not isinstance(args, list) or not args or not MERGE_REF.fullmatch(str(args[0])) or len(merges) != 1 or cmds \
+            or ref_key(merges[0]) != ref_key(str(args[0])) or len(args) > 2:
+        return "not attested"
+    if len(args) == 2:
+        named = str(args[1]).lstrip("@").lower()
+        own_login = str(me_user.get("username") or "").lower() if role in connections.bots(conn) else ""
+        if named != role.lower() and not (own_login and named == own_login):
+            return "not attested"           # a shared bot's login or another role's name is not this role
+    ttl_ms = merge_ttl_s() * 1000
+    if now * 1000 - float(post.get("create_at") or 0) > ttl_ms or now * 1000 - float(payload.get("at") or 0) > ttl_ms:
+        return "used or older than 15 minutes"
     return None
 
 
