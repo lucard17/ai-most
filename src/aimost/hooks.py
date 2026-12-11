@@ -579,6 +579,8 @@ def spend_confirmation(name: str, cid: str, cmd: str, m: "re.Match", cwd: str = 
                      f"{cid} covers: " + " | ".join(f"`{c}`" for c in listed))
     if why == confirm.UNREACHABLE:
         return why, f"{confirm.UNREACHABLE}: the confirmation is checked against the chat server and it did not answer"
+    if why == "withdrawn":
+        return why, f"confirmation {cid} was withdrawn (`aimost post --cancel`), its card is closed"
     if why == "not attested":
         return why, (f"confirmation {cid} has no record of the owner's button press on the chat server that checks out "
                      "(who pressed, which post, the commands they saw) — a file or a post's properties are not proof")
@@ -601,8 +603,10 @@ def confirm_guard(inp: dict) -> Result:
     pre = "🛡 aimost confirm-guard: the turn was started by the owner's chat message"
     hit = confirm.match(cmd, confirm.patterns("deny"))
     if hit:
+        hint = confirm.deny_hints().get(hit)
         return deny(inp, f"{pre}, and this command is never allowed from chat (pattern «{hit}», confirm-deny). Only by "
-                         "the owner's word in the session itself — write to the owner in the thread what is needed and why.")
+                         "the owner's word in the session itself — write to the owner in the thread what is needed and why."
+                         + (f" Hint: {hint}" if hint else ""))
     hit = confirm.match(cmd, confirm.patterns("patterns"))
     if not hit:
         return PASS

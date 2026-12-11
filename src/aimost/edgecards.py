@@ -469,9 +469,18 @@ def _change(edge: "Edge", body: dict, bot: dict) -> str:
         if outcome not in ("expired", "cancelled"):
             raise Refused("close: the outcome is expired or cancelled")
         if meta.get("kind") == "confirm":
-            if props.get(P("confirm")):
-                return post["id"]                          # pressed meanwhile: nothing to close
-            props["attachments"] = []
+            if props.get(confirm.CLOSED):
+                return post["id"]                          # closed already: a second close changes nothing
+            mark = {"outcome": outcome, "why": why, "by": bot.get("username") or "", "at": int(time.time() * 1000)}
+            done = props.get(P("confirm"))
+            if done:
+                if outcome != "cancelled" or not isinstance(done, dict) or done.get("answer") != "yes":
+                    return post["id"]                      # pressed meanwhile: nothing to close
+                # its requester withdraws a ✅: the outcome line stays, the withdrawal is added (spec: edge)
+                props[confirm.CLOSED] = dict(mark, outcome="withdrawn")
+                write(edge, post["id"], (post.get("message") or "").rstrip() + f"\n\n⏹ withdrawn: {why}", props)
+                return post["id"]
+            props["attachments"], props[confirm.CLOSED] = [], mark
             write(edge, post["id"], confirm.without_rule(post.get("message") or "") +
                   ("\n\n⌛ expired without an answer" if outcome == "expired" else f"\n\n⏹ cancelled: {why}"), props)
         else:
@@ -561,6 +570,9 @@ def press(edge: "Edge", body: dict):
 
 def _press_confirm(edge: "Edge", post: dict, props: dict, ctx: dict, uid: str, user: str):
     from .edge import NOT_RECORDED
+    closed = props.get(confirm.CLOSED)
+    if isinstance(closed, dict):                           # a stale screen: no record, no change (spec: edge)
+        return 200, {"ephemeral_text": f"⏹ This confirmation is closed: {closed_why(closed)} — the press is not taken"}
     to = ctx.get("to")
     if to and user not in to:
         return 200, {"ephemeral_text": f"Confirmed by {' or '.join('@' + x for x in to)} — your press does not count. "
@@ -574,6 +586,13 @@ def _press_confirm(edge: "Edge", post: dict, props: dict, ctx: dict, uid: str, u
     props["attachments"], props[P("confirm")] = [], done
     write(edge, post["id"], confirm.confirm_done(post.get("message") or "", done), props)
     return 200, {}
+
+
+def closed_why(mark: dict) -> str:
+    """The reason a closed confirmation names to a press on it."""
+    if mark.get("outcome") == "expired":
+        return "expired without an answer"
+    return " ".join(str(mark.get("why") or mark.get("outcome") or "closed").split())[:300]
 
 
 def _press_discuss(edge: "Edge", post: dict, props: dict, uid: str, user: str):

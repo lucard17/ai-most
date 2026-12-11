@@ -16,7 +16,10 @@
       id of the question on its side
   aimost post [--via …] --channel <name> --pin <key> "<text>"|--file <doc>.md
   aimost post [--via …] --edit <post_id> "<new text>"
-  aimost post [--via …] --cancel <ask-id|post_id> "<why>"
+  aimost post [--via …] --cancel <ask-id|confirmation id|post_id> "<why>"
+      a question is cancelled; the role's own confirmation card is closed ("⏹ cancelled: <why>"), and after ✅ the
+      confirmation is withdrawn (AIMOST_CONFIRM=<id> stops passing, the card gets "⏹ withdrawn: <why>") unless the
+      action already ran (code 2); a declined, closed or unknown confirmation — code 2, another role's card — code 3
   aimost post [--via …] --conclude <DM thread root> "<outcome>"
   aimost post --open-asks
 
@@ -98,7 +101,7 @@ def main(argv: List[str]) -> int:
         if opts.get("edit") and (is_ask or files or len(a) != 1):
             return die('--edit <post_id> "<new text>" — text only: buttons and files are not edited')
         if "cancel" in opts and (len(a) != 1 or files or is_ask):
-            return die('--cancel <ask-id|post_id> "<why>" — the reason is required, no buttons or files')
+            return die('--cancel <ask-id|confirmation id|post_id> "<why>" — the reason is required, no buttons or files')
         if "conclude" in opts and (len(a) != 1 or files or is_ask):
             return die('--conclude <DM thread root> "<outcome>" — the outcome in one line')
         if "open-asks" in flags and (a or files):
@@ -135,6 +138,9 @@ def main(argv: List[str]) -> int:
             if not via and opts.get("cancel", "").startswith("ask-"):     # cancel where it was asked
                 from . import askstore
                 via = (askstore.asks(role).get(opts["cancel"]) or {}).get("via")
+            if not via and "cancel" in opts:                               # a confirmation: where it was asked
+                from . import confirm
+                via = (confirm.pending_record(role, opts["cancel"]) or {}).get("via")
             p = post.Poster(role, via)
             where = dict(channel=opts.get("channel", "dm"), thread=opts.get("thread", ""),
                          new_thread="new-thread" in flags)

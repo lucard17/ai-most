@@ -675,6 +675,65 @@ class EdgeCards(World):
         self.request({"kind": "redraw", "card": card["id"]}, rid="R5", by="BB")
         self.refused(self.serve(e, "R5", user="BB"))
 
+    def close(self, e, card, outcome, why="", rid="RC"):
+        self.request({"kind": "close", "card": card["id"], "outcome": outcome, "why": why}, rid=rid)
+        return self.serve(e, rid)
+
+    def test_a_closed_confirmation_takes_no_press(self):
+        """(edge, "A closed confirmation card takes no press") the close writes ``aimost_closed``; a press from a stale
+        screen gets the closed text, no record and no change."""
+        e = self.edge()
+        card = self.card(e, self.confirm_payload())
+        stale = dict(self.buttons(card)["✅ Confirm"])
+        self.assertEqual(self.close(e, card, "cancelled", "moot"), "card " + card["id"])
+        got = self.mm.posts[card["id"]]
+        self.assertEqual({k: got["props"]["aimost_closed"][k] for k in ("outcome", "why", "by")},
+                         {"outcome": "cancelled", "why": "moot", "by": "alice-deployer"})
+        self.assertIsInstance(got["props"]["aimost_closed"]["at"], int)
+        self.assertEqual(got["props"]["attachments"], [])
+        msg = got["message"]
+        self.assertTrue(msg.endswith("⏹ cancelled: moot"), msg)
+        code, r = e.handle_action({"user_id": "UA", "post_id": card["id"], "trigger_id": "T", "context": stale})
+        self.assertEqual(r["ephemeral_text"], "⏹ This confirmation is closed: moot — the press is not taken")
+        self.assertEqual(self.records(), [])
+        self.assertEqual(self.mm.posts[card["id"]]["message"], msg)
+        self.assertNotIn("aimost_confirm", self.mm.posts[card["id"]]["props"])
+
+    def test_a_second_close_changes_nothing(self):
+        e = self.edge()
+        card = self.card(e, self.confirm_payload())
+        self.close(e, card, "cancelled", "moot", rid="R1")
+        msg = self.mm.posts[card["id"]]["message"]
+        self.assertEqual(self.close(e, card, "expired", rid="R2"), "card " + card["id"])
+        self.assertEqual(self.mm.posts[card["id"]]["message"], msg)
+        self.assertEqual(self.mm.posts[card["id"]]["props"]["aimost_closed"]["outcome"], "cancelled")
+
+    def test_a_confirmed_card_is_withdrawn(self):
+        e = self.edge()
+        card = self.card(e, self.confirm_payload())
+        self.hit(e, card, "✅ Confirm", user="UA")
+        pressed = self.mm.posts[card["id"]]["message"]
+        self.assertEqual(self.close(e, card, "expired", rid="R1"), "card " + card["id"])
+        self.assertEqual(self.mm.posts[card["id"]]["message"], pressed, "a close as expired of a pressed card: nothing")
+        self.assertNotIn("aimost_closed", self.mm.posts[card["id"]]["props"])
+        self.assertEqual(self.close(e, card, "cancelled", "the fix went into the next release", rid="R2"),
+                         "card " + card["id"])
+        got = self.mm.posts[card["id"]]
+        self.assertIn("✅ confirmed — @alice", got["message"])
+        self.assertTrue(got["message"].endswith("⏹ withdrawn: the fix went into the next release"), got["message"])
+        self.assertEqual(got["props"]["aimost_closed"]["outcome"], "withdrawn")
+        self.assertEqual(self.close(e, card, "cancelled", "again", rid="R3"), "card " + card["id"])
+        self.assertEqual(self.mm.posts[card["id"]]["message"], got["message"], "withdrawn once")
+
+    def test_a_declined_card_is_not_withdrawn(self):
+        e = self.edge()
+        card = self.card(e, self.confirm_payload())
+        self.hit(e, card, "❌ Cancel", user="UA")
+        msg = self.mm.posts[card["id"]]["message"]
+        self.assertEqual(self.close(e, card, "cancelled", "moot"), "card " + card["id"])
+        self.assertEqual(self.mm.posts[card["id"]]["message"], msg)
+        self.assertNotIn("aimost_closed", self.mm.posts[card["id"]]["props"])
+
     def test_a_question_card_is_closed_as_cancelled(self):
         e = self.edge()
         card = self.card(e, self.ask_payload())

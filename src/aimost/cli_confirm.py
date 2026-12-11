@@ -12,6 +12,15 @@ the "yes" covers, shown on the card in a code block: a dangerous command that is
 equals one of them as a whole, each once. A bare command in a meaning field, a missing field, an already merged or closed merge request
 in ``merges`` — code 4, nothing is posted. ``--spec -`` reads the description from stdin.
 
+An entry of ``commands`` that matches a pattern of ``<config>/confirm-deny`` is refused with code 4 before anything is
+posted: such a command never runs from a chat-started turn, so a "yes" could not let it through. The refusal names the
+entry, the pattern and the pattern's hint — a line ``# hint: <text>`` right above the pattern in ``confirm-deny``.
+
+A confirmation lives 15 minutes from the post of its card. The default wait is that life: at its end the card is closed
+as "⌛ expired without an answer". A shorter ``--timeout`` leaves the card open, and the bridge closes it at the end of
+the life. ``aimost post --cancel <confirmation id|post id> "<why>"`` closes the card earlier, and after ✅ withdraws the
+confirmation; a waiting ``aimost confirm`` whose card was closed stops with code 2.
+
 The first form, two free strings ``"<what I do>" "<scope>"``, is refused (code 2): such posts did not tell the owner what
 would happen.
 """
@@ -32,17 +41,18 @@ SPEC_HINT = ("describe the action by fields: aimost confirm … --spec <action.j
 def main(argv: List[str]) -> int:
     p = argparse.ArgumentParser(
         prog="aimost confirm", formatter_class=argparse.RawDescriptionHelpFormatter, description=__doc__,
-        epilog="Exit 0 — confirmed, prints the id (then run AIMOST_CONFIRM=<id> <command>); 1 — declined; 2 — not pressed within --timeout (the card stays "
-               "open; a later press comes into the inbox as an event), "
+        epilog="Exit 0 — confirmed, prints the id (then run AIMOST_CONFIRM=<id> <command>); 1 — declined; 2 — not pressed within --timeout (a shorter wait "
+               "leaves the card open and a later press comes into the inbox as an event; the default wait closes it), "
+               "the card closed meanwhile (aimost post --cancel), "
                "the first form, or --to outside the allowed list (no post); 3 — the session may not post; 4 — the "
-               "description is not in form (no post), or a chat server error.")
+               "description is not in form or a command matches confirm-deny (no post), or a chat server error.")
     p.add_argument("legacy", nargs="*", help=argparse.SUPPRESS)
     p.add_argument("--spec", default="", help="the action described by fields: a JSON file, or - for stdin")
     p.add_argument("--via", default="", help="connection (default: the session's own)")
     p.add_argument("--channel", default="", help="channel name, or dm (default)")
     p.add_argument("--thread", default="", help="thread root post id")
     p.add_argument("--to", default="", help="logins to mention, comma-separated (only allowed confirmers)")
-    p.add_argument("--timeout", type=float, default=confirm.TTL_S, help="seconds to wait (default 900)")
+    p.add_argument("--timeout", type=float, default=confirm.TTL_S, help="seconds to wait from the post (default 900, the life of a confirmation: then the card is closed)")
     p.add_argument("--json", action="store_true",
                    help='print the press as JSON: {"id","answer","by","user_id","record"} on a yes, '
                         '{"id","answer","by","user_id"} on a no (exit 1); who pressed comes from the edge\'s record')
