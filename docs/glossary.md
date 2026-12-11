@@ -133,6 +133,10 @@ Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.
 A directory a peer's turn may still write into: `/tmp` and the ones the owner names; everything else is refused while the turn is a peer's.
 Defined in: [`openspec/specs/authority/spec.md`](../openspec/specs/authority/spec.md).
 
+### secret handoff
+One value — a password, a key — that a listed bot gives the edge for one named person: the edge holds it in memory for a short term, gives it once in an answer only that person sees, then erases it; no post, log or journal line holds it.
+Defined in: [`openspec/changes/one-time-secret/specs/secrets/spec.md`](../openspec/changes/one-time-secret/specs/secrets/spec.md) (until its archive: then `openspec/specs/secrets/spec.md`).
+
 ### shim
 A tiny shell script whose content never changes, called by a harness's hook commands so that the commands (and a harness's trust in them) stay the same when the bridge is updated; it only passes the call on to the current code.
 Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.md).
