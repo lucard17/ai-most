@@ -816,3 +816,67 @@ class CancelConfirm(ChatWorld, IsolatedTest):
                              card["id"], lambda *a, **k: events.append(a))
         self.assertEqual(events, [], "the session withdrew it itself: no event")
         self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    # ── re-review of #244: races ──
+    def test_a_withdrawal_and_a_run_written_at_once_both_stay(self):
+        """Every ledger write takes one lock: a withdrawal journaled while ``spend`` writes its run is not lost."""
+        import threading
+        import time
+        from aimost import confirm
+        card, cid = self.pressed()
+        real, other = confirm.ledger_write, []
+
+        def slow_write(role, d):
+            if not other:
+                t = threading.Thread(target=confirm._journal_withdrawal, args=("deployer", "0000aaaa", "moot"))
+                other.append(t)
+                t.start()
+                time.sleep(0.2)                 # the other writer reads the ledger now, unless a lock holds it
+            real(role, d)
+        with mock.patch.object(confirm, "ledger_write", slow_write):
+            self.assertIsNone(self.guard_spend(cid, "deploy.sh prod"))
+            other[0].join(5)
+        ledger = confirm.ledger_read("deployer")
+        self.assertIn("\0withdrawn:0000aaaa", ledger, "the withdrawal stays")
+        self.assertTrue(any("deploy.sh prod" in v for v in ledger.values()), "the run stays")
+
+    def test_a_tombstone_written_before_the_mark_is_not_replaced(self):
+        """The bridge writes a mark only where none is: a tombstone that lands between its check and its write stays."""
+        from aimost import confirm, connections, mattermost
+        card, cid = self.waited()
+        self.press_button(card, "✅ Confirm", self.ann)
+        real = confirm.mark_of
+
+        def tomb_first(want, done):
+            confirm.save("deployer", {"id": cid, "at": 0, "used": False, "withdrawn": {"why": "moot", "at": 0}})
+            return real(want, done)
+        conn = connections.connections()["t"]
+        events = []
+        with mock.patch.object(confirm, "mark_of", tomb_first):
+            confirm.late_presses(conn, "deployer",
+                                 lambda m, path, b=None: mattermost.api(conn, m, path, b, token="tok-deployer"),
+                                 card["id"], lambda *a, **k: events.append(a))
+        self.assertTrue(confirm.peek("deployer", cid)["withdrawn"])
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+        self.assertEqual(events, [])
+
+    def test_a_card_not_read_back_is_named_so(self):
+        from aimost import cardreq
+        import fakechat
+        card, cid = self.pressed()
+        real = cardreq.change
+
+        def then_unreadable(*a, **k):
+            real(*a, **k)
+
+            def fail(method, path):
+                if method == "GET" and path == f"/posts/{card['id']}":
+                    raise fakechat.err(path, 502)
+            self.api_hook = fail
+        with mock.patch.object(cardreq, "change", then_unreadable):
+            with self.assertRaises(post.PostError) as e:
+                self.poster().cancel(cid, "moot")
+        self.assertEqual(e.exception.code, 3)
+        self.assertIn("could not be read back; the withdrawal holds", str(e.exception))
+        self.api_hook = None
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")

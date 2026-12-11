@@ -178,6 +178,23 @@ def save(role: str, rec: dict) -> Path:
     return p
 
 
+def save_new(role: str, rec: dict) -> bool:
+    """Write the mark only when the role has none of that id — in one step, so a mark written meanwhile (a tombstone of
+    a withdrawal, a mark the other reader wrote) is never replaced. → written."""
+    d = paths.private_dir(paths.marks_dir() / inbox.valid_name(role))
+    paths.private_dir(paths.marks_dir())
+    tmp = d / f".{rec['id']}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    tmp.write_text(json.dumps(rec, ensure_ascii=False))
+    os.chmod(tmp, 0o600)
+    try:
+        os.link(tmp, d / f"{rec['id']}.json")       # fails when the mark exists: no check-then-write window
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def peek(role: str, cid: str) -> Optional[dict]:
     """The record of a confirmation, unchanged (None — none such)."""
     if not ID_RE.match(cid or ""):
@@ -320,7 +337,20 @@ def withdrawn(role: str, cid: str) -> bool:
     return bool((peek(role, cid) or {}).get("withdrawn")) or _withdrawn_key(cid) in ledger_read(role)
 
 
+def ledger_update(role: str, change: Callable[[Dict[str, List[str]]], None]) -> None:
+    """Read, change and write the ledger under one lock shared by every writer, so a run written by ``spend`` and a
+    withdrawal written by ``withdraw`` at the same moment both stay."""
+    p = ledger_path(role)
+    paths.private_dir(p.parent)
+    with open(p.with_name("." + p.name + ".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        d = ledger_read(role)
+        change(d)
+        ledger_write(role, d)
+
+
 def ledger_write(role: str, d: Dict[str, List[str]]) -> None:
+    """Only under ``ledger_update``'s lock."""
     p = ledger_path(role)
     paths.private_dir(p.parent)
     d = dict(list(d.items())[-500:])
@@ -482,8 +512,8 @@ def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[st
         why = verify(role, rec, cid, now)
         if why:
             return why
-        ledger[str(rec["record"])] = done + [key]
-        ledger_write(role, ledger)
+        rk = str(rec["record"])
+        ledger_update(role, lambda d: d.__setitem__(rk, [k for k in d.get(rk) or [] if isinstance(k, str)] + [key]))
         if cmd is None:
             merged = [ref_key(x) for x in rec.get("merged") or []] + ([ref_key(merge)] if merge else [])
             rec["merged"] = merged
@@ -513,14 +543,7 @@ def withdraw(role: str, cid: str, why: str, now: Optional[float] = None) -> Tupl
     p = record_path(role, cid)
     paths.private_dir(paths.marks_dir())
     paths.private_dir(p.parent)
-    try:
-        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        fd = None
-    if fd is not None:
-        with os.fdopen(fd, "w", encoding="utf-8") as t:
-            t.write(json.dumps({"id": cid, "at": now, "used": False, "withdrawn": {"why": why, "at": now}},
-                               ensure_ascii=False))
+    if save_new(role, {"id": cid, "at": now, "used": False, "withdrawn": {"why": why, "at": now}}):
         _journal_withdrawal(role, cid, why)
         return "withdrawn", []
     with open(p, "r+", encoding="utf-8") as f:
@@ -550,10 +573,7 @@ def withdraw(role: str, cid: str, why: str, now: Optional[float] = None) -> Tupl
 
 
 def _journal_withdrawal(role: str, cid: str, why: str) -> None:
-    ledger = ledger_read(role)
-    if _withdrawn_key(cid) not in ledger:
-        ledger[_withdrawn_key(cid)] = [why]
-        ledger_write(role, ledger)
+    ledger_update(role, lambda d: d.setdefault(_withdrawn_key(cid), [why]))
 
 
 # ── the post ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -810,11 +830,10 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
         if verdict == "changed":
             settle(role, cid, {"changed": True, "at": time.time()})
             raise ConfirmError("the post was not what this confirmation sent when it was pressed — not counted", 2)
-        if withdrawn(role, cid):            # the session withdrew it meanwhile: the ✅ does not count any more
+        # the mark only where none is: a tombstone of a withdrawal written meanwhile stays
+        if withdrawn(role, cid) or (not save_new(role, mark_of(want, done)) and withdrawn(role, cid)):
             raise ConfirmError("⏹ withdrawn — the confirmation was withdrawn after its ✅ (aimost post --cancel); ask "
                                "again if the action is needed", 2)
-        if peek(role, cid) is None:
-            save(role, mark_of(want, done))
         settle(role, cid, press_outcome(done, "yes"))
         if pressed is not None:
             pressed.update({"id": cid, "answer": "yes", "by": done.get("by"), "user_id": done.get("user_id"),
@@ -1038,8 +1057,10 @@ def _tell(conn: dict, role: str, call: Callable[..., object], want: dict, put: C
     elif time.time() - float(want.get("posted") or 0) > TTL_S:
         text = f"{what}: ✅ by @{by}, but later than 15 minutes after the card — too old; ask again"
     else:
-        if peek(role, cid) is None:    # a mark the session already has (and maybe spent) stays as it is
-            save(role, mark_of(want, done))
+        # a mark the session already has (spent, or the tombstone of a withdrawal) stays as it is
+        if not save_new(role, mark_of(want, done)) and withdrawn(role, cid):
+            settle(role, cid, {"closed": "withdrawn", "why": "", "at": time.time()})
+            return cid
         text = f"{what}: ✅ confirmed by @{by} — repeat the command with AIMOST_CONFIRM={cid}"
     owner_ids = set(want.get("owners") or [])
     put(role, text, sender=by, kind="answer", via=want["via"], thread=pid, post=pid,

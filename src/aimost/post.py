@@ -523,6 +523,10 @@ class Poster:
         try:
             closed = confirm.card_closed(self.api("GET", f"/posts/{pid}"), edge) or {}
         except Exception:
+            if withdraw:
+                raise PostError(f"confirmation {cid} is withdrawn here — AIMOST_CONFIRM={cid} no longer passes; the "
+                                "edge was asked to close the card, but the card could not be read back; the withdrawal "
+                                "holds", 3)
             closed = {}
         if withdraw and closed.get("outcome") != "withdrawn":
             # an edge older than the withdrawal answers and leaves a pressed card as it was
