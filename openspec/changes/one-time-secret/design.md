@@ -7,6 +7,12 @@
 - No ✅ of the *[owner](../../../docs/glossary.md#owner)* per handoff: the server attests who takes it.
 - The value is in no post; the receiver sees it only in an ephemeral answer; the *edge* keeps it in memory; the sender sees states, never the value.
 
+At 17:30 the same day, on the questions of the first draft:
+- The two-step path of D1 stays: `put`, a one-time address for 60 seconds, the value as a dialog submission.
+- The 12-character fingerprint in the *journal* is keyed with a key of the *edge*, so that a short password cannot be guessed from the *journal* (D3).
+- The credential check of `aimost post` has no flag that skips it (D5).
+- The receiver is a person; a *bot* is refused (D2).
+
 ## Evidence: where a value travels unseen (probe of 11.12)
 
 On 11.12 a disposable Mattermost 12.1 Team Edition (the stand of `tests/integration/up.sh`, PostgreSQL 17) got a throwaway slash command pointed at a small listener in the *edge*'s place.
@@ -43,7 +49,7 @@ So neither a log line nor a licensed audit record holds the value.
 
 The fill address is in the server's `INFO` log, so the nonce is single-use, lives `EDGE_SECRET_FILL_S` seconds (60), and is accepted only with the user id of the *bot* that opened the handoff.
 The *edge* port is reachable from the chat server only; whoever reaches it and reads the log inside that minute could still fill a handoff first.
-The client closes that gap: it compares the handoff's hash after the fill with its own, and cancels on a mismatch.
+The client closes that gap: it compares the fill check of the handoff with its own, and cancels on a mismatch (D3).
 
 The simpler path — the value as the text of `/secret put` — was the first draft; it is clean on an unlicensed server and lands in the audit log of a licensed one.
 
@@ -52,18 +58,27 @@ The simpler path — the value as the text of `/secret put` — was the first dr
 A sender is a *bot* whose login `EDGE_SECRET_SENDERS` lists; a person, or a *bot* not listed, gets a refusal naming the setting.
 The registry lets every caller reach `put`, so that this refusal, not a generic "not open to you", is what a caller sees.
 `status` and `cancel` belong to the sending *bot* and its *[bot owner](../../../docs/glossary.md#bot-owner)*.
-The receiver is a person's login: an active, human account of the server; a *bot* is refused, because a *bot*'s token has its own path.
+The receiver is a person's login: an active, human account of the server; a *bot* is refused, because a *bot*'s token has its own path (the maintainer, 11.12).
 The person who takes is whoever the server names in the command's callback; only the receiver the handoff names gets the value.
 
 ### D3. Memory only, and the journal
 
 The value lives in the *edge*'s memory, never on its disk: a restart erases every open handoff.
 The *[journal](../../../docs/glossary.md#journal)* — `secrets.jsonl` in the *edge*'s data directory (`EDGE_SECRET_JOURNAL`) — gets a line per step: opened, filled, taken, refused take, expired, cancelled.
-A refused `put` gets a `refused` line: when, who called, the receiver's login as typed, and the reason; it has no handoff id and no hash, because nothing was opened.
+A refused `put` gets a `refused` line: when, who called, the receiver's login as typed, and the reason; it has no handoff id and no fingerprint, because nothing was opened.
 At start the *edge* writes `lost` for every handoff the journal leaves open, so `status` tells the sender to send again.
 
-From the fill on, each line carries the 12-character hash of the value; an opened, unfilled handoff has none: the first 12 hex characters of SHA-256 over the handoff id and the value.
-The id salts it, so equal values do not look equal across handoffs; the client computes the same hash to check the fill (D1).
+From the fill on, each line carries the 12-character fingerprint of the value; an opened, unfilled handoff has none.
+The fingerprint is the first 12 hex characters of HMAC-SHA-256 over the handoff id and the value, keyed with `EDGE_SECRET_HASH_KEY`.
+That key is its own, not derived from another key of the *edge*: whoever reads the *journal* and some other key still cannot test guesses against it.
+It is required as soon as `EDGE_SECRET_SENDERS` names a *bot*; without it, or equal to another key of the *edge*, `/secret put` answers that the handoff is not set up.
+The id salts it, so equal values do not look equal across handoffs.
+
+The client cannot compute a keyed fingerprint, so the fill is checked another way.
+At the fill the *edge* also computes a fill check — the first 12 hex characters of plain SHA-256 over the id and the value — and keeps it in memory next to the value.
+The first `/secret status <id>` of the sending *bot* after the fill shows it once; it is never written to the *journal* and is erased with the value.
+It tells nothing new: only the sending *bot*, which knows the value, ever sees it.
+The answer to the dialog submission cannot carry it: the server reads that answer into its own fields (`error`, `errors`) and passes nothing else back.
 A short or common password can still be guessed against it by whoever reads the journal; the journal is the *edge*'s file, 0600.
 
 ### D4. Where each answer goes
@@ -76,7 +91,7 @@ A short or common password can still be guessed against it by whoever reads the 
 ### D5. The client's credential check
 
 `aimost post` refuses a text that looks like a credential, with exit code 12 and the hint `aimost secret put <login> --file <path>`.
-The check runs on every connection, unlike the private patterns, and no flag skips it.
+The check runs on every connection, unlike the private patterns, and no flag skips it (the maintainer, 11.12).
 It looks at the post's text, the parts of a question, a document sent as post text, and the names and text of attachments.
 
 Its built-in patterns: a private key block, the token prefixes `ghp_`, `gho_`, `github_pat_`, `glpat-`, `xoxb-`, `xoxp-`, `AKIA` and `sk-`, and a word such as `password`, `token` or `secret` followed by `:` or `=` and a value of 8 or more characters without spaces.
@@ -89,5 +104,5 @@ The private patterns do not fit: they are the *owner*'s private matters, checked
 - **The value stays in the receiver's open clients.** An ephemeral answer is in every window of the receiver that was open until it reloads, and the person may copy it anywhere; the answer says so.
 - **A restart of the *edge* erases open handoffs.** The sender sees `lost` and sends again; nothing is recovered from disk, by design.
 - **A wrong receiver.** The *edge* cannot take a value back from the person who saw it: the credential is changed at its source, and the operator section of `docs/secrets.md` says so.
-- **The fill race of D1.** A reader of the server's log who reaches the *edge*'s port within a minute could fill the handoff with a value of their own; the client's hash check catches it and cancels.
+- **The fill race of D1.** A reader of the server's log who reaches the *edge*'s port within a minute could fill the handoff with a value of their own; the client's fill check catches it and cancels.
 - **The chat server sees the value in transit.** The server and its operators are trusted, as for every *bot* token today; the call from the server to the *edge* is plain HTTP inside the compose network.

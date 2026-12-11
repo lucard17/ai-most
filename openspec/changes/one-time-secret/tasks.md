@@ -2,16 +2,16 @@
 
 ## 1. The handoff on the edge (red first)
 
-- [ ] Write the failing tests first: `tests/test_secrets.py` (Store: expires, restart marks lost, size; Put: nobody by default, listed bot opens and fills, foreign or stale fill refused; Take: once, another person learns nothing; Status: the taken line, an opened line without hash, the bot owner cancels; Put: a person is refused with a `refused` line).
-- [ ] `src/aimost/secrets.py`: the in-memory store with its sweep, the nonce, the hash, the journal (0600) and the `lost` lines at start.
+- [ ] Write the failing tests first: `tests/test_secrets.py` (Store: expires, restart marks lost, size; Put: nobody by default, listed bot opens and fills, foreign or stale fill refused; Take: once, another person learns nothing; Status: the taken line, an opened line without fingerprint, the bot owner cancels, the fingerprint is keyed, the fill check shown once and never journaled; Put: a person is refused with a `refused` line).
+- [ ] `src/aimost/secrets.py`: the in-memory store with its sweep, the nonce, the keyed fingerprint, the fill check in memory, the journal (0600) and the `lost` lines at start.
 - [ ] `edgecmds`: `/secret put|take|status|cancel|help`; `edge`: the fill path for dialog submissions; the registry entry with method `POST`.
-- [ ] `edge.env.example`: `EDGE_SECRET_SENDERS`, `EDGE_SECRET_TTL_MIN`, `EDGE_SECRET_FILL_S`, `EDGE_SECRET_MAX_BYTES`, `EDGE_SECRET_JOURNAL` with their defaults.
+- [ ] `edge.env.example`: `EDGE_SECRET_SENDERS`, `EDGE_SECRET_TTL_MIN`, `EDGE_SECRET_FILL_S`, `EDGE_SECRET_MAX_BYTES`, `EDGE_SECRET_JOURNAL` with their defaults, and `EDGE_SECRET_HASH_KEY` (required with senders, no default).
 
 Verify: `AIMOST_IT=0 python3 -m unittest tests.test_secrets tests.test_commands -v` — the check must catch: a value in a journal line, a take by another person that succeeds, a second take that succeeds, a fill with another user id that is accepted, a handoff that outlives its term.
 
 ## 2. The client (red first)
 
-- [ ] Write the failing tests first: `tests/test_secrets.py` (Client: readable file refused, value never printed, hash mismatch cancels).
+- [ ] Write the failing tests first: `tests/test_secrets.py` (Client: readable file refused, value never printed, fill check mismatch cancels).
 - [ ] `src/aimost/cli_secret.py`: `aimost secret put|status|cancel`, through the role's bot in its direct message with the edge account.
 
 Verify: `AIMOST_IT=0 python3 -m unittest tests.test_secrets -v` — the check must catch: a 0644 file accepted, the value on stdout or in argv, a mismatch that does not cancel.

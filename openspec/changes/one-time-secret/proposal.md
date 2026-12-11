@@ -21,7 +21,7 @@ A slip — a value posted to the wrong place — can only be fixed by changing t
   The value then travels to the *edge* as an interactive dialog submission, not in a command's text: the server writes a command's text into its audit log, and a dialog submission into no log (design, D1).
 - `/secret take <id>` gives the value to the person the handoff names, as the server attests the caller, in the command's ephemeral answer; nobody presses ✅.
 - `/secret status [<id>]` and `/secret cancel <id>` for the sending *bot* and its *[bot owner](../../../docs/glossary.md#bot-owner)*: states only — opened, filled, taken by whom and when, expired, cancelled, lost.
-- A *[journal](../../../docs/glossary.md#journal)* line for every step: who, to whom, when, and a 12-character hash of the value, never the value.
+- A *[journal](../../../docs/glossary.md#journal)* line for every step: who, to whom, when, and a 12-character fingerprint of the value keyed with an *edge* key (`EDGE_SECRET_HASH_KEY`), so a short password cannot be guessed from it; never the value.
 - The client: `aimost secret put <login> --file <path>` reads the value from a file only its user can read and prints none of it; `aimost secret status` and `aimost secret cancel`.
 - `aimost post` refuses a text that looks like a credential, on every connection, and names `aimost secret put` as the way.
 
