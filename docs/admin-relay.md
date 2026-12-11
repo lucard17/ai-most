@@ -175,10 +175,56 @@ From a Claude Code session: `/new-bot <role> — <what it does>` runs the `--wai
 For a bot of another person (`--owner`) nobody issues a token automatically — that person, the bot owner, takes `/bot-token` by hand.
 `aimost admin request --spec <file>` asks for any other action the same way: as the session's own bot, the status line in the session's thread (`--channel`, `--thread` name another place).
 
-People ask from the chat too, with no machine: `/bot add`, `/bot prefix`, `/user invite` and `/post delete <link or post id>… "<why>"`.
+People ask from the chat too, with no machine: `/bot add`, `/bot prefix`, `/bot rename`, `/user invite` and `/post delete <link or post id>… "<why>"`.
 The edge forms the request itself, with the caller the server names as its origin, and the confirmer presses ✅ on the same request card.
 Who may ask for what is `EDGE_ADMIN_ORIGINS` in the edge's config, for example `posts-delete=alice|bob;user-invite=alice` (by default only `EDGE_OWNER` asks).
 `/post delete` asks to delete posts — anyone's, at most 100, deleted for good with a copy in the edge's state; the asker must be a member of the channel of every post, and a post they cannot read is answered as missing.
+
+### Renaming bots from the chat
+
+`/bot rename` moves a person's own *[bots](glossary.md#bot)* to new names, in three forms:
+
+```
+/bot rename --all <old prefix> <new prefix>   # every bot of yours under @<old prefix>-… — one card, one ✅
+/bot rename <old login> <new login>           # one bot of yours, to any free name
+/bot rename <login> --drop-prefix             # one bot of yours, your prefix taken off its name
+/bot rename status                            # your rename requests and their state
+```
+
+Example: Ivan, who claimed `ep`, types `/bot rename --all ivan ep`.
+The *[edge](glossary.md#edge)* answers him at once, only he sees it: "Recorded — request <id>: @ivan-deploy → @ep-deploy, @ivan-review → @ep-review."
+A *[confirmer](glossary.md#confirmer)* presses ✅, both *bots* answer their new logins with their old ids, tokens and posts, and Ivan's direct message with the *edge account* says "done 2 of 2" with the command for his own machine (`aimost bot rename --all ivan ep --local --apply`).
+
+The caller is the *origin* and the *bot owner* of the request, both from the server's callback; no word of the command names another person, so a person reaches only their own *bots*.
+The *edge* refuses at once, with the reason and no *request card*, a call that is malformed, a *bot* that is not the caller's, a name that is taken or outside the server's username rule, and an *origin* that `EDGE_ADMIN_ORIGINS` does not allow.
+
+**The card is the guard.** Any free name passes the dry run; whether it fits is the *confirmer*'s call.
+The *request card* says in words what the person wants — "@ivan renames their *bot* @ivan-review to @code-helper" — and notes what a *confirmer* should know:
+
+* a name under another person's login, under a *[bot prefix](glossary.md#bot-prefix)* another person holds, or under the latest claim of another person, naming that person;
+* a bare name — no prefix of the *bot owner* leads it, and others may want it too;
+* a new prefix the person does not hold, with the hint `/bot prefix <new prefix>` — or, when another person holds it or claimed it last, that this claim would be refused or would take it from them.
+
+The recording answer repeats the notes, so the person sees what the *confirmer* will read.
+
+**Who presses.** Every action on a *bot* — `bot-rename`, `bot-prefix-rename`, `bot-delete` and `bot-enable` — is pressed by a *confirmer*, whichever way the request came; the person's request is the *bot owner*'s consent.
+A person named for such an action may ask for another person's *bot* (the *[edge owner](glossary.md#edge-owner)*'s), but another *confirmer* presses that card, as for `user-invite`.
+
+**Undo by the reverse action.** These four actions have no rollback: `/agent admin rollback` of their result answers "no rollback: ask for the reverse action".
+The result post names the reverse request — `/bot rename code-helper ivan-review`, `/bot rename --all ep ivan`, or `bot-enable` for a retired *bot* — and it goes through a *confirmer*'s press like the first.
+When the person already had *bots* under the new prefix, `--all` back would move those too, so the way back of a prefix rename is then named pair by pair (`/bot rename ep-review ivan-review`, …).
+
+**The person's own machine.** A rename that keeps the prefix of the *bot owner* names the local command with roles, as the CLI takes them: `aimost bot rename review deploy --local --apply`.
+Any other new name has no CLI form: the result says to rename the role's token file and the login in `BOT_SERVICE` by hand and restart the *[bridge](glossary.md#bridge)*.
+
+**Where the result goes.** The recording answer, a refusal, `status` and the help are ephemeral answers to the command.
+The result — done, partial, declined, refused at the press, or expired — is one post of the *edge account* in its direct message with the person; an expired card is told by the *edge*'s sweep (`EDGE_INVITE_SWEEP_S`, 600 s by default), so that post may come some minutes after the window ends.
+
+**Who may ask.** By default only `EDGE_OWNER` may; a server that wants every person to move their own *bots* opens both actions to everyone:
+
+```
+EDGE_ADMIN_ORIGINS=bot-create=*;bot-rename=*;bot-prefix-rename=*
+```
 
 ```mermaid
 ---
@@ -208,13 +254,14 @@ sequenceDiagram
 The request card is single-use (nonce + fingerprint in `EDGE_ADMIN_STATE`), expires in 15 minutes, and a press executes exactly that dry run; the hold of a new bot's token lives `EDGE_ADMIN_HOLD_S` (default 900 s) and after that the token is revoked — `/bot-token` remains.
 The status line is edited to `done N of M`, `partial N of M`, `declined` or `error` when the action ends and to `expired` on a press after the window; the edge runs no timer, so a line still waiting after its time reads as expired.
 A failure mid-execution journals a copy (`backup/…json`) — `/agent admin rollback <id of the result post>`, sent by the bot of the person who asked, undoes reversible steps within 24 h; irreversible actions say so on the card.
+The bot actions `bot-enable`, `bot-delete`, `bot-rename` and `bot-prefix-rename` have no rollback: their result post names the reverse request instead.
 
 ## Updating from the admin bot
 
 Before this version a separate `admin` bot asked for everyone, with its own command token.
 Update the edge and the bridges together, run one `aimost bot add <probe> --desc "probe" --wait`, then:
 
-* retire the `admin` bot on the server: `mmctl bot disable <its login>` (or a `bot-delete` request through the edge, which does the same) disables it; it can be enabled again for 24 hours, after that a system admin erases it for good with `mmctl user delete <its login> --confirm`, and its old posts in the log channel go with it — the edge's journal keeps who asked and what was done.
+* retire the `admin` bot on the server: `mmctl bot disable <its login>` (or a `bot-delete` request through the edge, which does the same) disables it; a `bot-enable` request brings it back; to be rid of it, a system admin erases it for good with `mmctl user delete <its login> --confirm`, and its old posts in the log channel go with it — the edge's journal keeps who asked and what was done.
   Do not reach for `mmctl bot delete` to retire it: where a server's mmctl has that command, it erases the bot at once;
 * remove `EDGE_ADMIN_REQUESTER` and `EDGE_ADMIN_CMD_TOKEN` from the edge's environment: nothing reads them;
 * on each machine, `aimost setup --check` names a leftover `admin` token file or `ADMIN_BOT` line as unused, with the command that removes it.

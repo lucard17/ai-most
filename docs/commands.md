@@ -17,6 +17,7 @@ The behaviour is specified in [openspec/specs/commands/spec.md](../openspec/spec
 | `/agent ask <role> "<text>"` | session | owner, people | a question that arrives in the role's inbox |
 | `/merge <repo>!<N>\|<repo>#<N> [<role>]` | bridge | owner, co-owners, confirmers | allow one merge request to be merged by the role's session |
 | `/bot add`, `/bot prefix` | edge | owner, people | order your own bot, claim a bot prefix; an admin confirms |
+| `/bot rename --all <old> <new> \| <old login> <new login> \| <login> --drop-prefix \| status` | edge | owner, people | rename your own bots ([admin-relay.md](admin-relay.md)); an admin confirms |
 | `/bot-token <bot> [revoke] \| key [revoke]` | edge | a bot's owner | issue or revoke a bot's token or button key |
 | `/user invite …` | edge | owner, people | ask for a person's account; an admin confirms |
 | `/post delete …` | edge | people named for it | ask to delete posts; an admin confirms |

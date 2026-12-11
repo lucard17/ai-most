@@ -335,8 +335,8 @@ class DeletionRefusal(World):
 
 
 class BotDelete(World):
-    """``bot-delete``: the tokens die first, the server's delete is disable, the rollback re-enables without the tokens
-    (admin spec, "Retiring a bot revokes its tokens first")."""
+    """``bot-delete``: the tokens die first, the server's delete is disable; a confirmer presses, and the way back is
+    ``bot-enable``, not a rollback (admin spec, "Retiring a bot revokes its tokens first")."""
 
     def setUp(self):
         super().setUp()
@@ -344,24 +344,31 @@ class BotDelete(World):
         self.t1, self.t2 = self.c.token(self.bot_user), self.c.token(self.bot_user)
         self.post_of_bot = self.c.post(self.pub, self.bot_user, "old work")
 
-    def test_retire_and_rollback(self):
+    def test_retire_then_enable(self):
+        self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
         _, out = self.ask("bot-delete", {"username": "ann-old"})
         self.assertIn("dry run ready", out)
         msg = self.confirm_post()["message"]
         self.assertIn("Retire the bot @ann-old, owner @ann", msg)
-        self.assertIn("**Live tokens: 2 — revoked first; a rollback brings the bot back without them**", msg)
-        r = self.press()
+        self.assertIn("**Live tokens: 2 — revoked first", msg)
+        self.assertIn("`bot-enable`", msg, "the card names the way back")
+        self.assertNotIn("/agent admin rollback", msg, "no rollback is offered")
+        r = self.press(user=self.bob)
         self.assertIn("✅ done 1 of 1", r["update"]["message"])
+        self.assertIn("`bot-enable`", r["update"]["message"], "the result post names the reverse request")
         self.assertTrue(self.c.bots[self.bot_user]["delete_at"], "the server's delete: delete_at set")
         self.assertFalse(self.c.tokens[self.t1]["is_active"] or self.c.tokens[self.t2]["is_active"], "tokens die first")
         self.assertIn(self.post_of_bot, self.c.posts, "the bot's posts stay")
         out = self.agent(["rollback", self.confirm_post()["id"]])
+        self.assertIn("no rollback: ask for the reverse action", out)
+        _, out = self.ask("bot-enable", {"username": "ann-old"})
         self.assertIn("dry run ready", out)
-        self.assertIn("its tokens were revoked and stay revoked", self.confirm_post()["message"])
-        r = self.press()
+        r = self.press(user=self.bob)
         self.assertIn("✅ done 1 of 1", r["update"]["message"])
+        self.assertIn("/bot-token ann-old", r["update"]["message"], "the result says how to take a new token")
         self.assertEqual(self.c.bots[self.bot_user]["delete_at"], 0, "enabled again")
-        self.assertFalse(self.c.tokens[self.t1]["is_active"], "a rollback does not revive tokens")
+        self.assertFalse(self.c.tokens[self.t1]["is_active"] or self.c.tokens[self.t2]["is_active"],
+                         "enabling does not revive tokens")
 
     def test_already_retired(self):
         self.c.bots[self.bot_user]["delete_at"] = 1
@@ -371,12 +378,26 @@ class BotDelete(World):
         self.c.user("bob-bot", bot=True, owner=self.bob)
         self.assertIn("not retiring someone else's bot", self.ask("bot-delete", {"username": "bob-bot"})[1])
 
-    def test_only_the_owner_presses(self):
+    def test_a_confirmer_presses(self):
         self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
         self.ask("bot-delete", {"username": "ann-old"})
         r = self.press(user=self.bob)
-        self.assertIn("only its owner retires their own bot", r["ephemeral_text"])
-        self.assertTrue(self.c.bots[self.bot_user]["delete_at"] == 0, "nothing was touched")
+        self.assertIn("✅ done 1 of 1", r["update"]["message"], "a confirmer who is not the bot owner presses")
+        self.assertTrue(self.c.bots[self.bot_user]["delete_at"])
+
+
+class BotEnable(World):
+    """``bot-enable``: a confirmer presses it like any other action; there is no rollback of it."""
+
+    def test_a_confirmer_presses(self):
+        self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
+        old = self.c.user("ann-old", bot=True, owner=self.ann, deleted=True)
+        self.ask("bot-enable", {"username": "ann-old"})
+        r = self.press(user=self.bob)
+        self.assertIn("✅ done 1 of 1", r["update"]["message"], "a confirmer who is not the bot owner presses")
+        self.assertEqual(self.c.bots[old]["delete_at"], 0)
+        self.assertIn("`bot-delete`", r["update"]["message"], "the result post names the reverse request")
+        self.assertIn("no rollback: ask for the reverse action", self.agent(["rollback", self.confirm_post()["id"]]))
 
 
 class BotRename(World):
@@ -461,9 +482,7 @@ class BotRename(World):
         self.refused(self.rename(new="channel")[1], "username rule")
         self.refused(self.rename(new="ann-taken")[1], "taken")
         self.refused(self.rename(new="ann-sleeper")[1], "taken")
-        self.refused(self.rename(new="bob-ext-ai")[1], "prefix")
-        self.refused(self.rename(new="bob-new")[1], "prefix")
-        self.refused(self.rename(old="helper", new="ann-helper")[1], "admin token")
+        self.refused(self.rename(new="bob-ext-ai")[1], "taken")
         self.assertEqual(c.users[gone]["username"], "ann-gone")
 
     def relogin(self, name):
@@ -481,6 +500,9 @@ class BotRename(World):
         self.assertEqual(self.patches(), [], "a dry run writes nothing")
         r = self.press()
         self.assertIn("✅ done 1 of 1", r["update"]["message"])
+        self.assertIn("`/bot rename ai-most ann-ai-most`", r["update"]["message"], "the reverse request")
+        self.assertIn("restart", r["update"]["message"], "the bridge restart")
+        self.assertIn("BOT_SERVICE", r["update"]["message"])
         self.assertEqual(self.c.users[self.bot_user]["username"], "ai-most")
         with self.assertRaises(Exception):
             self.c("GET", "/users/username/ann-ai-most")
@@ -496,10 +518,8 @@ class BotRename(World):
         self.refused(self.drop(new="ai-most-2")[1], "exactly")
         self.refused(self.drop(old="helper", new="helper2")[1], "has no prefix to drop")
         self.refused(self.drop(new="ai-most-x")[1], "exactly")
-        held = c.user("ai-most")
+        c.user("ai-most")
         self.refused(self.drop()[1], "taken")
-        c.users[held]["username"] = "someone-else"
-        self.refused(self.rename(old="ann-ai-most", new="ai-most")[1], "must keep the prefix")
 
     def test_the_longest_owned_prefix_comes_off(self):
         """The owner's login `ann` and a held `ann-ep`: the drop of `ann-ep-x` is `x`, not `ep-x`."""
@@ -516,8 +536,9 @@ class BotRename(World):
         self.relogin("ann-ai-most")
         self.c.user("helper", bot=True, owner=self.ann)
         self.assertEqual(request.refusal(said(self.drop(old="helper", new="h")[1]))[0], 10, "no prefix to drop")
-        self.assertEqual(request.refusal(said(self.rename(old="ann-ai-most", new="ai-most")[1]))[0], 7,
-                         "an edge that does not know the field")
+        self.c.user("bob-ext-ai", bot=True, owner=self.bob)
+        self.assertEqual(request.refusal(said(self.rename(old="bob-ext-ai", new="bob-x")[1]))[0], 7,
+                         "someone else's bot")
         self.assertEqual(request.refusal(said(self.drop(new="ann-x")[1]))[0], 2)
 
     def test_the_drop_card_says_what_changes_for_others(self):
@@ -552,21 +573,6 @@ class BotRename(World):
         self.assertIsNone(self.adm.prefix_holder("ep"), "no hold period")
         self.assertIn("dry run ready", claim(), "another person's claim proceeds like a first claim")
 
-    def test_drop_prefix_rollback(self):
-        self.relogin("ann-ai-most")
-        self.c.bots[self.bot_user]["display_name"] = "ann-ai-most"
-        self.drop()
-        self.press()
-        out = self.agent(["rollback", self.confirm_post()["id"]])
-        self.assertIn("dry run ready", out)
-        msg = self.confirm_post()["message"]
-        self.assertIn("restarted", msg)
-        self.assertIn("BOT_SERVICE", msg)
-        self.assertNotIn("aimost bot rename ai-most ann-ai-most", msg)
-        self.assertIn("✅ done 1 of 1", self.press()["update"]["message"])
-        self.assertEqual(self.c.users[self.bot_user]["username"], "ann-ai-most")
-        self.assertEqual(self.c.bots[self.bot_user]["display_name"], "ann-ai-most")
-
     def test_the_card_does_not_suggest_a_prefix_the_cli_refuses(self):
         """The edge's prefix may hold a dot; the CLI's `--prefix` refuses it: the card says what to do instead."""
         self.relogin("e.p-review")
@@ -600,9 +606,9 @@ class BotRename(World):
         (self.tmp / "state" / "journal.jsonl").write_text(json.dumps(
             {"at": 1, "action": "bot-prefix-claim", "origin": "ann", "token": "ep", "result": "done"}) + "\n")
         self.assertIn("dry run ready", self.rename(old="ep-review", new="ep-deploy")[1])
-        out = self.rename(old="ep-review", new="ann-review")[1]    # the owner's login is not the prefix this bot carries
-        self.assertIn("refused", out)
-        self.assertIn("prefix", out)
+        self.assertNotIn("Note:", self.confirm_post()["message"], "a name under the owner's held prefix needs no note")
+        self.assertIn("dry run ready", self.rename(old="ep-review", new="ann-review")[1], "to the owner's login: any free name")
+        self.assertNotIn("Note:", self.confirm_post()["message"], "the owner's own login needs no note")
         self.assertEqual(self.patches(), [])
 
     def test_edge_settings_are_residue(self):
@@ -631,46 +637,6 @@ class BotRename(World):
         self.assertIn("refused", self.press()["ephemeral_text"])
         self.assertEqual(self.patches(), [])
 
-    def test_only_the_owner_presses(self):
-        self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
-        self.rename()
-        r = self.press(user=self.bob)
-        self.assertIn("only its owner renames their own bot", r["ephemeral_text"])
-        self.assertEqual(self.patches(), [])
-        r = self.press()
-        self.assertIn("✅ done 1 of 1", r["update"]["message"], "the non-owner's press did not burn the owner's card")
-
-    def test_a_non_owner_confirmers_refusal_does_not_burn_the_owners_card(self):
-        self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
-        self.rename()
-        card = self.confirm_post()
-        r = self.press(card, answer="no", user=self.bob)
-        self.assertIn("only its owner renames their own bot", r["ephemeral_text"])
-        self.assertNotIn("update", r)
-        self.assertEqual(self.patches(), [])
-        r = self.press(card)
-        self.assertIn("✅ done 1 of 1", r["update"]["message"], "the owner's card is alive after the confirmer's ❌")
-
-    def test_a_non_owner_confirmers_refusal_does_not_burn_the_card_when_the_plan_fails(self):
-        """The plan cannot be read for another reason (a transient error): the confirmer who is not the requester is
-        refused without the nonce spent, the owner's press after it still works."""
-        self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
-        self.rename()
-        card = self.confirm_post()
-        real = self.adm.plan
-
-        def boom(*a, **k):
-            raise OSError("transient")
-        self.adm.plan = boom
-        try:
-            r = self.press(card, answer="no", user=self.bob)
-        finally:
-            self.adm.plan = real
-        self.assertIn("cannot be read now", r["ephemeral_text"])
-        self.assertNotIn("update", r)
-        r = self.press(card)
-        self.assertIn("done 1 of 1", r["update"]["message"], "the owner's card is alive after the failed refusal")
-
     def test_the_owners_own_refusal_still_ends_the_card(self):
         self.rename()
         card = self.confirm_post()
@@ -682,61 +648,127 @@ class BotRename(World):
         self.assertIn("refused", again["ephemeral_text"])
         self.assertEqual(self.patches(), [], "the card is over: nothing renamed")
 
-    def test_rollback(self):
-        self.c.bots[self.bot_user]["display_name"] = "ann-ext-ai"
-        self.rename()
-        self.press()
-        out = self.agent(["rollback", self.confirm_post()["id"]])
-        self.assertIn("dry run ready", out)
-        self.assertIn("aimost bot rename ann-ai-delegate ann-ext-ai", self.confirm_post()["message"])
-        r = self.press()
-        self.assertIn("✅ done 1 of 1", r["update"]["message"])
-        self.assertEqual(self.c.users[self.bot_user]["username"], "ann-ext-ai")
-        self.assertEqual(self.c.bots[self.bot_user]["display_name"], "ann-ext-ai")
-        self.assertEqual(self.patches()[-1][2], {"username": "ann-ext-ai", "display_name": "ann-ext-ai"})
-        self.assertEqual(self.journal()[-1]["action"], "rollback:bot-rename")
 
-    def test_only_the_owner_presses_a_rollback(self):
+    def test_a_confirmer_presses(self):
         self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
         self.rename()
-        self.press()
-        self.agent(["rollback", self.confirm_post()["id"]])
-        card = self.confirm_post()
         r = self.press(user=self.bob)
-        self.assertIn("only its owner rolls back their own rename", r["ephemeral_text"])
-        self.assertEqual(self.c.users[self.bot_user]["username"], "ann-ai-delegate", "not renamed back")
-        self.press(card, user=self.bob)
-        self.assertEqual(self.c.users[self.bot_user]["username"], "ann-ai-delegate", "still not renamed back")
-        r = self.press(card)
-        self.assertIn("✅ done 1 of 1", r["update"]["message"], "the non-owner's press did not burn the owner's card")
-        self.assertEqual(self.c.users[self.bot_user]["username"], "ann-ext-ai")
-
-    def test_rollback_keeps_a_chosen_display_name(self):
-        self.c.bots[self.bot_user]["display_name"] = "Delegate"
-        self.rename()
-        self.press()
-        self.agent(["rollback", self.confirm_post()["id"]])
-        self.press()
-        self.assertEqual(self.patches()[-1][2], {"username": "ann-ext-ai"})
-
-    def test_rollback_refusal_names_a_bot_holder_and_its_owner(self):
-        self.rename()
-        self.press()
-        self.c.user("ann-ext-ai", bot=True, owner=self.bob)       # another person's bot took the old login
-        out = self.agent(["rollback", self.confirm_post()["id"]])
-        self.assertIn("held by a bot of @bob", out, "the holder's owner is read through the list, not 'outside the list'")
-
-    def test_rollback_name_taken(self):
-        self.rename()
-        self.press()
-        self.c.user("ann-ext-ai")                # a person took the old login meanwhile
-        n = len(self.patches())
-        res = self.confirm_post()["id"]
-        out = self.agent(["rollback", res])
-        self.assertIn("refused", out)
-        self.assertIn("held by", out)
-        self.assertEqual(len(self.patches()), n, "nothing patched")
+        self.assertIn("✅ done 1 of 1", r["update"]["message"], "a confirmer who is not the bot owner presses")
         self.assertEqual(self.c.users[self.bot_user]["username"], "ann-ai-delegate")
+
+    def test_a_confirmers_decline_ends_the_card(self):
+        self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
+        self.rename()
+        card = self.confirm_post()
+        yes = next(a["integration"]["context"] for a in card["props"]["attachments"][0]["actions"]
+                   if a["integration"]["context"]["answer"] == "yes")
+        r = self.press(card, answer="no", user=self.bob)
+        self.assertIn("declined by @bob", r["update"]["message"], "a confirmer who is not the bot owner declines")
+        again = self.adm.press({"user_id": self.ann, "post_id": card["id"], "context": yes})
+        self.assertIn("refused", again["ephemeral_text"])
+        self.assertEqual(self.patches(), [], "nothing renamed")
+
+    def test_no_rollback_the_reverse_is_named(self):
+        """Admin spec, "a rename is undone by the reverse rename": no rollback; the result names the reverse request."""
+        self.assertIn("dry run ready", self.rename(new="code-helper")[1])
+        card = self.confirm_post()["message"]
+        self.assertNotIn("/agent admin rollback", card)
+        self.assertIn("no rollback", card)
+        r = self.press()
+        msg = r["update"]["message"]
+        self.assertIn("✅ done 1 of 1", msg)
+        self.assertIn("`/bot rename code-helper ann-ext-ai`", msg, "the reverse request")
+        self.assertIn("no CLI form moves it", msg, "a free name: the local step is by hand")
+        self.assertNotIn("aimost bot rename ann-ext-ai", msg, "the CLI takes roles, never logins")
+        n = len(self.patches())
+        out = self.agent(["rollback", self.confirm_post()["id"]])
+        self.assertIn("refused", out)
+        self.assertIn("no rollback: ask for the reverse action — `/bot rename code-helper ann-ext-ai`", out)
+        self.assertEqual(len(self.patches()), n, "nothing patched")
+        self.assertIn("dry run ready", self.rename(old="code-helper", new="ann-ext-ai")[1], "the reverse goes like the first")
+        self.assertIn("✅ done 1 of 1", self.press()["update"]["message"])
+        self.assertEqual(self.c.users[self.bot_user]["username"], "ann-ext-ai")
+        self.assertEqual(self.c.bots[self.bot_user]["display_name"], "ann-ext-ai", "the display name followed both ways")
+
+    def test_the_card_explains_any_free_name(self):
+        """Admin spec, "the card explains, the confirmer decides": any free name passes; the card says what the asker
+        wants and what a confirmer should know."""
+        c = self.c
+        deploy = c.user("ann-deploy", bot=True, owner=self.ann)
+        self.assertIn("dry run ready", self.rename(new="code-helper")[1])
+        msg = self.confirm_post()["message"]
+        self.assertIn("@ann renames their bot @ann-ext-ai to @code-helper", msg)
+        self.assertIn("a bare name", msg)
+        self.assertIn("dry run ready", self.rename(old="ann-deploy", new="bob-deploy")[1])
+        msg = self.confirm_post()["message"]
+        self.assertIn("`bob` is the login of another person, @bob", msg)
+        self.assertNotIn("a bare name", msg)
+        c.user("bx-one", bot=True, owner=self.bob)
+        with open(self.tmp / "state" / "journal.jsonl", "a") as f:
+            f.write(json.dumps({"at": 1, "action": "bot-prefix-claim", "origin": "bob", "token": "bx",
+                                "result": "done"}) + "\n")
+        self.assertIn("dry run ready", self.rename(old="ann-deploy", new="bx-deploy")[1])
+        msg = self.confirm_post()["message"]
+        self.assertIn("`bx` is a bot prefix held by @bob", msg)
+        self.assertIn("dry run ready", self.rename(new="ann-x")[1])
+        self.assertNotIn("Note:", self.confirm_post()["message"], "the owner's own prefix needs no note")
+        self.assertEqual(self.patches(), [], "nothing before a press")
+        r = self.press(answer="no")
+        self.assertIn("declined", r["update"]["message"])
+        self.assertEqual(self.patches(), [], "❌ ends it with nothing patched")
+        cards = [p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin_confirm"))]
+        self.press(cards[1])
+        self.assertEqual(c.users[deploy]["username"], "bob-deploy", "the confirmer's ✅ decides")
+
+    def test_the_local_step_takes_roles(self):
+        """The CLI's single form takes roles under the owner's prefix: the local step strips it, or says it is by hand."""
+        self.rename()
+        msg = self.press()["update"]["message"]
+        self.assertIn("`aimost bot rename ext-ai ai-delegate --local --apply`", msg)
+        self.assertNotIn("aimost bot rename ann-ext-ai", msg)
+        self.c.user("ep-review", bot=True, owner=self.ann)
+        with open(self.tmp / "state" / "journal.jsonl", "a") as f:
+            f.write(json.dumps({"at": 1, "action": "bot-prefix-claim", "origin": "ann", "token": "ep",
+                                "result": "done"}) + "\n")
+        self.rename(old="ep-review", new="ep-deploy")
+        self.assertIn("`aimost bot rename review deploy --prefix ep --local --apply`", self.confirm_post()["message"])
+        msg = self.press()["update"]["message"]
+        self.assertIn("`aimost bot rename review deploy --prefix ep --local --apply`", msg)
+        self.rename(old="ann-ai-delegate", new="code-helper")
+        msg = self.press()["update"]["message"]
+        self.assertIn("no CLI form moves it", msg)
+        self.assertIn("BOT_SERVICE", msg)
+        self.assertIn("restart", msg)
+
+    def test_a_fresh_claim_of_another_is_noted(self):
+        """A prefix another person claimed last, with no bot under it yet, is theirs too: not a bare name."""
+        (self.tmp / "state").mkdir(exist_ok=True)
+        with open(self.tmp / "state" / "journal.jsonl", "a") as f:
+            f.write(json.dumps({"at": 1, "action": "bot-prefix-claim", "origin": "bob", "token": "bx",
+                                "result": "done"}) + "\n")
+        self.assertIn("dry run ready", self.rename(new="bx-deploy")[1])
+        msg = self.confirm_post()["message"]
+        self.assertIn("`bx` is the latest claim of @bob", msg)
+        self.assertNotIn("a bare name", msg)
+
+    def test_a_named_asker_does_not_press_for_another_persons_bot(self):
+        """A person named for the action may ask for the edge owner's bot, but another confirmer presses it."""
+        carol = self.c.user("carol")
+        self.make_edge(EDGE_ADMIN_ORIGINS="bot-rename=carol;bot-delete=carol",
+                       EDGE_ADMIN_CONFIRMERS=f"{self.ann},{carol}")
+        self.assertIn("dry run ready", self.rename(origin="carol")[1])
+        card = self.confirm_post()
+        r = self.press(card, user=carol)
+        self.assertIn("another confirmer presses it", r["ephemeral_text"])
+        self.assertEqual(self.patches(), [], "nothing renamed")
+        self.assertIn("✅ done 1 of 1", self.press(card)["update"]["message"], "the card is alive for another confirmer")
+        self.ask("bot-delete", {"username": "ann-ai-delegate"}, origin="carol")
+        self.assertIn("another confirmer presses it", self.press(user=carol)["ephemeral_text"])
+        own = self.c.user("carol-x", bot=True, owner=carol)
+        self.make_edge(EDGE_ADMIN_ORIGINS="bot-rename=*", EDGE_ADMIN_CONFIRMERS=f"{self.ann},{carol}")
+        self.ask("bot-rename", {"username": "carol-x", "new_username": "carol-y"}, origin="carol")
+        self.assertIn("✅ done 1 of 1", self.press(user=carol)["update"]["message"], "their own bot: they may press")
+        self.assertEqual(self.c.users[own]["username"], "carol-y")
 
 
 class BotPrefixRename(World):
@@ -798,10 +830,14 @@ class BotPrefixRename(World):
                          "in the order of the old logins")
         self.assertEqual([j["result"] for j in self.journal() if j["action"] == "bot-prefix-rename"],
                          ["asked", "started", "done"], "one line for the batch")
+        self.assertIn("`/bot rename --all pn ep`", r["update"]["message"], "the result names the reverse request")
+        self.assertIn("`aimost bot rename --all ep pn --local --apply`", r["update"]["message"])
         pairs = self.journal()[-1]["pairs"]
         self.assertEqual([(x["id"], x["old"], x["new"]) for x in pairs],
                          [(self.deploy, "ep-deploy", "pn-deploy"), (self.review, "ep-review", "pn-review")])
         self.assertIsNone(self.adm.prefix_holder("ep"))
+        self.assertIn("no rollback: ask for the reverse action — `/bot rename --all pn ep`",
+                      self.agent(["rollback", self.cards()[0]["id"]]))
 
     def test_disabled_bot_included(self):
         old = self.c.user("ep-old", bot=True, owner=self.ann, deleted=True)
@@ -842,17 +878,6 @@ class BotPrefixRename(World):
         self.refused(self.move(old="zz")[1], "no bot")          # ann owns nothing under zz-
         self.refused(self.move(owner="bob")[1], "someone else's")
         self.refused(self.move(new="ep")[1], "different")
-        self.refused(self.move(new="carol")[1], "carol")          # not the owner's login, not held, not claimed
-        c.user("pn-x", bot=True, owner=self.bob)
-        self.claim("pn", "bob", at=9)                             # bob holds pn now and ann's claim is displaced
-        c.users[next(u for u, v in c.users.items() if v["username"] == "pn-review")]["username"] = "gone-1"
-        self.refused(self.move()[1], "pn")
-
-    def test_a_single_rename_never_changes_a_prefix(self):
-        out = self.ask("bot-rename", {"username": "ep-review", "new_username": "pn-review"})[1]
-        self.assertIn("refused", out)
-        self.assertIn("prefix", out)
-        self.assertEqual(self.patches(), [])
 
     def test_new_prefix_may_be_the_owners_login(self):
         self.assertIn("dry run ready", self.move(new="ann")[1])
@@ -902,48 +927,64 @@ class BotPrefixRename(World):
         self.assertIn("refused", self.press()["ephemeral_text"])
         self.assertEqual(self.patches(), [])
 
-    def test_only_the_owner_presses(self):
+
+    def test_a_confirmer_presses(self):
         self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
         self.move()
         r = self.press(user=self.bob)
-        self.assertIn("only its owner", r["ephemeral_text"])
-        self.assertEqual(self.patches(), [])
+        self.assertIn("✅ done 2 of 2", r["update"]["message"], "a confirmer who is not the bot owner presses")
 
-    def test_rollback(self):
-        self.move()
-        self.press()
-        res = self.cards()[0]["id"]
-        out = self.agent(["rollback", res])
-        self.assertIn("dry run ready", out)
-        self.assertIn("aimost bot rename --all pn ep --local --apply", self.cards()[-1]["message"])
-        n = len(self.patches())
-        r = self.press(self.cards()[-1])
-        self.assertIn("✅ done 2 of 2", r["update"]["message"])
-        self.assertEqual((self.login(self.review), self.login(self.deploy)), ("ep-review", "ep-deploy"))
-        self.assertEqual([w[1] for w in self.patches()][n:], [f"/bots/{self.review}", f"/bots/{self.deploy}"],
-                         "in the reverse order")
-        self.assertEqual(self.journal()[-1]["action"], "rollback:bot-prefix-rename")
+    def test_the_card_explains_the_prefix(self):
+        """Admin spec, "a prefix that is not ann's": the dry run passes, the card says whose prefix it is."""
+        c = self.c
+        c.user("pn-x", bot=True, owner=self.bob)
+        self.claim("pn", "bob", at=9)                             # bob holds pn now and ann's claim is displaced
+        self.assertIn("dry run ready", self.move()[1])
+        msg = self.cards()[-1]["message"]
+        self.assertIn("@ann moves their bots from `ep-` to `pn-`", msg)
+        self.assertIn("`pn` is not @ann's", msg)
+        self.assertIn("held by @bob", msg)
+        self.assertIn("`/bot prefix pn`", msg)
+        self.assertIn("dry run ready", self.move(new="zz")[1], "an unclaimed prefix")
+        msg = self.cards()[-1]["message"]
+        self.assertIn("`zz` is not @ann's", msg)
+        self.assertIn("`/bot prefix zz`", msg)
+        self.assertNotIn("held by @", msg)
+        self.assertIn("dry run ready", self.move(new="bob")[1], "another person's login")
+        self.assertIn("`bob` is the login of another person, @bob", self.cards()[-1]["message"])
+        self.assertIn("dry run ready", self.move(new="ann")[1])
+        self.assertNotIn("Note:", self.cards()[-1]["message"], "the owner's own login needs no note")
+        self.assertEqual(self.patches(), [], "nothing before a press")
+        self.press(self.cards()[0])
+        self.assertEqual((self.login(self.review), self.login(self.deploy)), ("pn-review", "pn-deploy"),
+                         "the confirmer's ✅ moves the batch")
 
-    def test_only_the_owner_presses_a_rollback(self):
-        self.make_edge(EDGE_ADMIN_CONFIRMERS=f"{self.ann},{self.bob}")
+    def test_the_way_back_is_per_pair_when_the_new_prefix_had_bots(self):
+        """`--all pn ep` would also move a bot that was under `pn-` before: the way back is then named pair by pair."""
+        self.c.user("pn-ops", bot=True, owner=self.ann)
         self.move()
-        self.press()
-        self.agent(["rollback", self.cards()[0]["id"]])
-        n = len(self.patches())
-        r = self.press(self.cards()[-1], user=self.bob)
-        self.assertIn("only its owner rolls back their own rename", r["ephemeral_text"])
-        self.assertEqual(len(self.patches()), n, "nothing renamed back")
-
-    def test_rollback_name_taken(self):
-        self.move()
-        self.press()
-        self.c.user("ep-deploy")                                  # a person took one old login meanwhile
-        n = len(self.patches())
+        card = self.cards()[-1]["message"]
+        self.assertIn("`/bot rename pn-review ep-review`", card)
+        self.assertNotIn("--all pn ep", card)
+        msg = self.press()["update"]["message"]
+        self.assertIn("`/bot rename pn-deploy ep-deploy`", msg)
+        self.assertIn("`/bot rename pn-review ep-review`", msg)
+        self.assertNotIn("--all pn ep", msg)
         out = self.agent(["rollback", self.cards()[0]["id"]])
-        self.assertIn("refused", out)
-        self.assertIn("held by", out)
-        self.assertEqual(len(self.patches()), n, "neither bot is patched")
-        self.assertEqual((self.login(self.review), self.login(self.deploy)), ("pn-review", "pn-deploy"))
+        self.assertIn("`/bot rename pn-review ep-review`", out)
+        self.assertNotIn("--all pn ep", out)
+
+    def test_another_persons_fresh_claim_is_named(self):
+        self.claim("zz", "bob", at=9)
+        self.move(new="zz")
+        msg = self.cards()[-1]["message"]
+        self.assertIn("`zz` is the latest claim of @bob", msg)
+        self.assertIn("would take it from @bob", msg, "the hint says what `/bot prefix zz` would do")
+        self.c.user("pn-x", bot=True, owner=self.bob)
+        self.claim("pn", "bob", at=10)
+        self.move()
+        msg = self.cards()[-1]["message"]
+        self.assertIn("refused while @bob holds it", msg)
 
 
 class AnyPerson(World):
@@ -1416,18 +1457,24 @@ class Refusals(World):
                          "permanent only as true")
         self.assertFalse(executor.path_ok("POST", "/bots", None), "writes outside an action")
         self.assertTrue(executor.path_ok("POST", "/posts", None), "the edge's own posts")
-        for act in ("bot-create", "rollback:bot-create", "bot-rename", "rollback:bot-rename"):
+        for act in ("bot-create", "rollback:bot-create", "bot-rename"):
             self.assertTrue(executor.path_ok("PUT", f"/bots/{'a' * 26}", act), act)
+        for act in ("rollback:bot-rename", "rollback:bot-prefix-rename"):
+            self.assertFalse(executor.path_ok("PUT", f"/bots/{'a' * 26}", act), f"no rollback of a rename: {act}")
+            self.assertFalse(executor.path_ok("GET", f"/bots/{'a' * 26}?include_deleted=true", act), act)
+        self.assertFalse(executor.path_ok("POST", f"/bots/{'a' * 26}/enable", "rollback:bot-delete"), "no rollback of a retire")
+        self.assertFalse(executor.path_ok("POST", f"/bots/{'a' * 26}/disable", "rollback:bot-enable"), "no rollback of an enable")
+        self.assertTrue(executor.path_ok("POST", f"/bots/{'a' * 26}/disable", "rollback:bot-create"), "bot-create keeps its rollback")
         for act in ("bot-delete", "bot-enable", "channel-member-remove", "sidebar-category", "rollback:bot-delete",
                     "posts-delete", None):
             self.assertFalse(executor.path_ok("PUT", f"/bots/{'a' * 26}", act), f"a bot patch outside the bot actions: {act}")
-        for act in ("bot-rename", "rollback:bot-rename", "bot-prefix-rename", "rollback:bot-prefix-rename"):
+        for act in ("bot-rename", "bot-prefix-rename"):
             self.assertTrue(executor.path_ok("GET", f"/bots/{'a' * 26}?include_deleted=true", act),
                             f"the owner of a holder is read by {act}")
         self.assertFalse(executor.path_ok("GET", f"/bots/{'a' * 26}?include_deleted=true", "posts-delete"))
         self.assertFalse(executor.path_ok("GET", "/bots?include_deleted=true", "bot-create"))
         self.assertTrue(executor.path_ok("GET", f"/bots/{'a' * 26}?include_deleted=true", "bot-rename"))
-        for act in ("bot-prefix-rename", "rollback:bot-prefix-rename"):
+        for act in ("bot-prefix-rename",):
             self.assertTrue(executor.path_ok("GET", "/bots?include_deleted=true&page=0&per_page=200", act), act)
             self.assertTrue(executor.path_ok("PUT", f"/bots/{'a' * 26}", act), act)
         for act in ("bot-create", "bot-rename", "rollback:bot-rename", "bot-delete", "bot-enable", "rollback:bot-create",

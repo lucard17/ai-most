@@ -38,7 +38,7 @@ EDGE_SECRET=$secret
 EDGE_SLASH_SECRET=$slash
 EDGE_OWNER=owner
 EDGE_ADMIN_SECRET=$admin_secret
-EDGE_ADMIN_ORIGINS="bot-create=*;user-invite=colleague;posts-delete=owner|colleague"   # any person may order their own bot (/bot add); only colleague invites a person (never *); owner and colleague ask to delete posts
+EDGE_ADMIN_ORIGINS="bot-create=*;bot-rename=*;bot-prefix-rename=*;user-invite=colleague;posts-delete=owner|colleague"   # any person may order and rename their own bots (/bot add, /bot rename); only colleague invites a person (never *); owner and colleague ask to delete posts
 EDGE_ADMIN_CONFIRMERS=$(env_get AIMOST_IT_USER_ID_OWNER)
 EDGE_ADMIN_LOG_CHANNEL=$(env_get AIMOST_IT_ADMIN_CHANNEL)
 EDGE_ADMIN_STATE=/edge-data/admin

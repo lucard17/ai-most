@@ -12,6 +12,10 @@
   the name and the owner come from the callback, the admin plugin's executor runs the confirmation, and every answer
   here is posted by the edge's code. The order needs the ``admin`` plugin set up on the server; without it the command
   says so ephemerally and nothing is created.
+- ``/bot rename --all <old prefix> <new prefix>``, ``/bot rename <old login> <new login>``, ``/bot rename <login>
+  --drop-prefix``, ``/bot rename status`` — a person renames their own bots from the chat (commands spec): the edge forms
+  a ``bot-prefix-rename`` or ``bot-rename`` request with the caller as the origin and the bot owner, a confirmer presses,
+  and the result comes to the person's direct message with the edge account.
 - ``/user invite <login> --email <address> --role member --channel <channel> [--channel …]``, ``/user invite status``,
   ``/user invite claim <request post id>`` — a colleague asks for a person, a confirmer approves, the edge creates the
   account (admin spec, ``user-invite``). The asker and the team come from the callback; the one-time password is only ever
@@ -573,6 +577,154 @@ def bot_prefix_status(call: Call) -> str:
     return "Your prefix claims:\n" + "\n".join(rows) + "\n\n" + BOT_PREFIX_HELP
 
 
+# ── /bot rename — a person renames their own bots; the admin plugin's executor renames them behind a card
+BOT_RENAME_HELP = ("`/bot rename --all <old prefix> <new prefix>` — move all your bots from `@<old prefix>-…` to "
+                   "`@<new prefix>-…` · `/bot rename <old login> <new login>` — rename one of your bots to any free name · "
+                   "`/bot rename <login> --drop-prefix` — take your prefix off one bot's name · a confirmer approves each "
+                   "request, and the bots keep their ids, tokens and posts; the result comes to your direct message with "
+                   "the edge account · `/bot rename status` — your rename requests and their state")
+BOT_RENAME_USAGE = ("Usage: `/bot rename --all <old prefix> <new prefix>` · `/bot rename <old login> <new login>` · "
+                    "`/bot rename <login> --drop-prefix` · `/bot rename status`")
+_RENAME_STATES = {"ordered": "recorded", "asked": "recorded", "started": "confirmed", "done": "done",
+                  "partial": "partial", "declined": "declined", "refused": "refused", "error": "failed"}
+
+
+def _rename_parse(args: List[str]):
+    """→ ("all", old prefix, new prefix) | ("one", old login, new login) | ("drop", login, None), or None — the usage
+    line. Only the three forms: no other flag, no extra word."""
+    from aimost_admin import executor
+    words = [a.lstrip("@").lower() for a in args]
+    if len(args) == 3 and args[0] == "--all":
+        old, new = words[1:]
+        if all(executor.NAME.fullmatch(x) for x in (old, new)):
+            return "all", old, new
+        return None
+    if len(args) == 2 and args[1] == "--drop-prefix" and executor.NAME.fullmatch(words[0]):
+        return "drop", words[0], None
+    if len(args) == 2 and all(executor.NAME.fullmatch(x) for x in words):
+        return "one", words[0], words[1]
+    return None
+
+
+def bot_rename(call: Call) -> str:
+    edge, args = call.edge, call.args
+    if not args or args == ["help"]:
+        return BOT_RENAME_HELP
+    from .connections import _split
+    if "admin" not in _split(os.environ.get("AIMOST_PLUGINS", "")):
+        return "Renaming bots is not set up on this server — ask the chat admin to enable the admin plugin."
+    if call.caller.get("is_bot"):
+        return "A request comes from a person — a bot cannot rename bots."
+    from aimost_admin import executor
+    login = (call.user_name or "").strip().lower()
+    if not login:
+        return "The command did not carry your login — run it once more from your account."
+    admin = executor.admin(edge)
+    if args == ["status"]:
+        return bot_rename_status(call)
+    form = _rename_parse(args)
+    if form is None:
+        return BOT_RENAME_USAGE
+    kind, old, new = form
+
+    def refuse(action: str, why: str, what: str) -> str:
+        admin.journal(action=action, origin=login, requester=login, result="refused", why=why, what=what)
+        return f"Cannot rename — {why}"
+
+    if kind == "all":
+        # the bot owner of the batch is the caller: no word of the command names another person
+        req = {"action": "bot-prefix-rename", "origin": login, "why": f"/bot rename --all {old} {new}",
+               "target": {"owner": login, "prefix": old, "new_prefix": new}}
+    else:
+        # only the caller's own bot, whatever EDGE_ADMIN_ORIGINS names: the chat form never reaches another's bot
+        try:
+            bot = edge.api("GET", f"/users/username/{old}")
+        except urllib.error.HTTPError as x:
+            if x.code != 404:
+                return "The chat did not answer — nothing was asked, try again."
+            bot = None
+        except Exception:
+            return "The chat did not answer — nothing was asked, try again."
+        if not bot or not bot.get("is_bot") or edge.bot_owner(bot["id"]) != call.user_id:
+            return refuse("bot-rename", f"@{old} is not your bot: you rename only the bots you own.",
+                          f"@{old} → @{new or '…'}")
+        target = {"username": old, "new_username": new}
+        if kind == "drop":
+            pre = admin._owned_prefix(login, old)
+            if not pre:
+                return refuse("bot-rename", f"@{old} has no prefix to drop: no prefix of yours leads its name.",
+                              f"@{old} → (no prefix)")
+            target = {"username": old, "new_username": old[len(pre) + 1:], "drop_prefix": True}
+        req = {"action": "bot-rename", "origin": login, "why": "/bot rename " + " ".join(args)[:150],
+               "target": target}
+    try:
+        pid, out = admin.command_request(req, login, notify=call.user_id)
+    except executor.Refused as e:
+        why = str(e)
+        if "is asked only by" in why:
+            why += (" — renaming bots from the chat is opened by the chat admin in the edge's `EDGE_ADMIN_ORIGINS` "
+                    f"(`{req['action']}`)")
+        return f"Cannot rename: {why}"
+    if out.startswith(executor.REFUSED_AS):
+        return f"Cannot rename — {out[len(executor.REFUSED_AS):]}"
+    plan = admin.last_plan or {}
+    d = plan.get("data") or {}
+    pairs = ([f"@{x['old']} → @{x['new']}" + (" (disabled)" if x.get("disabled") else "") for x in d.get("pairs") or []]
+             if req["action"] == "bot-prefix-rename" else [f"@{d.get('old')} → @{d.get('new')}"])
+    notes = [n[len("Note: "):] if n.startswith("Note: ") else n for n in plan.get("notes") or []]
+    return (f"Recorded — request `{pid}`: " + ", ".join(pairs) + "."
+            + "".join(f"\nA confirmer will read: {n}." for n in notes)
+            + f"\nA confirmer has {executor.TTL_S // 60} minutes to press; until then nothing changes. The result comes to "
+              "your direct message with the edge account. Your renames — `/bot rename status`.")
+
+
+def bot_rename_status(call: Call) -> str:
+    """The caller's rename requests from the edge's journal: recorded, confirmed, done, partial, declined, expired,
+    refused, failed — the newest 15."""
+    from aimost_admin import executor
+    login = (call.user_name or "").strip().lower()
+    adm = executor.admin(call.edge)
+    now_ms = int(adm.clock() * 1000)
+    mine: dict = {}
+    for j in adm._journal_records():
+        act, pid, res = j.get("action"), j.get("target"), j.get("result")
+        st = _RENAME_STATES.get(res)
+        if not st or act not in (None,) + executor.RENAMES:
+            continue
+        why = j.get("why") or (f"declined by @{j['confirmed_by']}" if j.get("confirmed_by") else "")
+        if res == "refused" and act is None:
+            if str(why).startswith("15 minutes passed"):
+                st = "expired"
+            elif not j.get("spent"):
+                continue                    # a press that did not count (not a confirmer, the asker's own): the card lives
+        at = j.get("at", 0)
+        if not pid:                         # refused before any request post: a row of its own
+            if act and j.get("origin") == login:
+                mine[f"refused-{at}-{len(mine)}"] = [at, st, why, j.get("what") or "?"]
+            continue
+        cur = mine.get(pid)
+        if cur is None:
+            if act is None or j.get("origin") != login:
+                continue                    # a press refusal is read only for a request already anchored here
+            mine[pid] = [at, st, why, j.get("what") or "?"]
+        elif at >= cur[0]:
+            cur[0], cur[1] = at, st
+            if why:
+                cur[2] = why
+            cur[3] = j.get("what") or cur[3]
+    if not mine:
+        return "Nothing recorded for you yet.\n" + BOT_RENAME_HELP
+    now = time.localtime()
+    rows = []
+    for at, st, why, what in sorted(mine.values(), key=lambda v: -v[0])[:15]:
+        if st == "recorded" and now_ms - at > executor.TTL_S * 1000:
+            st = "expired"                  # nobody pressed within the window
+        t = time.localtime(at / 1000)
+        when = time.strftime("%H:%M" if t[:3] == now[:3] else "%Y-%m-%d %H:%M", t)
+        rows.append(f"- {what} — {st} · {when}" + (f" · {str(why)[:80]}" if why and st in ("refused", "failed") else ""))
+    return "Your bot renames:\n" + "\n".join(rows) + "\n\n" + BOT_RENAME_HELP
+
+
 # ── /user invite — a colleague asks for a person; the admin plugin's executor creates the account behind a card
 USER_INVITE_HELP = ("`/user invite <login> --email <address> --role member --channel <channel> [--channel …]` — ask for a "
                     "person: a confirmer approves, then the account is made with a one-time password only the confirmer "
@@ -853,6 +1005,9 @@ register(Command("bot", "add", "edge", "order your own bot; an admin confirms, t
                  '<role> "<purpose>" | status', who=("owner", "person"), handler=bot_add))
 register(Command("bot", "prefix", "edge", "claim a short prefix that names your future bots; an admin confirms",
                  "<short> | status", who=("owner", "person"), handler=bot_prefix))
+register(Command("bot", "rename", "edge", "rename your own bots — all under a prefix, or one; an admin confirms",
+                 "--all <old prefix> <new prefix> | <old login> <new login> | <login> --drop-prefix | status",
+                 who=("owner", "person"), handler=bot_rename))
 register(Command("user", "invite", "edge", "ask for a person; an admin confirms, then the account is made",
                  "<login> --email <address> --role member --channel <channel> | status | claim <request post id>",
                  who=("owner", "person"), handler=user_invite))

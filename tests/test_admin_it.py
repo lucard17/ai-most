@@ -391,11 +391,11 @@ class RenameChain(Chain):
             time.sleep(0.3)
         raise AssertionError("the card never reported")
 
-    def rollback(self, card, timeout=25):
-        """As the requester does it: `/agent admin rollback <result post>` posts a new confirmation, pressed like any."""
-        seen = {p["id"] for p in self.log_posts() if executor.CONFIRM in (p.get("props") or {})}
-        text = self.agent_admin(f"rollback {card['id']}")
-        self.assertIn("dry run ready", text)
+    def cards_now(self):
+        return {p["id"] for p in self.log_posts() if executor.CONFIRM in (p.get("props") or {})}
+
+    def press_new(self, seen, timeout=25):
+        """Press the confirmation post that appeared after ``seen`` and wait for its result line."""
         deadline = time.time() + timeout
         while time.time() < deadline:
             fresh = [p for p in self.log_posts() if executor.CONFIRM in (p.get("props") or {}) and p["id"] not in seen]
@@ -403,14 +403,14 @@ class RenameChain(Chain):
                 break
             time.sleep(0.3)
         else:
-            raise AssertionError("no rollback confirmation post")
+            raise AssertionError("no new confirmation post")
         self.press(fresh[0])
         while time.time() < deadline:
             msg = self.as_owner("GET", f"/posts/{fresh[0]['id']}")["message"]
             if "✅ done" in msg or "❌" in msg:
                 return msg
             time.sleep(0.3)
-        raise AssertionError("the rollback card never reported")
+        raise AssertionError("the card never reported")
 
     def whole(self, b, new):
         """The rename kept everything the bot had: the same id on the new login, the token, the membership, the
@@ -458,9 +458,15 @@ class BotRename(RenameChain):
         self.assertIn("the edge did not take the request — the name @" + new + " is taken", err.getvalue())
         self.assertNotIn("--local", buf.getvalue() + err.getvalue(), "no local step is advised after a refusal")
         self.assertEqual(self.as_owner("GET", f"/users/{b2['id']}")["username"], b2["old"])
+        self.assertIn(f"`/bot rename {new} {a['old']}`", msg, "the result names the reverse request")
         done = self.confirm_post(a["old"])  # the first request's card, done
-        back = self.rollback(done)                         # the rollback press renames it back (admin spec)
-        self.assertIn("✅ done 1 of 1", back)
+        self.assertIn("no rollback: ask for the reverse action", self.agent_admin(f"rollback {done['id']}"))
+        seen = self.cards_now()                            # the reverse rename goes like the first (admin spec)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli_bot.main(["rename", f"b{self.sfx}", f"a{self.sfx}", "--apply", "--via", "itworld"])
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertIn("✅ done 1 of 1", self.press_new(seen))
         self.assertEqual(self.answers(a)["username"], a["old"], "the token answers the old login again")
         self.assertEqual(self.as_owner("GET", f"/bots/{a['id']}")["display_name"], a["old"])
 
@@ -480,6 +486,61 @@ class BotRename(RenameChain):
         self.whole(a, bare)
         self.assertEqual(self.as_owner("GET", f"/users/username/{bare}")["id"], a["id"])
 
+
+    def test_a_person_moves_their_bots(self):
+        """Commands spec, "a person moves their bots to their claimed prefix": `colleague` has no bridge and no session;
+        `/bot rename --all colleague <claimed>` is answered by the edge, a confirmer's ✅ renames both bots in place, and
+        the result arrives in the person's direct message with the edge account — all on code."""
+        col, adm = IT["AIMOST_IT_TOKEN_COLLEAGUE"], IT["AIMOST_IT_TOKEN_OWNER"]
+        cid, edge_id = IT["AIMOST_IT_USER_ID_COLLEAGUE"], IT["AIMOST_IT_EDGE_BOT_ID"]
+        tok = "rn" + self.sfx
+        api = lambda token, method, path, body=None: mattermost.api({"URL": IT["AIMOST_IT_URL"]}, method, path, body,
+                                                                    token=token)
+        say = lambda token, text: (api(token, "POST", "/commands/execute",
+                                       {"channel_id": self.ch, "command": text}) or {}).get("text") or ""
+        mine = []
+        try:
+            seen = self.cards_now()
+            self.assertIn(f"Claim of `{tok}` recorded", say(col, f"/bot prefix {tok}"))
+            self.assertIn("✅ done", self.press_new(seen))
+            for role in ("review", "deploy"):
+                b = self.as_owner("POST", "/bots", {"username": f"colleague-{role[0]}{self.sfx}", "display_name": "x"})
+                self.made.append(b["user_id"])
+                self.as_owner("POST", f"/bots/{b['user_id']}/assign/{cid}")
+                t = self.as_owner("POST", f"/users/{b['user_id']}/tokens", {"description": "it"})["token"]
+                mine.append({"id": b["user_id"], "tok": t, "old": b["username"], "new": f"{tok}-{role[0]}{self.sfx}"})
+            seen = self.cards_now()
+            out = say(col, f"/bot rename --all colleague {tok}")
+            self.assertIn("Recorded — request", out, "the answer is the command's own, from the edge")
+            for b in mine:
+                self.assertIn(f"@{b['old']} → @{b['new']}", out)
+            self.assertNotIn("is not @colleague's", out, "a claimed prefix needs no note")
+            msg = self.press_new(seen)
+            self.assertRegex(msg, r"✅ done (\d+) of \1")
+            for b in mine:
+                me = self.answers(b)
+                self.assertEqual((me["id"], me["username"]), (b["id"], b["new"]), "the same account, the new login")
+            dm = api(col, "POST", "/channels/direct", [cid, edge_id])["id"]
+            text, deadline = "", time.time() + 20
+            while time.time() < deadline and not text:
+                posts = api(col, "GET", f"/channels/{dm}/posts?per_page=20")["posts"]
+                text = next((p["message"] for p in posts.values() if p["user_id"] == edge_id
+                             and f"@{mine[0]['new']}" in p["message"] and "Your bot rename" in p["message"]), "")
+                time.sleep(0.3)
+            self.assertRegex(text, r"done (\d+) of \1", "the result reached the person from the edge's code")
+            self.assertIn(f"`aimost bot rename --all colleague {tok} --local --apply`", text)
+            self.assertIn(f"`/bot rename --all {tok} colleague`", text)
+            self.assertIn(f"`colleague-` → `{tok}-` — done", say(col, "/bot rename status"), "the state, from the journal")
+        finally:
+            # leave the stand as it was: the bots retired, the claim handed to another person (naming follows the last
+            # confirmed claim, and the next run's `/bot add` of colleague must be named by the login)
+            self.retire()
+            try:
+                seen = self.cards_now()
+                if "recorded" in say(IT["AIMOST_IT_TOKEN_OUTSIDER"], f"/bot prefix {tok}"):
+                    self.press_new(seen)
+            except Exception:
+                pass
 
 class BotPrefixRename(RenameChain):
     def test_batch_on_a_real_server(self):
@@ -507,11 +568,10 @@ class BotPrefixRename(RenameChain):
         self.assertGreater(off_user["delete_at"], 0, "and left disabled")
         self.assertEqual(self.as_owner("GET", f"/channels/{self.ch}/members/{off['id']}")["user_id"], off["id"])
         self.assertEqual(self.as_owner("GET", f"/users/{other['user_id']}")["username"], f"{old}-x", "a foreign bot stays")
-        back = self.rollback(self.confirm_post(f"{old}-rev{self.sfx}"))      # the rollback press moves the batch back
-        self.assertIn("✅ done 3 of 3", back)
-        for b in (rev, dep, off):
-            self.assertEqual(self.answers(b)["username"] if b is not off else self.as_owner("GET", f"/users/{b['id']}")["username"],
-                             b["old"], "back under the old prefix")
+        # the owner already had bots under `owner-` on this server: the way back is named pair by pair, not as --all
+        self.assertIn(f"`/bot rename owner-rev{self.sfx} {old}-rev{self.sfx}`", msg, "the result names the reverse request")
+        card = self.confirm_post(f"{old}-rev{self.sfx}")
+        self.assertIn("no rollback: ask for the reverse action", self.agent_admin(f"rollback {card['id']}"))
 
 
 @requires_mattermost

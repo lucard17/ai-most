@@ -22,27 +22,27 @@ What a *[confirmer](../../../../../docs/glossary.md#confirmer)* should know — 
 **Help and status.** `/bot rename` with no arguments SHALL answer the help line.
 `/bot rename status` SHALL list the caller's rename requests and their states from the *edge*'s *[journal](../../../../../docs/glossary.md#journal)*.
 
-Test: `tests/test_commands.py` (BotRename) — NEW
+Test: `tests/test_commands.py` (BotRename), `tests/test_admin_it.py` (BotRename.test_a_person_moves_their_bots, on the disposable Mattermost)
 
 #### Scenario: a person moves their bots to their claimed prefix
 - **WHEN** Ivan, who claimed `ep` and owns @ivan-review and @ivan-deploy, types `/bot rename --all ivan ep`, and a *confirmer* presses ✅ on the *[request card](../../../../../docs/glossary.md#request-card)*
 - **THEN** Ivan's ephemeral answer named the request and both pairs; after the press both *bots* answer @ep-review and @ep-deploy with their old ids, and Ivan's direct message with the *edge* account says "done 2 of 2" with `aimost bot rename --all ivan ep --local --apply`
-Test: `tests/test_commands.py` (BotRename.test_all_to_a_claimed_prefix), `tests/test_admin_it.py` (BotRename.test_a_person_moves_their_bots) — NEW
+Test: `tests/test_commands.py` (BotRename.test_all_to_a_claimed_prefix), `tests/test_admin_it.py` (BotRename.test_a_person_moves_their_bots)
 
 #### Scenario: an unclaimed prefix
 - **WHEN** Ivan types `/bot rename --all ivan pn` without a claim of `pn`
 - **THEN** the request is recorded; the ephemeral answer and the *request card* both say that `pn` is not Ivan's, with the hint `/bot prefix pn`, and the *bots* move only on a *confirmer*'s ✅
-Test: `tests/test_commands.py` (BotRename.test_unclaimed_prefix_is_named) — NEW
+Test: `tests/test_commands.py` (BotRename.test_unclaimed_prefix_is_named)
 
 #### Scenario: another person's bot is out of reach
 - **WHEN** Ivan types `/bot rename ann-review ivan-review`
 - **THEN** an ephemeral refusal naming the *bot* as not his; no *request card*, nothing renamed
-Test: `tests/test_commands.py` (BotRename.test_another_persons_bot_is_refused) — NEW
+Test: `tests/test_commands.py` (BotRename.test_another_persons_bot_is_refused)
 
 #### Scenario: where is my rename
 - **WHEN** Ivan later types `/bot rename status`
 - **THEN** his rename requests with their states (recorded, done, partial, declined, expired, refused) from the journal — no session involved
-Test: `tests/test_commands.py` (BotRename.test_status) — NEW
+Test: `tests/test_commands.py` (BotRename.test_status)
 
 ## MODIFIED Requirements
 
