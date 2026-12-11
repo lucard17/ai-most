@@ -72,6 +72,7 @@ class Registry(Base):
                                ("agent", "follow"): "bridge", ("agent", "mode"): "bridge", ("agent", "hours"): "bridge",
                                ("agent", "ask"): "session", ("agent", "card"): "edge",
                                ("agent", "remind"): "bridge", ("agent", "reminders"): "bridge", ("bot", "add"): "edge", ("bot", "prefix"): "edge",
+                               ("bot", "rename"): "edge",
                                ("user", "invite"): "edge", ("post", "delete"): "edge"})
 
     def test_help_lists_only_what_the_caller_may_use(self):
@@ -612,6 +613,214 @@ class BotPrefix(test_admin.World):
         self.assertIsNone(self.adm.prefix_holder("ep"), "no hold period")
         self.assertIn("Claim of `ep` recorded", self.say(self.eve, "prefix ep"), "a first claim, right after")
         self.assertIn("Ordered `@pn-docs`", self.say(self.ann, 'add docs "x"'), "the mover's next bot is named pn-")
+
+
+class BotRename(test_admin.World):
+    """``/bot rename`` (commands spec, "A person renames their own bots with `/bot rename`"): the edge forms a
+    ``bot-prefix-rename`` or ``bot-rename`` request from the callback, a confirmer presses, and the result reaches the
+    person in their direct message with the edge account — no session and no bridge anywhere."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_edge(EDGE_ADMIN_ORIGINS="bot-create=*;bot-rename=*;bot-prefix-rename=*")
+        c = self.c
+        self.ivan = c.user("ivan")
+        self.review = c.user("ivan-review", bot=True, owner=self.ivan)
+        self.deploy = c.user("ivan-deploy", bot=True, owner=self.ivan)
+        self.anns = c.user("ann-review", bot=True, owner=self.ann)
+        self.claim("ep", "ivan")
+
+    def claim(self, token, who, at=1):
+        p = self.tmp / "state" / "journal.jsonl"
+        p.parent.mkdir(exist_ok=True)
+        with open(p, "a") as f:
+            f.write(json.dumps({"at": at, "action": "bot-prefix-claim", "origin": who, "token": token,
+                                "result": "done"}) + "\n")
+
+    def say(self, user, text, plugins="admin", **form):
+        form = {"user_id": user, "user_name": self.c.users[user]["username"], "team_id": self.team,
+                "channel_id": self.pub, "text": text, **form}
+        with patch.dict(os.environ, {"AIMOST_PLUGINS": plugins}):
+            return commands.run(self.e, "bot", form)
+
+    def requests(self):
+        return [p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin"))]
+
+    def cards(self):
+        return [p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin_confirm"))]
+
+    def login(self, uid):
+        return self.c.users[uid]["username"]
+
+    def dms(self, person):
+        """The edge's posts in its direct message with ``person``."""
+        return [p["message"] for p in self.c.posts.values() if p["user_id"] == self.c.me
+                and self.c.channels[p["channel_id"]]["type"] == "D" and self.c.members[p["channel_id"]] == {person, self.c.me}]
+
+    def nothing_recorded(self):
+        self.assertEqual((self.requests(), self.cards()), ([], []))
+        self.assertEqual((self.login(self.review), self.login(self.deploy)), ("ivan-review", "ivan-deploy"))
+
+    def test_all_to_a_claimed_prefix(self):
+        out = self.say(self.ivan, "rename --all ivan ep", user_name="mallory")
+        self.assertIn("recorded", out.lower())
+        req = self.requests()
+        self.assertEqual(len(req), 1)
+        self.assertIn(req[0]["id"], out, "the answer names the request")
+        self.assertIn("@ivan-deploy → @ep-deploy", out)
+        self.assertIn("@ivan-review → @ep-review", out)
+        self.assertNotIn("Note:", out, "a claimed prefix needs no note")
+        spec = req[0]["props"][P("admin")]
+        self.assertEqual((spec["action"], spec["origin"], spec["via"]), ("bot-prefix-rename", "ivan", "command"))
+        self.assertEqual(spec["target"], {"owner": "ivan", "prefix": "ivan", "new_prefix": "ep"},
+                         "the caller is the origin and the bot owner, from the callback")
+        self.assertEqual(len(self.cards()), 1)
+        self.assertIn("@ivan moves their bots", self.cards()[0]["message"])
+        self.assertEqual(self.login(self.review), "ivan-review", "nothing moves before the press")
+        self.assertEqual(self.dms(self.ivan), [], "no result yet")
+        self.press(self.cards()[0])
+        self.assertEqual((self.login(self.review), self.login(self.deploy)), ("ep-review", "ep-deploy"))
+        msgs = self.dms(self.ivan)
+        self.assertEqual(len(msgs), 1, "one post of the edge account")
+        self.assertIn("done 2 of 2", msgs[0])
+        self.assertIn("@ivan-review → @ep-review", msgs[0])
+        self.assertIn("`aimost bot rename --all ivan ep --local --apply`", msgs[0])
+        self.assertIn("`/bot rename --all ep ivan`", msgs[0], "the way back")
+
+    def test_unclaimed_prefix_is_named(self):
+        out = self.say(self.ivan, "rename --all ivan pn")
+        self.assertIn("recorded", out.lower())
+        self.assertIn("`pn` is not @ivan's", out)
+        self.assertIn("`/bot prefix pn`", out)
+        self.assertIn("`pn` is not @ivan's", self.cards()[0]["message"], "the card says it too")
+        self.assertEqual(self.login(self.review), "ivan-review", "the bots move only on a confirmer's press")
+        self.press(self.cards()[0])
+        self.assertEqual(self.login(self.review), "pn-review")
+
+    def test_another_persons_bot_is_refused(self):
+        out = self.say(self.ivan, "rename ann-review ivan-review")
+        self.assertIn("@ann-review", out)
+        self.assertIn("not your bot", out)
+        self.nothing_recorded()
+        self.assertEqual(self.login(self.anns), "ann-review")
+        out = self.say(self.ivan, "rename ann-review --drop-prefix")
+        self.assertIn("not your bot", out)
+        self.nothing_recorded()
+        self.assertIn("no bot", self.say(self.ivan, "rename --all ann ep").lower(), "the batch is the caller's own")
+        self.nothing_recorded()
+
+    def test_a_taken_name_is_refused_with_the_reason(self):
+        self.c.user("ep-review")
+        out = self.say(self.ivan, "rename --all ivan ep")
+        self.assertIn("Cannot rename", out)
+        self.assertIn("ep-review", out)
+        self.nothing_recorded()
+        out = self.say(self.ivan, "rename ivan-review ann")
+        self.assertIn("taken", out)
+        self.nothing_recorded()
+
+    def test_one_bot_to_any_free_name(self):
+        out = self.say(self.ivan, "rename ivan-review code-helper")
+        self.assertIn("recorded", out.lower())
+        self.assertIn("@ivan-review → @code-helper", out)
+        self.assertIn("a bare name", out, "the card's note is repeated")
+        spec = self.requests()[0]["props"][P("admin")]
+        self.assertEqual((spec["action"], spec["target"]), ("bot-rename", {"username": "ivan-review",
+                                                                            "new_username": "code-helper"}))
+        self.press(self.cards()[0])
+        self.assertEqual(self.login(self.review), "code-helper")
+        msg = self.dms(self.ivan)[0]
+        self.assertIn("done 1 of 1", msg)
+        self.assertIn("`/bot rename code-helper ivan-review`", msg)
+
+    def test_drop_prefix(self):
+        out = self.say(self.ivan, "rename @ivan-review --drop-prefix")
+        self.assertIn("@ivan-review → @review", out)
+        spec = self.requests()[0]["props"][P("admin")]
+        self.assertEqual(spec["target"], {"username": "ivan-review", "new_username": "review", "drop_prefix": True})
+        self.press(self.cards()[0])
+        msg = self.dms(self.ivan)[0]
+        self.assertIn("done 1 of 1", msg)
+        self.assertIn("restart", msg)
+        self.c.user("helper", bot=True, owner=self.ivan)
+        out = self.say(self.ivan, "rename helper --drop-prefix")
+        self.assertIn("has no prefix to drop", out)
+        self.assertEqual(len(self.requests()), 1, "no second request")
+
+    def test_declined_and_expired_reach_the_person(self):
+        self.say(self.ivan, "rename --all ivan ep")
+        self.press(self.cards()[0], answer="no")
+        msg = self.dms(self.ivan)[-1]
+        self.assertIn("declined by @ann", msg)
+        self.assertIn("nothing", msg)
+        self.say(self.ivan, "rename ivan-review code-helper")
+        self.assertEqual(len(self.dms(self.ivan)), 1, "nothing while the card waits")
+        from aimost_admin import executor
+        executor.sweep(self.e, clock=lambda: time.time() + executor.TTL_S + 120)
+        msgs = self.dms(self.ivan)
+        self.assertEqual(len(msgs), 2)
+        self.assertIn("expired", msgs[-1])
+        self.assertIn("@ivan-review → @code-helper", msgs[-1])
+        executor.sweep(self.e, clock=lambda: time.time() + executor.TTL_S + 240)
+        self.assertEqual(len(self.dms(self.ivan)), 2, "told once")
+        self.assertEqual(self.login(self.review), "ivan-review")
+
+    def test_status(self):
+        self.assertIn("Nothing recorded", self.say(self.ivan, "rename status"))
+        self.say(self.ivan, "rename --all ivan ep")
+        self.press(self.cards()[-1], answer="no")
+        self.say(self.ivan, "rename ivan-review code-helper")
+        self.press(self.cards()[-1])
+        self.say(self.ivan, "rename ann-review ivan-x")
+        self.c.user("ep-deploy")
+        self.say(self.ivan, "rename --all ivan ep")
+        with open(self.tmp / "state" / "journal.jsonl", "a") as f:        # a request nobody pressed, long ago
+            f.write(json.dumps({"at": 1000, "action": "bot-rename", "target": "o" * 26, "origin": "ivan",
+                                "result": "ordered", "what": "@ivan-old → @ivan-older"}) + "\n")
+        self.say(self.ivan, "rename ivan-deploy ivan-ops")
+        out = self.say(self.ivan, "rename status")
+        rows = out.split("\n\n")[0]
+        self.assertIn("@ivan-review → @code-helper — done", rows)
+        self.assertIn("declined", rows)
+        self.assertIn("@ivan-old → @ivan-older — expired", rows)
+        self.assertIn("@ivan-deploy → @ivan-ops — recorded", rows)
+        self.assertIn("refused", rows)
+        self.assertIn("@ann-review → @ivan-x — refused", rows, "the handler's own refusal is a journal line too")
+        self.assertNotIn("Nothing recorded", self.say(self.ivan, "rename status"))
+        self.assertIn("Nothing recorded", self.say(self.ann, "rename status"), "only the caller's own")
+
+    def test_help(self):
+        for text in ("rename", "rename help"):
+            out = self.say(self.ivan, text)
+            for frag in ("/bot rename --all <old prefix> <new prefix>", "/bot rename <old login> <new login>",
+                         "/bot rename <login> --drop-prefix", "/bot rename status", "confirmer"):
+                self.assertIn(frag, out, text)
+        self.assertIn("/bot rename", self.say(self.ivan, "help"), "listed in the command's help")
+        self.nothing_recorded()
+
+    def test_the_three_forms_and_nothing_else(self):
+        for bad in ("rename ivan-review", "rename --all ivan", "rename --all ivan ep extra", "rename a b c",
+                    "rename ivan-review --drop-prefix extra", "rename --drop-prefix ivan-review",
+                    "rename ivan-review ep-review --all", "rename --all --drop-prefix ivan", "rename ivan-review --keep",
+                    "rename Ivan:Review x"):
+            out = self.say(self.ivan, bad)
+            self.assertIn("Usage", out, bad)
+        self.nothing_recorded()
+
+    def test_who_may_ask(self):
+        self.make_edge(EDGE_ADMIN_ORIGINS="bot-create=*")
+        out = self.say(self.ivan, "rename --all ivan ep")
+        self.assertIn("Cannot rename", out)
+        self.assertIn("EDGE_ADMIN_ORIGINS", out)
+        self.nothing_recorded()
+        robot = self.c.user("ivan-bot", bot=True, owner=self.ivan)
+        call = commands.Call(edge=self.e, name="bot", sub="rename", args=["--all", "ivan", "ep"], user_id=robot,
+                             user_name="ivan", team_id=self.team, channel_id=self.pub,
+                             caller={"id": robot, "username": "ivan", "is_bot": True}, role="person")
+        with patch.dict(os.environ, {"AIMOST_PLUGINS": "admin"}):
+            self.assertIn("from a person", edgecmds.bot_rename(call))
+        self.assertIn("not set up", self.say(self.ivan, "rename --all ivan ep", plugins=""))
+        self.nothing_recorded()
 
 
 class UserInvite(test_admin.World):

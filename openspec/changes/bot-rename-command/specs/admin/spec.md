@@ -22,7 +22,7 @@ Test: `tests/test_admin.py` (Flow, Refusals.test_rollback_limits, Refusals.test_
 #### Scenario: a rename is undone by the reverse rename
 - **WHEN** Ivan's *bot* @ivan-review was renamed to @code-helper, and a rollback of that result is asked for
 - **THEN** the rollback is refused as "no rollback: ask for the reverse action"; the result post of the rename named `/bot rename code-helper ivan-review`, and that request goes through a *confirmer*'s press like the first one
-Test: `tests/test_admin.py` (BotRename.test_no_rollback_the_reverse_is_named) — NEW
+Test: `tests/test_admin.py` (BotRename.test_no_rollback_the_reverse_is_named)
 
 ### Requirement: A closed action list and an API path list
 The *edge* SHALL execute only `posts-delete`, `system-messages-delete`, `sidebar-category`, `channel-member-add`, `channel-member-remove`, `bot-create`, `bot-enable`, `bot-delete`, `bot-rename`, `bot-prefix-rename` and `user-invite`.
@@ -112,7 +112,7 @@ A *bot* whose name carries no such prefix SHALL be refused with the reason "has 
 **The result post** SHALL name the reverse request, `/bot rename <new> <old>`, and say that the *bot owner*'s local state is moved by `aimost bot rename <old> <new>`.
 For a drop it SHALL also say that the *[bridge](../../../../../docs/glossary.md#bridge)* must be restarted to learn the new login, and that `BOT_SERVICE`, if it names the login, is changed by hand.
 
-Test: `tests/test_admin.py` (BotRename), `tests/test_admin_it.py` (BotRename, on the disposable Mattermost)
+Test: `tests/test_admin.py` (BotRename, BotRename.test_a_confirmer_presses), `tests/test_admin_it.py` (BotRename, on the disposable Mattermost)
 
 #### Scenario: rename the asker's own bot
 - **WHEN** ann asks to rename her *bot* @ann-ext-ai, display name `ann-ext-ai`, to @ann-ai-delegate, and a *confirmer* presses ✅
@@ -132,7 +132,7 @@ Test: `tests/test_admin.py` (BotRename.test_refusals)
 #### Scenario: the card explains, the confirmer decides
 - **WHEN** Ivan asks to rename @ivan-review to @code-helper, and with another request @ivan-deploy to @ann-deploy
 - **THEN** both pass the dry run; the first *card* says "Ivan renames his *bot* @ivan-review to @code-helper" and notes a bare name; the second notes that `ann` is another person's login; each goes through only on a *confirmer*'s ✅, and ❌ ends it with nothing patched
-Test: `tests/test_admin.py` (BotRename.test_the_card_explains_any_free_name) — NEW
+Test: `tests/test_admin.py` (BotRename.test_the_card_explains_any_free_name)
 
 #### Scenario: on a real server
 - **WHEN** on the disposable Mattermost a *bot* with a live token, a post mentioning it and a channel membership is renamed through the *edge*
@@ -195,7 +195,7 @@ The result post SHALL name the reverse request, `/bot rename --all <new_prefix> 
 **The old prefix.** After the last pair the old prefix SHALL be held by nobody at once, by the existing rule: a prefix is held while its claimant owns a live *bot* carrying it.
 There is no hold period, and nothing SHALL be written for it; a later claim of it by any person SHALL proceed like a first claim.
 
-Test: `tests/test_admin.py` (BotPrefixRename), `tests/test_admin_it.py` (BotPrefixRename, on the disposable Mattermost)
+Test: `tests/test_admin.py` (BotPrefixRename, BotPrefixRename.test_a_confirmer_presses), `tests/test_admin_it.py` (BotPrefixRename, on the disposable Mattermost)
 
 #### Scenario: one card for the whole batch
 - **WHEN** ann, who claimed `pn`, asks to move her *bots* from `ep` to `pn`, owning @ep-review and @ep-deploy, and a *confirmer* presses ✅
@@ -220,7 +220,7 @@ Test: `tests/test_admin.py` (BotPrefixRename.test_refusals)
 #### Scenario: a prefix that is not ann's
 - **WHEN** ann asks to move her *bots* from `ep` to `pn`, and `pn` is held by bob
 - **THEN** the dry run passes; the *card* says that `pn` is not ann's and is held by bob, with the hint `/bot prefix pn`; the batch moves only on a *confirmer*'s ✅
-Test: `tests/test_admin.py` (BotPrefixRename.test_the_card_explains_the_prefix) — NEW
+Test: `tests/test_admin.py` (BotPrefixRename.test_the_card_explains_the_prefix)
 
 #### Scenario: a partial batch, asked again
 - **WHEN** the patch of @ep-review failed after @ep-deploy was renamed, and ann asks again
@@ -238,14 +238,14 @@ The account and its posts SHALL stay.
 A retired *bot* comes back by `bot-enable`, without its tokens — the *bot owner* takes a new one with `/bot-token`; the confirmation post and the result post SHALL say so.
 The press of `bot-delete` and of `bot-enable` SHALL be a *confirmer*'s, the asker's request being the *bot owner*'s consent.
 
-Test: `tests/test_admin.py` (BotDelete.test_a_confirmer_presses, BotEnable.test_a_confirmer_presses) — NEW
+Test: `tests/test_admin.py` (BotDelete.test_a_confirmer_presses, BotEnable.test_a_confirmer_presses)
 
 #### Scenario: retire, then enable again
 - **WHEN** a request retires ann's *bot* with two live tokens, a *confirmer* presses, and later ann asks for `bot-enable` of it
 - **THEN** the dry run lists the *bot*, "Live tokens: 2 — revoked", the press revokes both and disables the *bot* (`include_deleted` shows `delete_at`), the posts of the *bot* are untouched, and the result post names `bot-enable`; after a *confirmer*'s press of the enable the *bot* is enabled, the tokens stay revoked and the post says ann takes a new one with `/bot-token`
-Test: `tests/test_admin.py` (BotDelete.test_retire_then_enable) — NEW
+Test: `tests/test_admin.py` (BotDelete.test_retire_then_enable)
 
 #### Scenario: a retired bot is not retired twice
 - **WHEN** a request retires a *bot* that is already disabled
 - **THEN** "already retired", no buttons
-Test: `tests/test_admin.py` (BotDelete.test_already_retired) — NEW
+Test: `tests/test_admin.py` (BotDelete.test_already_retired)

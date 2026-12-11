@@ -1,17 +1,17 @@
 # Setting up the server side — from an empty Mattermost to `/new-bot`
 
-This is the path **the first person on a server** walks once: chat flags → edge → log channel → slash commands → check.
+This is the path **the first person on a server** walks once: chat flags → *edge* → log channel → slash commands → check.
 After it, everyone else lives by the README: a session asks `/new-bot <role> — <what it does>`, an admin presses ✅, the role appears.
 A person's day-to-day commands are at the end of this page.
 
 Who plays what:
 
-* **bridge** — runs on an owner's machine (`aimost link serve`), posts, asks, keeps role bots' tokens;
-* **edge** — a small HTTP server next to the Mattermost server (a container in its compose, or a systemd unit); it is the only party holding chat-admin rights, and it executes an admin action only after the confirmer presses a button on *its* post;
-* **the asking role's own bot** — the bot of the session that asks: it writes the request into its direct message with the *[edge account](glossary.md#edge-account)* and calls `/agent admin` there, the way it asks the edge for a card; no separate admin bot and no extra token exist;
-* **confirmer** — a person (by default the edge owner, `EDGE_ADMIN_CONFIRMERS`) whose press authorizes one action once.
+* **bridge** — runs on an owner's machine (`aimost link serve`), posts, asks, keeps role *bots*' tokens;
+* ***[edge](glossary.md#edge)*** — a small HTTP server next to the Mattermost server (a container in its compose, or a systemd unit); it is the only party holding chat-admin rights, and it executes an admin action only after the *confirmer* presses a button on *its* post;
+* **the asking role's own **bot**** — the *bot* of the session that asks: it writes the request into its direct message with the *[edge account](glossary.md#edge-account)* and calls `/agent admin` there, the way it asks the *edge* for a card; no separate admin *bot* and no extra token exist;
+* ****confirmer**** — a person (by default the *edge* owner, `EDGE_ADMIN_CONFIRMERS`) whose press authorizes one action once.
 
-Who asks — the *[origin](glossary.md#origin)* — is never a field of the request: the edge reads the calling bot's *[bot owner](glossary.md#bot-owner)* from the server.
+Who asks — the *[origin](glossary.md#origin)* — is never a field of the request: the *edge* reads the calling *bot*'s *[bot owner](glossary.md#bot-owner)* from the server.
 
 The point of the relay: **no admin secret lives on any owner's machine.** `aimost bot add`/`bot rm` without an admin token send a *request*; the same commands with a token (`AIMOST_ADMIN_TOKEN` or `<config>/admin/<connection>`, 0600) execute directly — use that only where you own the server and accept the secret on disk.
 
@@ -39,16 +39,16 @@ mmctl config patch /tmp/patch.json && mmctl config reload
 
 | Setting | Why |
 | --- | --- |
-| `EnableBotAccountCreation = true` | the relay creates bots |
-| `EnableUserAccessTokens = true` | the edge signs in with a **personal** access token (step 2) |
-| `AllowedUntrustedInternalConnections` includes the edge's hostname | slash commands and button presses are server → edge calls inside the compose network |
+| `EnableBotAccountCreation = true` | the relay creates *bots* |
+| `EnableUserAccessTokens = true` | the *edge* signs in with a **personal** access token (step 2) |
+| `AllowedUntrustedInternalConnections` includes the *edge*'s hostname | slash commands and button presses are server → *edge* calls inside the compose network |
 
 Registration should be closed (or invite-only): with the PAT flag on, any *registered* account can mint PATs.
 
-**Gotcha — the edge account must be a human account, not a bot.** Mattermost refuses bot sessions managing bots: with a bot token `GET /bots` works while `POST /bots` answers `403 api.context.permissions.app_error` even with `system_admin`.
-This is why step 2 makes a regular user, and why bot *creation* itself goes through the two-step account → convert path.
+**Gotcha — the *edge account* must be a human account, not a *bot*.** Mattermost refuses *bot* sessions managing *bots*: with a *bot* token `GET /bots` works while `POST /bots` answers `403 api.context.permissions.app_error` even with `system_admin`.
+This is why step 2 makes a regular user, and why *bot* *creation* itself goes through the two-step account → convert path.
 
-**Gotcha — turning `EnableUserAccessTokens` off revokes existing personal access tokens** (bot tokens survive).
+**Gotcha — turning `EnableUserAccessTokens` off revokes existing personal access tokens** (*bot* tokens survive).
 Issue the token, leave the flag on; if you flipped it, reissue.
 
 `mmctl` file arguments (this `config patch`) resolve **inside the server container** — `docker cp` first.
@@ -69,12 +69,12 @@ mmctl channel create <team>:admin-log --private --display-name "ai-most admin lo
 mmctl channel users add <team>:admin-log chat-edge <confirmer-login>
 ```
 
-Only the edge and the confirmers read it: the edge copies each request there and posts its *[request card](glossary.md#request-card)* under it; a role's bot is not a member and never needs to be.
+Only the *edge* and the *confirmers* read it: the *edge* copies each request there and posts its *[request card](glossary.md#request-card)* under it; a role's *bot* is not a member and never needs to be.
 
 ## Step 4 — the slash commands
 
 Run on your machine; `AIMOST_PLUGINS=admin` is what adds the verb `admin` to `/agent` in the registry.
-`EDGE_PUBLIC` and `EDGE_SLASH_SECRET` must match what the edge will get in step 5.
+`EDGE_PUBLIC` and `EDGE_SLASH_SECRET` must match what the *edge* will get in step 5.
 
 ```bash
 export AIMOST_PLUGINS=admin AIMOST_MM_TOKEN=$EDGE_PAT AIMOST_MM_URL=$SITE \
@@ -87,7 +87,7 @@ The URL of each command carries a key made from `EDGE_SLASH_SECRET`; no command 
 The old `/admin` is still registered for one release: it only answers that admin requests go through `/agent admin`.
 
 Re-running `--create` updates the same commands (`mmctl command` has no delete — never re-create by hand, the trigger word stays taken).
-Keep `EDGE_SLASH_SECRET` — it keys the command URLs, and the bridge side needs the same value as `EDGE_SLASH_SECRET` only via the edge.
+Keep `EDGE_SLASH_SECRET` — it keys the command URLs, and the bridge side needs the same value as `EDGE_SLASH_SECRET` only via the *edge*.
 
 ## Step 5 — the edge config and deployment
 
@@ -136,21 +136,21 @@ docker compose up -d chat-edge            # or systemctl enable --now aimost-edg
 curl -s http://chat-edge:8767/version     # → {"version": "0.1.x", "prefix": "aimost", …}
 ```
 
-The edge checks its rights on startup: an admin line `no rights to manage the system` in its log means step 2's roles did not apply — fix before going on.
-A bridge and an edge from different code lines speak different prop prefixes and questions simply never answer — the `prefix` above must match the bridges (`AIMOST_PROPS_PREFIX`).
+The *edge* checks its rights on startup: an admin line `no rights to manage the system` in its log means step 2's roles did not apply — fix before going on.
+A bridge and an *edge* from different code lines speak different prop prefixes and questions simply never answer — the `prefix` above must match the bridges (`AIMOST_PROPS_PREFIX`).
 
 ## Step 7 — the connection on your machine
 
-`~/.config/aimost/connections/<name>.env`: `OWNER`, `TEAM` as usual, and `EDGE_ACCOUNT=<login>` — the account of step 2 that the edge runs as; then `aimost setup` resolves it once to an id.
+`~/.config/aimost/connections/<name>.env`: `OWNER`, `TEAM` as usual, and `EDGE_ACCOUNT=<login>` — the account of step 2 that the *edge* runs as; then `aimost setup` resolves it once to an id.
 The bridge accepts a button press and a command post only from that account, so without the line no confirmation, answer or command arrives; an admin request goes into the direct message with it.
 
-A request is sent by the asking session's own bot, so the machine needs one bot first.
-Order it as a person, in the chat: `/bot add <role> "<purpose>"`, a confirmer presses ✅, `/bot-token <bot>` gives its token, put it into `~/.config/aimost/bots/<name>/<role>` (0600) and run `aimost bot add <role> --admit`.
-Every later bot this machine asks for from the terminal.
+A request is sent by the asking session's own *bot*, so the machine needs one *bot* first.
+Order it as a person, in the chat: `/bot add <role> "<purpose>"`, a *confirmer* presses ✅, `/bot-token <bot>` gives its token, put it into `~/.config/aimost/bots/<name>/<role>` (0600) and run `aimost bot add <role> --admit`.
+Every later *bot* this machine asks for from the terminal.
 
 ## Step 8 — end-to-end check
 
-Run it in a session of the role whose bot you made in step 7 (or with `AIMOST_ROLE=<role>`):
+Run it in a session of the role whose *bot* you made in step 7 (or with `AIMOST_ROLE=<role>`):
 
 ```bash
 aimost bot add probe --desc "setup probe" --wait     # the card appears in ~admin-log; a confirmer presses ✅
@@ -158,8 +158,8 @@ aimost bot add probe --desc "setup probe" --wait     # the card appears in ~admi
 aimost bot rm probe                                  # and retires it through the same relay
 ```
 
-While it waits, a status line of the edge in the session's thread (or the bot's direct message with you) links the card and says until when ✅ can be pressed.
-If `--wait` exits 2 naming `/bot add`: the session's role has no bot on this machine — step 7. If it sits: no status line → step 6 (edge unreachable); buttons that refuse every press → the presser is not in `EDGE_ADMIN_CONFIRMERS` («your press does not count»).
+While it waits, a status line of the *edge* in the session's thread (or the *bot*'s direct message with you) links the card and says until when ✅ can be pressed.
+If `--wait` exits 2 naming `/bot add`: the session's role has no *bot* on this machine — step 7. If it sits: no status line → step 6 (*edge* unreachable); buttons that refuse every press → the presser is not in `EDGE_ADMIN_CONFIRMERS` («your press does not count»).
 
 ## Day to day
 
@@ -172,13 +172,54 @@ aimost bot rm <role>                              # retire: revoke tokens → di
 ```
 
 From a Claude Code session: `/new-bot <role> — <what it does>` runs the `--wait` line and reports in the thread.
-For a bot of another person (`--owner`) nobody issues a token automatically — that person, the bot owner, takes `/bot-token` by hand.
-`aimost admin request --spec <file>` asks for any other action the same way: as the session's own bot, the status line in the session's thread (`--channel`, `--thread` name another place).
+For a *bot* of another person (`--owner`) nobody issues a token automatically — that person, the *bot owner*, takes `/bot-token` by hand.
+`aimost admin request --spec <file>` asks for any other action the same way: as the session's own *bot*, the status line in the session's thread (`--channel`, `--thread` name another place).
 
-People ask from the chat too, with no machine: `/bot add`, `/bot prefix`, `/user invite` and `/post delete <link or post id>… "<why>"`.
-The edge forms the request itself, with the caller the server names as its origin, and the confirmer presses ✅ on the same request card.
-Who may ask for what is `EDGE_ADMIN_ORIGINS` in the edge's config, for example `posts-delete=alice|bob;user-invite=alice` (by default only `EDGE_OWNER` asks).
-`/post delete` asks to delete posts — anyone's, at most 100, deleted for good with a copy in the edge's state; the asker must be a member of the channel of every post, and a post they cannot read is answered as missing.
+People ask from the chat too, with no machine: `/bot add`, `/bot prefix`, `/bot rename`, `/user invite` and `/post delete <link or post id>… "<why>"`.
+The *edge* forms the request itself, with the caller the server names as its origin, and the *confirmer* presses ✅ on the same *request card*.
+Who may ask for what is `EDGE_ADMIN_ORIGINS` in the *edge*'s config, for example `posts-delete=alice|bob;user-invite=alice` (by default only `EDGE_OWNER` asks).
+`/post delete` asks to delete posts — anyone's, at most 100, deleted for good with a copy in the *edge*'s state; the asker must be a member of the channel of every post, and a post they cannot read is answered as missing.
+
+### Renaming bots from the chat
+
+`/bot rename` moves a person's own *[bots](glossary.md#bot)* to new names, in three forms:
+
+```
+/bot rename --all <old prefix> <new prefix>   # every bot of yours under @<old prefix>-… — one card, one ✅
+/bot rename <old login> <new login>           # one bot of yours, to any free name
+/bot rename <login> --drop-prefix             # one bot of yours, your prefix taken off its name
+/bot rename status                            # your rename requests and their state
+```
+
+Example: Ivan, who claimed `ep`, types `/bot rename --all ivan ep`.
+The *edge* answers him at once, only he sees it: "Recorded — request <id>: @ivan-deploy → @ep-deploy, @ivan-review → @ep-review."
+A *[confirmer](glossary.md#confirmer)* presses ✅, both *bots* answer their new logins with their old ids, tokens and posts, and Ivan's direct message with the *edge account* says "done 2 of 2" with the command for his own machine (`aimost bot rename --all ivan ep --local --apply`).
+
+The caller is the *origin* and the *bot owner* of the request, both from the server's callback; no word of the command names another person, so a person reaches only their own *bots*.
+The *edge* refuses at once, with the reason and no *request card*, a call that is malformed, a *bot* that is not the caller's, a name that is taken or outside the server's username rule, and an *origin* that `EDGE_ADMIN_ORIGINS` does not allow.
+
+**The card is the guard.** Any free name passes the dry run; whether it fits is the *confirmer*'s call.
+The *request card* says in words what the person wants — "@ivan renames their *bot* @ivan-review to @code-helper" — and notes what a *confirmer* should know:
+
+* a name under another person's login or under a *[bot prefix](glossary.md#bot-prefix)* another person holds, naming that person;
+* a bare name — no prefix of the *bot owner* leads it, and others may want it too;
+* a new prefix the person does not hold, with the hint `/bot prefix <new prefix>`.
+
+The recording answer repeats the notes, so the person sees what the *confirmer* will read.
+
+**Who presses.** Every action on a *bot* — `bot-rename`, `bot-prefix-rename`, `bot-delete` and `bot-enable` — is pressed by a *confirmer*, whichever way the request came; the person's request is the *bot owner*'s consent.
+
+**Undo by the reverse action.** These four actions have no rollback: `/agent admin rollback` of their result answers "no rollback: ask for the reverse action".
+The result post names the reverse request — `/bot rename code-helper ivan-review`, `/bot rename --all ep ivan`, or `bot-enable` for a retired *bot* — and it goes through a *confirmer*'s press like the first.
+
+**Where the result goes.** The recording answer, a refusal, `status` and the help are ephemeral answers to the command.
+The result — done, partial, declined or expired — is one post of the *edge account* in its direct message with the person; an expired card is told by the *edge*'s sweep (`EDGE_INVITE_SWEEP_S`, 600 s by default), so that post may come some minutes after the window ends.
+
+**Who may ask.** By default only `EDGE_OWNER` may; a server that wants every person to move their own *bots* opens both actions to everyone:
+
+```
+EDGE_ADMIN_ORIGINS=bot-create=*;bot-rename=*;bot-prefix-rename=*
+```
 
 ```mermaid
 ---
@@ -205,31 +246,32 @@ sequenceDiagram
     A->>A: write the token file (0600), add SESSIONS, restart the bridge
 ```
 
-The request card is single-use (nonce + fingerprint in `EDGE_ADMIN_STATE`), expires in 15 minutes, and a press executes exactly that dry run; the hold of a new bot's token lives `EDGE_ADMIN_HOLD_S` (default 900 s) and after that the token is revoked — `/bot-token` remains.
-The status line is edited to `done N of M`, `partial N of M`, `declined` or `error` when the action ends and to `expired` on a press after the window; the edge runs no timer, so a line still waiting after its time reads as expired.
-A failure mid-execution journals a copy (`backup/…json`) — `/agent admin rollback <id of the result post>`, sent by the bot of the person who asked, undoes reversible steps within 24 h; irreversible actions say so on the card.
+The *request card* is single-use (nonce + fingerprint in `EDGE_ADMIN_STATE`), expires in 15 minutes, and a press executes exactly that dry run; the hold of a new *bot*'s token lives `EDGE_ADMIN_HOLD_S` (default 900 s) and after that the token is revoked — `/bot-token` remains.
+The status line is edited to `done N of M`, `partial N of M`, `declined` or `error` when the action ends and to `expired` on a press after the window; the *edge* runs no timer, so a line still waiting after its time reads as expired.
+A failure mid-execution journals a copy (`backup/…json`) — `/agent admin rollback <id of the result post>`, sent by the *bot* of the person who asked, undoes reversible steps within 24 h; irreversible actions say so on the card.
+The *bot* actions `bot-enable`, `bot-delete`, `bot-rename` and `bot-prefix-rename` have no rollback: their result post names the reverse request instead.
 
 ## Updating from the admin bot
 
-Before this version a separate `admin` bot asked for everyone, with its own command token.
-Update the edge and the bridges together, run one `aimost bot add <probe> --desc "probe" --wait`, then:
+Before this version a separate `admin` *bot* asked for everyone, with its own command token.
+Update the *edge* and the bridges together, run one `aimost bot add <probe> --desc "probe" --wait`, then:
 
-* retire the `admin` bot on the server: `mmctl bot disable <its login>` (or a `bot-delete` request through the edge, which does the same) disables it; it can be enabled again for 24 hours, after that a system admin erases it for good with `mmctl user delete <its login> --confirm`, and its old posts in the log channel go with it — the edge's journal keeps who asked and what was done.
-  Do not reach for `mmctl bot delete` to retire it: where a server's mmctl has that command, it erases the bot at once;
-* remove `EDGE_ADMIN_REQUESTER` and `EDGE_ADMIN_CMD_TOKEN` from the edge's environment: nothing reads them;
+* retire the `admin` *bot* on the server: `mmctl bot disable <its login>` (or a `bot-delete` request through the *edge*, which does the same) disables it; a `bot-enable` request brings it back; to be rid of it, a system admin erases it for good with `mmctl user delete <its login> --confirm`, and its old posts in the log channel go with it — the *edge*'s journal keeps who asked and what was done.
+  Do not reach for `mmctl bot delete` to retire it: where a server's mmctl has that command, it erases the *bot* at once;
+* remove `EDGE_ADMIN_REQUESTER` and `EDGE_ADMIN_CMD_TOKEN` from the *edge*'s environment: nothing reads them;
 * on each machine, `aimost setup --check` names a leftover `admin` token file or `ADMIN_BOT` line as unused, with the command that removes it.
 
 ## Gotchas collected the hard way
 
-* `POST /bots` 403 from the edge while `GET /bots` works → the edge account is a **bot** (step 2 says human).
-* The edge starts and exits with `EDGE_OWNER=… not found` → `EDGE_OWNER` is a login, not an id; the account must exist.
+* `POST /bots` 403 from the *edge* while `GET /bots` works → the *edge account* is a ****bot**** (step 2 says human).
+* The *edge* starts and exits with `EDGE_OWNER=… not found` → `EDGE_OWNER` is a login, not an id; the account must exist.
 * `EDGE_ADMIN_CONFIRMERS`/`EDGE_ADMIN_LOG_CHANNEL` take **ids**; a login there fails with 403/refused.
-  Every ✅ by a person not in `EDGE_ADMIN_CONFIRMERS` says «only a confirmer presses this».
-* The *origin* — the bot owner of the asking bot — must be allowed for the action (by default only `EDGE_OWNER`; `EDGE_ADMIN_ORIGINS` widens it); a bot that belongs to another bot or to nobody is refused.
-* A request written anywhere but the bot's direct message with the edge account is refused: where people read, it would notify them of a post deleted a second later.
-* A bridge and an edge from different code lines → different prop prefixes; questions never answer.
+  Every ✅ by a person not in `EDGE_ADMIN_CONFIRMERS` says «only a *confirmer* presses this».
+* The *origin* — the *bot owner* of the asking *bot* — must be allowed for the action (by default only `EDGE_OWNER`; `EDGE_ADMIN_ORIGINS` widens it); a *bot* that belongs to another *bot* or to nobody is refused.
+* A request written anywhere but the *bot*'s direct message with the *edge account* is refused: where people read, it would notify them of a post deleted a second later.
+* A bridge and an *edge* from different code lines → different prop prefixes; questions never answer.
   Compare `GET /version` with the bridge.
-* Disabling `EnableUserAccessTokens` revokes the edge's PAT (bot tokens survive) — the edge dies with `401`.
-* The request card lives 15 minutes; after that press nothing — make a fresh request.
+* Disabling `EnableUserAccessTokens` revokes the *edge*'s PAT (*bot* tokens survive) — the *edge* dies with `401`.
+* The *request card* lives 15 minutes; after that press nothing — make a fresh request.
 * A retire executed on the chat server host revokes the tokens there but leaves the role's token file and `SESSIONS` line on every machine that copied it — the owner's bridge then carries a dead token.
   The bridge warns and skips such a role instead of taking down the whole connection (an outage on 01.12 started exactly this way); run `aimost bot rm <role> --forget` on those machines anyway.
