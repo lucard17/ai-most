@@ -8,9 +8,9 @@ The check SHALL run on every connection, whatever `PRIVATE_GUARD` says, and no f
 
 **What looks like a credential:**
 - a private key block (`-----BEGIN … PRIVATE KEY-----`);
-- a token with the prefix of a common forge or cloud;
+- a token that starts with one of `ghp_`, `gho_`, `github_pat_`, `glpat-`, `xoxb-`, `xoxp-`, `AKIA`, `sk-`, followed by at least 16 characters of letters, digits, `_` or `-`;
 - a word such as `password`, `token` or `secret`, then `:` or `=`, then a value of 8 or more characters without spaces;
-- a match of a pattern in `<config>/secret-patterns`, one regular expression per line, when the file exists.
+- a match of a pattern in the file `AIMOST_SECRET_PATTERNS` names (default `<config>/secret-patterns`), one regular expression per line, when the file exists.
 
 A placeholder in angle brackets or a run of `*` SHALL NOT count as a value.
 

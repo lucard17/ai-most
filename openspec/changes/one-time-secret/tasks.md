@@ -2,7 +2,7 @@
 
 ## 1. The handoff on the edge (red first)
 
-- [ ] Write the failing tests first: `tests/test_secrets.py` (Store: expires, restart marks lost, size; Put: nobody by default, listed bot opens and fills, foreign or stale fill refused; Take: once, another person learns nothing; Status: the taken line, cancel).
+- [ ] Write the failing tests first: `tests/test_secrets.py` (Store: expires, restart marks lost, size; Put: nobody by default, listed bot opens and fills, foreign or stale fill refused; Take: once, another person learns nothing; Status: the taken line, an opened line without hash, the bot owner cancels; Put: a person is refused with a `refused` line).
 - [ ] `src/aimost/secrets.py`: the in-memory store with its sweep, the nonce, the hash, the journal (0600) and the `lost` lines at start.
 - [ ] `edgecmds`: `/secret put|take|status|cancel|help`; `edge`: the fill path for dialog submissions; the registry entry with method `POST`.
 - [ ] `edge.env.example`: `EDGE_SECRET_SENDERS`, `EDGE_SECRET_TTL_MIN`, `EDGE_SECRET_FILL_S`, `EDGE_SECRET_MAX_BYTES`, `EDGE_SECRET_JOURNAL` with their defaults.
@@ -19,7 +19,7 @@ Verify: `AIMOST_IT=0 python3 -m unittest tests.test_secrets -v` — the check mu
 ## 3. The credential check of `aimost post` (red first)
 
 - [ ] Write the failing tests first: `tests/test_textcheck.py` (SecretGuard: key block, token prefix, password word, placeholder passes, attachment, user patterns), `tests/test_post.py` (Basics.test_secret_guard).
-- [ ] `textcheck.secret_guard`: code 12 on every connection, the built-in patterns, `<config>/secret-patterns`.
+- [ ] `textcheck.secret_guard`: code 12 on every connection, the built-in prefixes, `AIMOST_SECRET_PATTERNS` (default `<config>/secret-patterns`).
 
 Verify: `AIMOST_IT=0 python3 -m unittest tests.test_textcheck tests.test_post -v` — the check must catch: a password posted with `--plain`, a key in an attachment that passes, a placeholder refused.
 

@@ -26,10 +26,11 @@ The database keeps one `commandwebhooks` row per call: ids of the command, user 
 The `audits` table got no row for a command.
 The audit log file stayed absent even with `ExperimentalAuditSettings.FileEnabled` on: without a licence the server writes no audit records.
 
-Mattermost's source (tag `v10.11.0`) shows what a licensed server does.
-`executeCommand` adds `command_args` to its audit record, and `CommandArgs.Auditable()` includes the whole command line.
-On a licensed server with audit logging on, a value in a command's text lands in the audit log.
-`submitDialog` makes no audit record and logs the target URL and the ids, not the submission.
+Mattermost's source shows what a licensed server does; it was read at the tag `v12.1.0`, the version the probe ran, and says the same as `v10.11.0`.
+`executeCommand` (`server/channels/api4/command.go`) adds `command_args` to its audit record, and `CommandArgs.Auditable()` (`server/public/model/command_args.go`) includes `command`, the whole command line.
+So on a licensed server with audit logging on, a value in a command's text lands in the audit log.
+`submitDialog` (`server/channels/api4/integration_action.go`) makes no audit record, and `SubmitInteractiveDialog` (`server/channels/app/integration_action.go`) logs at `INFO` the target URL, the user, channel and team ids, and whether the dialog was cancelled — not the submission.
+These are readings of the source: the stand had no licence, so the audit log of a licensed server was not run.
 
 ## Decisions
 
@@ -49,6 +50,8 @@ The simpler path — the value as the text of `/secret put` — was the first dr
 ### D2. Who sends, who takes
 
 A sender is a *bot* whose login `EDGE_SECRET_SENDERS` lists; a person, or a *bot* not listed, gets a refusal naming the setting.
+The registry lets every caller reach `put`, so that this refusal, not a generic "not open to you", is what a caller sees.
+`status` and `cancel` belong to the sending *bot* and its *[bot owner](../../../docs/glossary.md#bot-owner)*.
 The receiver is a person's login: an active, human account of the server; a *bot* is refused, because a *bot*'s token has its own path.
 The person who takes is whoever the server names in the command's callback; only the receiver the handoff names gets the value.
 
@@ -56,9 +59,10 @@ The person who takes is whoever the server names in the command's callback; only
 
 The value lives in the *edge*'s memory, never on its disk: a restart erases every open handoff.
 The *[journal](../../../docs/glossary.md#journal)* — `secrets.jsonl` in the *edge*'s data directory (`EDGE_SECRET_JOURNAL`) — gets a line per step: opened, filled, taken, refused take, expired, cancelled.
+A refused `put` gets a `refused` line: when, who called, the receiver's login as typed, and the reason; it has no handoff id and no hash, because nothing was opened.
 At start the *edge* writes `lost` for every handoff the journal leaves open, so `status` tells the sender to send again.
 
-Each line carries the 12-character hash of the value: the first 12 hex characters of SHA-256 over the handoff id and the value.
+From the fill on, each line carries the 12-character hash of the value; an opened, unfilled handoff has none: the first 12 hex characters of SHA-256 over the handoff id and the value.
 The id salts it, so equal values do not look equal across handoffs; the client computes the same hash to check the fill (D1).
 A short or common password can still be guessed against it by whoever reads the journal; the journal is the *edge*'s file, 0600.
 
@@ -75,9 +79,10 @@ A short or common password can still be guessed against it by whoever reads the 
 The check runs on every connection, unlike the private patterns, and no flag skips it.
 It looks at the post's text, the parts of a question, a document sent as post text, and the names and text of attachments.
 
-Its built-in patterns: a private key block, the token prefixes of the common forges and clouds, and a word such as `password`, `token` or `secret` followed by `:` or `=` and a value of 8 or more characters without spaces.
+Its built-in patterns: a private key block, the token prefixes `ghp_`, `gho_`, `github_pat_`, `glpat-`, `xoxb-`, `xoxp-`, `AKIA` and `sk-`, and a word such as `password`, `token` or `secret` followed by `:` or `=` and a value of 8 or more characters without spaces.
 A placeholder in angle brackets or a run of `*` is not a value.
-`<config>/secret-patterns` adds the user's own; a false hit is rephrased, or quoted with the value removed.
+The file `AIMOST_SECRET_PATTERNS` names (default `<config>/secret-patterns`) adds the user's own; a false hit is rephrased, or quoted with the value removed.
+The private patterns do not fit: they are the *owner*'s private matters, checked only with `PRIVATE_GUARD=on` and refused with code 5, while a credential is refused on every connection.
 
 ## Risks
 

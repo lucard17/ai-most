@@ -24,6 +24,7 @@ Test: NEW — `tests/test_secrets.py` (Store.test_restart_marks_lost)
 ### Requirement: Only named bots open a handoff, and the value travels in a dialog submission
 `/secret put <login>` SHALL open a handoff only for a calling *[bot](../../../../../docs/glossary.md#bot)* whose login `EDGE_SECRET_SENDERS` lists (comma-separated, default empty: nobody).
 A person, or a *bot* not listed, SHALL get a refusal naming the setting, and nothing is opened.
+A refused `put` SHALL leave a `refused` *journal* line with the time, the caller, the receiver's login as typed and the reason, and no handoff id and no hash.
 The receiver SHALL be the login of an active person of the server; a *bot*, an unknown or a deactivated login SHALL be refused.
 
 **The answer** to an accepted `put` SHALL be the handoff's id and a fill address on the *edge*, `/secret/fill?n=<nonce>`, and no value.
@@ -73,14 +74,25 @@ Test: NEW — `tests/test_secrets.py` (Take.test_another_person_learns_nothing)
 ### Requirement: The sender sees states, never the value
 `/secret status [<id>]` SHALL be open to the *bot* that opened the handoff and to its *[bot owner](../../../../../docs/glossary.md#bot-owner)*.
 It SHALL list the handoffs of that *bot* from the journal with their states: opened, filled, taken by whom and when, expired, cancelled, lost.
-Each line SHALL carry the hash, never the value.
-`/secret cancel <id>` SHALL erase an open handoff of the caller's *bot* and write `cancelled`.
+A line SHALL carry the hash once the handoff is filled; an opened, unfilled handoff SHALL show no hash, and no line SHALL show the value.
+`/secret cancel <id>` SHALL be open to the same two: it SHALL erase an open handoff of that *bot* and write `cancelled`.
 
 **The hash** SHALL be the first 12 hex characters of SHA-256 over the id and the value, in every journal line of the handoff from the fill on.
 
-**The journal** SHALL be `EDGE_SECRET_JOURNAL` (default `secrets.jsonl` in the directory of `EDGE_KEYS_FILE`), 0600: one line per step with the time, the sender *bot*, its *bot owner*, the receiver, the id, the step and the hash.
+**The journal** SHALL be `EDGE_SECRET_JOURNAL` (default `secrets.jsonl` in the directory of `EDGE_KEYS_FILE`), 0600: one line per step with the time, the sender *bot*, its *bot owner*, the receiver, the id, the step and, from the fill on, the hash.
+A `refused` line of a `put` has no id and no hash; it names the reason instead.
 
 Test: NEW — `tests/test_secrets.py` (Status)
+
+#### Scenario: an opened handoff has no hash yet
+- **WHEN** @ops-devops opened `k7x2m9qa` and has not filled it, and its *bot owner* calls `/secret status k7x2m9qa`
+- **THEN** "k7x2m9qa → @ann: opened at 16:30, not filled", with no hash
+Test: NEW — `tests/test_secrets.py` (Status.test_opened_line_has_no_hash)
+
+#### Scenario: the bot owner cancels
+- **WHEN** the *bot owner* of @ops-devops calls `/secret cancel k7x2m9qa` while it is open
+- **THEN** the value is erased, the journal has `cancelled`, and Ann's take gets "no value k7x2m9qa for you"
+Test: NEW — `tests/test_secrets.py` (Status.test_bot_owner_cancels)
 
 #### Scenario: the role checks its handoff
 - **WHEN** Ann took `k7x2m9qa` at 16:32, and @ops-devops calls `/secret status k7x2m9qa`

@@ -20,7 +20,7 @@ A slip — a value posted to the wrong place — can only be fixed by changing t
 - `/secret put <login>` opens a handoff; it is open only to the *bots* named in `EDGE_SECRET_SENDERS`, by default none.
   The value then travels to the *edge* as an interactive dialog submission, not in a command's text: the server writes a command's text into its audit log, and a dialog submission into no log (design, D1).
 - `/secret take <id>` gives the value to the person the handoff names, as the server attests the caller, in the command's ephemeral answer; nobody presses ✅.
-- `/secret status [<id>]` and `/secret cancel <id>` for the sending *bot* and its *[bot owner](../../../docs/glossary.md#bot-owner)*: states only — created, filled, taken by whom and when, expired, cancelled, lost.
+- `/secret status [<id>]` and `/secret cancel <id>` for the sending *bot* and its *[bot owner](../../../docs/glossary.md#bot-owner)*: states only — opened, filled, taken by whom and when, expired, cancelled, lost.
 - A *[journal](../../../docs/glossary.md#journal)* line for every step: who, to whom, when, and a 12-character hash of the value, never the value.
 - The client: `aimost secret put <login> --file <path>` reads the value from a file only its user can read and prints none of it; `aimost secret status` and `aimost secret cancel`.
 - `aimost post` refuses a text that looks like a credential, on every connection, and names `aimost secret put` as the way.
@@ -29,7 +29,7 @@ A slip — a value posted to the wrong place — can only be fixed by changing t
 
 - Affected specs: a new `secrets` capability (the handoff on the *edge*, the client); `commands` (the `/secret` registry entry); `text` (the credential check of `aimost post`).
 - Affected code: `src/aimost/secrets.py` (new: the handoff store, its sweep, the journal), `src/aimost/edgecmds.py` and `src/aimost/edge.py` (the `/secret` handler and the fill path), `src/aimost/commands.py` (the registry entry), `src/aimost/cli_secret.py` (new: `aimost secret`), `src/aimost/textcheck.py` (the credential check), `src/aimost/data/config/edge.env.example`.
-- Affected tests: `tests/test_secrets.py`, `tests/test_secrets_it.py` (new), `tests/test_textcheck.py`, `tests/test_commands.py`.
+- Affected tests: `tests/test_secrets.py`, `tests/test_secrets_it.py` (new), `tests/test_textcheck.py`, `tests/test_post.py`, `tests/test_commands.py`.
 - Affected docs: `docs/secrets.md` (new), `docs/commands.md`, `docs/admin-relay.md` (the settings), `README.md`.
 - Deployment: the *edge* of a server is updated and `/secret` registered; nothing changes until `EDGE_SECRET_SENDERS` names a *bot*.
 
