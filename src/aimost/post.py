@@ -28,7 +28,7 @@ import urllib.error
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import askstore, attest, cardreq, connections, edgecards, inbox, mattermost, paths, plugins, questions, textcheck
+from . import askstore, attest, cardreq, confirm, connections, edgecards, inbox, mattermost, paths, plugins, questions, textcheck
 from .names import P
 
 
@@ -405,10 +405,13 @@ class Poster:
         return edge
 
     def cancel(self, target: str, why: str) -> List[str]:
-        """Cancel the role's own question in place, by ask id or post id: the edge closes its card on the bot's request."""
+        """Cancel the role's own question in place, by ask id or post id, or close its own confirmation card, by
+        confirmation id or post id: the edge closes its card on the bot's request."""
         why = " ".join(why.split())
         if not why:
-            raise PostError('--cancel <ask-id|post_id> "<why>" — the reason is required')
+            raise PostError('--cancel <ask-id|confirmation id|post_id> "<why>" — the reason is required')
+        if confirm.ID_RE.match(target):
+            return self.cancel_confirmation(target, why)
         rec = askstore.asks(self.role).get(target) if target.startswith("ask-") else None
         if target.startswith("ask-") and not rec:
             raise PostError(f"{target} is not among the questions of session {self.role} — give the question's post_id")
@@ -420,6 +423,8 @@ class Poster:
                 raise
             raise PostError(f"post {pid} not found or closed to bot {self.role}")
         meta = attest.card_of(old, self.edge_id())
+        if meta and meta.get("kind") == "confirm" and not target.startswith("ask-"):
+            return self.cancel_confirmation(str(meta.get("id") or ""), why, old, meta)
         legacy = not meta and self._own(old)      # a question the bot drew itself before the edge published cards
         if not ((legacy or (meta and meta["requester"] == self.me["id"]))
                 and (not self.relay or (old.get("props") or {}).get("agent") == self.role)):
@@ -451,6 +456,91 @@ class Poster:
         at = ((self.api("GET", f"/posts/{pid}").get("props") or {}).get(P("cancelled")) or {}).get("at")
         askstore.ask_record(self.role, {"q": q, "post": pid, "state": "cancelled", "cancelled_at": at, "why": why})
         return [f"question {q} cancelled ({self.conn['NAME']}, post {pid}): {why}"]
+
+    def cancel_confirmation(self, cid: str, why: str, card: Optional[dict] = None,
+                            meta: Optional[dict] = None) -> List[str]:
+        """Close the role's own confirmation card (authority: "A session closes its confirmation card"): by its id through
+        the session's record, or by the card's post. Not pressed — the card gets "⏹ cancelled: <why>"; after ✅ the
+        confirmation is withdrawn — the mark first, so the guard refuses at once, then the card ("⏹ withdrawn: <why>");
+        an action that ran is not withdrawn. Refused, changing nothing: another role's card (3), a spent, declined,
+        closed or unknown confirmation (2)."""
+        rec = confirm.pending_record(self.role, cid)
+        edge = self.edge_id()
+        if card is None:
+            if not rec:
+                raise PostError(f"session {self.role} has no record of confirmation {cid} — give the card's post id", 2)
+            try:
+                card = self.api("GET", f"/posts/{rec['post']}")
+            except urllib.error.HTTPError as x:
+                if x.code not in (403, 404):
+                    raise
+                raise PostError(f"the card of confirmation {cid} (post {rec['post']}) is gone", 2)
+            meta = attest.card_of(card, edge)
+        pid = card["id"]
+        if not meta or meta.get("kind") != "confirm" or meta.get("requester") != self.me["id"] \
+                or meta.get("id") != cid:
+            raise PostError(f"post {pid} is not a confirmation bot {self.role} asked for — only your own confirmation "
+                            "can be closed", 3)
+        out = (rec or {}).get("outcome") or {}
+        closed = confirm.card_closed(card, edge)
+        if closed:
+            if rec and not out.get("closed"):
+                confirm.settle(self.role, cid, {"closed": closed.get("outcome"), "why": closed.get("why") or "",
+                                                "at": time.time()}, force=True)
+            raise PostError(f"confirmation {cid} is closed already: {confirm.closed_text(closed)}", 2)
+        if out.get("closed"):
+            raise PostError(f"confirmation {cid} is closed already: {confirm.outcome_text(out)}", 2)
+        answer = out.get("answer")
+        if not out and rec:                  # a press the record does not know yet is read before anything is decided
+            got = confirm.look(self.api, rec)
+            if got and got[0] in ("yes", "no"):
+                confirm.settle(self.role, cid, confirm.press_outcome(got[1], got[0]))
+                out = confirm.pending_record(self.role, cid).get("outcome") or {}
+                answer = out.get("answer")
+        if not rec:                          # a card without the session's record: what it shows decides
+            shown = (card.get("props") or {}).get(P("confirm"))
+            if isinstance(shown, dict):
+                answer, out = shown.get("answer"), {"answer": shown.get("answer"), "by": shown.get("by")}
+        if answer == "no":
+            raise PostError(f"confirmation {cid}: {confirm.outcome_text(out)} — nothing to cancel", 2)
+        why = self.check(textcheck.Draft(why, plain=True)).message
+        mark = confirm.peek(self.role, cid)
+        withdraw = answer == "yes" or mark is not None
+        ran: List[str] = []
+        if withdraw:                         # with no mark yet: a tombstone, so a mark written later does not pass
+            state, ran = confirm.withdraw(self.role, cid, why)
+            if state == "spent":
+                raise PostError(f"confirmation {cid}: the action already ran ({', '.join(ran) or 'used'}) — nothing "
+                                "to withdraw", 2)
+        try:
+            cardreq.change(self.api, self.conn, card, {"kind": "close", "outcome": "cancelled", "why": why},
+                           props=self._props())
+        except cardreq.EdgeDown as e:
+            if withdraw:
+                raise PostError(f"confirmation {cid} is withdrawn here — AIMOST_CONFIRM={cid} no longer passes; the card "
+                                f"was not changed: {e}", 3)
+            raise PostError(str(e), 3)
+        try:
+            closed = confirm.card_closed(self.api("GET", f"/posts/{pid}"), edge) or {}
+        except Exception:
+            if withdraw:
+                raise PostError(f"confirmation {cid} is withdrawn here — AIMOST_CONFIRM={cid} no longer passes; the "
+                                "edge was asked to close the card, but the card could not be read back; the withdrawal "
+                                "holds", 3)
+            closed = {}
+        if withdraw and closed.get("outcome") != "withdrawn":
+            # an edge older than the withdrawal answers and leaves a pressed card as it was
+            raise PostError(f"confirmation {cid} is withdrawn here — AIMOST_CONFIRM={cid} no longer passes; the card was "
+                            "not changed: the edge left the pressed card as it was (an edge older than the withdrawal)", 3)
+        outcome = closed.get("outcome") or ("withdrawn" if withdraw else "cancelled")
+        if outcome == "withdrawn" and not withdraw:
+            confirm.withdraw(self.role, cid, why)            # pressed ✅ just before the close: the edge withdrew it
+        if rec:
+            confirm.settle(self.role, cid, {"closed": outcome, "why": why, "at": time.time()}, force=True)
+        if outcome == "withdrawn":
+            return [f"confirmation {cid} withdrawn ({self.conn['NAME']}, post {pid}): {why} — AIMOST_CONFIRM={cid} no "
+                    "longer passes"] + ([f"already ran, not withdrawn: {', '.join(ran)}"] if ran else [])
+        return [f"confirmation {cid} cancelled ({self.conn['NAME']}, post {pid}): {why}"]
 
     def edit(self, post_id: str, text: str, plain: bool = False) -> List[str]:
         """Replace the text of the role's own post; buttons and files stay."""

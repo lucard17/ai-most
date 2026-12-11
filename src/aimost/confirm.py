@@ -7,7 +7,11 @@ accepted press writes a record, and the guard lets one command through with the 
 is covered only for the merge requests the description names in ``merges``, any other dangerous command only when it
 is one of the description's ``commands`` (each once; ``ran`` lists those that have run).
 
-    <marks>/<role>/<id>.json   {id, action, details, by, at (unix s), used, used_at, mrs, merges, commands, ran}
+    <marks>/<role>/<id>.json           {id, action, details, by, at (unix s), used, used_at, mrs, merges, commands, ran,
+                                        withdrawn}
+    <marks>/<role>/pending/<id>.json   the session's record of the confirmation, written at the post of its card:
+                                        {id, post, via, posted, wait_end, allowed, edge, seen, …, outcome} — the outcome
+                                        is the answer with who pressed, or the close; kept a week
 
 Merge request cards in the post (title, state, CI) come from plugins (``CARDS``: fn(ref, conn) -> card or None); without
 one the card says "not checked".
@@ -50,7 +54,8 @@ from .names import P
 TTL_S = 900
 MERGE_KIND = "merge-command"     # the ``kind`` of a mark the bridge writes for a ``/merge`` command post
 MERGE_REF = re.compile(r"[A-Za-z0-9._-]+[!#][0-9]+")
-PENDING_KEEP_S = 7 * 24 * 3600   # a late press on an old card is still told "too old, ask again" for a week
+PENDING_KEEP_S = 7 * 24 * 3600   # the session's record of a confirmation is kept a week (a late press is told "too old")
+CLOSED = P("closed")             # props of a confirmation card the edge closed: {outcome, why, by, at} (spec: edge)
 ID_RE = re.compile(r"^[0-9a-f]{8}$")
 # the command prefix that spends a confirmation: AIMOST_CONFIRM=<id>; on a server with another props prefix (D17) also
 # <PREFIX>_CONFIRM=<id> — the spelling the earlier version taught its roles
@@ -87,11 +92,33 @@ GRANTS: List[Callable[[str, str, dict], Optional[str]]] = []
 
 
 # ── patterns ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-def _file_patterns(path: Path) -> List[str]:
+HINT_MARK = "# hint:"
+HINT_MAX = 300
+
+
+def _file_entries(path: Path, hints: bool = False) -> List[Tuple[str, str]]:
+    """(pattern, hint) of each pattern line. With ``hints`` a line ``# hint: <text>`` gives its text to the first pattern
+    line after it when no blank line stands between them (other comment lines may); every other comment is free text."""
     try:
-        return [x.strip() for x in path.read_text(encoding="utf-8").splitlines() if x.strip() and not x.lstrip().startswith("#")]
+        lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
+    out, hint = [], ""
+    for x in lines:
+        s = x.strip()
+        if not s:
+            hint = ""
+        elif s.startswith("#"):
+            if hints and s.startswith(HINT_MARK):
+                hint = " ".join(s[len(HINT_MARK):].split())[:HINT_MAX]
+        else:
+            out.append((s, hint))
+            hint = ""
+    return out
+
+
+def _file_patterns(path: Path) -> List[str]:
+    return [p for p, _ in _file_entries(path)]
 
 
 def patterns(kind: str) -> List[str]:
@@ -99,6 +126,29 @@ def patterns(kind: str) -> List[str]:
     defaults = DEFAULT_DENY if kind == "deny" else DEFAULT_CONFIRM
     user = _file_patterns(paths.config_dir() / f"confirm-{kind}")
     return user + [p for p in defaults if p not in user]
+
+
+def deny_hints() -> Dict[str, str]:
+    """pattern → hint of the user's ``confirm-deny`` (only the patterns that have one; ``confirm-patterns`` takes none).
+    A user line equal to a built-in pattern gives it the user's hint."""
+    out: Dict[str, str] = {}
+    for p, h in _file_entries(paths.config_dir() / "confirm-deny", hints=True):
+        if h and p not in out:
+            out[p] = h
+    return out
+
+
+def denied_commands(commands: Sequence[str]) -> List[Tuple[int, str, str, str]]:
+    """(1-based index, command, pattern, hint) of each entry of ``commands`` a ``confirm-deny`` pattern matches: a
+    confirmation cannot let such a command through, so it is not asked for (authority spec). Steps are words and are
+    never matched."""
+    pats, hints = patterns("deny"), deny_hints()
+    out = []
+    for i, c in enumerate(commands or [], 1):
+        hit = match(str(c), pats)
+        if hit:
+            out.append((i, str(c), hit, hints.get(hit, "")))
+    return out
 
 
 def match(command: str, pats: Sequence[str]) -> Optional[str]:
@@ -126,6 +176,23 @@ def save(role: str, rec: dict) -> Path:
     os.chmod(tmp, 0o600)
     os.replace(tmp, p)
     return p
+
+
+def save_new(role: str, rec: dict) -> bool:
+    """Write the mark only when the role has none of that id — in one step, so a mark written meanwhile (a tombstone of
+    a withdrawal, a mark the other reader wrote) is never replaced. → written."""
+    d = paths.private_dir(paths.marks_dir() / inbox.valid_name(role))
+    paths.private_dir(paths.marks_dir())
+    tmp = d / f".{rec['id']}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    tmp.write_text(json.dumps(rec, ensure_ascii=False))
+    os.chmod(tmp, 0o600)
+    try:
+        os.link(tmp, d / f"{rec['id']}.json")       # fails when the mark exists: no check-then-write window
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def peek(role: str, cid: str) -> Optional[dict]:
@@ -260,7 +327,30 @@ def ledger_read(role: str) -> Dict[str, List[str]]:
     return d if isinstance(d, dict) else {}
 
 
+def _withdrawn_key(cid: str) -> str:
+    return "\0withdrawn:" + cid
+
+
+def withdrawn(role: str, cid: str) -> bool:
+    """Confirmation ``cid`` of the role was withdrawn (``aimost post --cancel``): its mark says so, or the ledger does —
+    a marks file set back from a copy does not undo a withdrawal."""
+    return bool((peek(role, cid) or {}).get("withdrawn")) or _withdrawn_key(cid) in ledger_read(role)
+
+
+def ledger_update(role: str, change: Callable[[Dict[str, List[str]]], None]) -> None:
+    """Read, change and write the ledger under one lock shared by every writer, so a run written by ``spend`` and a
+    withdrawal written by ``withdraw`` at the same moment both stay."""
+    p = ledger_path(role)
+    paths.private_dir(p.parent)
+    with open(p.with_name("." + p.name + ".lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        d = ledger_read(role)
+        change(d)
+        ledger_write(role, d)
+
+
 def ledger_write(role: str, d: Dict[str, List[str]]) -> None:
+    """Only under ``ledger_update``'s lock."""
     p = ledger_path(role)
     paths.private_dir(p.parent)
     d = dict(list(d.items())[-500:])
@@ -323,6 +413,8 @@ def verify(role: str, mark: dict, cid: str, now: float, budget_s: float = attest
     if rec.get("user_id") not in allowed or not attest.is_card(post, edge, me, "confirm") \
             or rec.get("author") != edge or rec.get("requester") != me:
         return "not attested"
+    if isinstance((post.get("props") or {}).get(CLOSED), dict):
+        return "withdrawn"                  # the card is closed: the confirmation was withdrawn after its ✅
     if now * 1000 - float(rec.get("record_at") or 0) > TTL_S * 1000:
         return "used or older than 15 minutes"
     if rec.get("hash") != attest.text_hash(strip_outcome(post.get("message") or "")):
@@ -376,7 +468,7 @@ def _verify_merge_command(conn: dict, role: str, mark: dict, now: float, posts: 
 def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[str] = None,
           merge: Optional[str] = None) -> Optional[str]:
     """Use confirmation ``cid`` of the role. None — spent now (the command may run); otherwise why not: ``missing``,
-    ``used or older than 15 minutes``, ``not attested`` (the mark has no press record on the chat server that checks, or
+    ``withdrawn`` (``aimost post --cancel`` withdrew it, here or on its card), ``used or older than 15 minutes``, ``not attested`` (the mark has no press record on the chat server that checks, or
     the file's commands are not what the owner saw), ``chat unreachable, retry later``, and with ``command`` also
     ``not covered`` (it is not one of the record's ``commands`` — the record is left as it was) and ``already run`` (it ran
     under this confirmation).
@@ -402,6 +494,8 @@ def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[st
             return "missing"
         if not isinstance(rec, dict):
             return "missing"
+        if rec.get("withdrawn") or _withdrawn_key(cid) in ledger_read(role):
+            return "withdrawn"
         if rec.get("used") is not False or now - float(rec.get("at") or 0) > TTL_S:
             return "used or older than 15 minutes"
         cmd = None if command is None else normalize_command(command)
@@ -418,8 +512,8 @@ def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[st
         why = verify(role, rec, cid, now)
         if why:
             return why
-        ledger[str(rec["record"])] = done + [key]
-        ledger_write(role, ledger)
+        rk = str(rec["record"])
+        ledger_update(role, lambda d: d.__setitem__(rk, [k for k in d.get(rk) or [] if isinstance(k, str)] + [key]))
         if cmd is None:
             merged = [ref_key(x) for x in rec.get("merged") or []] + ([ref_key(merge)] if merge else [])
             rec["merged"] = merged
@@ -434,6 +528,52 @@ def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[st
         f.truncate()
         f.write(json.dumps(rec, ensure_ascii=False))
     return None
+
+
+def withdraw(role: str, cid: str, why: str, now: Optional[float] = None) -> Tuple[str, List[str]]:
+    """Withdraw the session's mark of confirmation ``cid`` (``aimost post --cancel`` after ✅), under the lock ``spend``
+    takes. → (``missing`` | ``spent`` | ``withdrawn``, what has run under it): a spent mark — every listed command or
+    merge has run — is left as it is; otherwise the mark stops passing for what has not run. What has run is read from
+    the mark and from the ledger, so a marks file set back does not hide a run. With no mark yet (a ✅ that a waiting
+    ``aimost confirm`` or the bridge has not written down) a tombstone is written, which no writer of a mark replaces.
+    The withdrawal is also journaled in the ledger, so a marks file restored from a copy does not bring the mark back."""
+    if not ID_RE.match(cid or ""):
+        return "missing", []
+    now = time.time() if now is None else now
+    p = record_path(role, cid)
+    paths.private_dir(paths.marks_dir())
+    paths.private_dir(p.parent)
+    if save_new(role, {"id": cid, "at": now, "used": False, "withdrawn": {"why": why, "at": now}}):
+        _journal_withdrawal(role, cid, why)
+        return "withdrawn", []
+    with open(p, "r+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            rec = json.loads(f.read() or "{}")
+        except ValueError:
+            rec = None
+        if not isinstance(rec, dict):
+            return "missing", []
+        done = set(k for k in ledger_read(role).get(str(rec.get("record")), []) if isinstance(k, str))
+        ran_cmds = {normalize_command(c) for c in rec.get("ran") or [] if isinstance(c, str)}
+        merged = {ref_key(x) for x in rec.get("merged") or []}
+        cmds = [str(c) for c in rec.get("commands") or [] if str(c).strip()]
+        merges = [str(x) for x in rec.get("merges") or []]
+        ran = [c for c in cmds if normalize_command(c) in ran_cmds or normalize_command(c) in done]
+        ran += [x for x in merges if ref_key(x) in merged or MERGE_KEY + ref_key(x) in done]
+        if rec.get("used") is True or (bool(cmds or merges) and len(ran) == len(cmds) + len(merges)):
+            return "spent", ran
+        if not rec.get("withdrawn"):
+            rec["withdrawn"] = {"why": why, "at": now}
+            f.seek(0)
+            f.truncate()
+            f.write(json.dumps(rec, ensure_ascii=False))
+        _journal_withdrawal(role, cid, why)
+        return "withdrawn", ran
+
+
+def _journal_withdrawal(role: str, cid: str, why: str) -> None:
+    ledger_update(role, lambda d: d.setdefault(_withdrawn_key(cid), [why]))
 
 
 # ── the post ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -588,12 +728,29 @@ class ConfirmError(Exception):
         self.press = press      # a "no": who pressed it, from the edge's record (spec: authority)
 
 
+def deny_refusal(hits: Sequence[Tuple[int, str, str, str]]) -> str:
+    """The refusal of ``aimost confirm`` for denied entries of ``commands``: each entry, its pattern and the hint."""
+    out = []
+    for i, c, pat, hint in hits:
+        out.append(f"commands[{i}] «{c}» matches «{pat}» (confirm-deny): it never runs from a chat-started turn, and a "
+                   "confirmation cannot let it through" + (f". Hint: {hint}" if hint else ""))
+    return "nothing posted — " + "; ".join(out)
+
+
 def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str = "",
             to: Sequence[str] = (), timeout: float = TTL_S, log: Callable[[str], None] = lambda m: None,
             pressed: Optional[dict] = None) -> str:
     """Post a confirmation of a described action (``confirm_spec.check`` passed) and wait for an allowed press. Returns
-    the confirmation id on ✅; raises ConfirmError with code 1 on ❌, 2 on timeout or ``to`` outside the allowed list (no
-    post), 3 when the role may not post, 4 when a merge request in ``merges`` is already merged or closed (no post)."""
+    the confirmation id on ✅; raises ConfirmError with code 1 on ❌, 2 on timeout, on a card closed meanwhile or ``to``
+    outside the allowed list (no post), 3 when the role may not post, 4 when a merge request in ``merges`` is already
+    merged or closed or an entry of ``commands`` matches ``confirm-deny`` (no post).
+
+    The session's record of the confirmation (``pending/<id>.json``) is written when the card is posted and settled with
+    the outcome. A wait that reaches the end of the confirmation's life (15 minutes from the post — the default wait)
+    closes the card as expired; a shorter one leaves it open, and the bridge closes it at the end of the life."""
+    hits = denied_commands(spec.get("commands") or [])
+    if hits:
+        raise ConfirmError(deny_refusal(hits), 4)
     action, details = spec["do"], "; ".join(spec["steps"])
     conns = connections.connections()
     conn = conns.get(via) if via else connections.own_connection(role)
@@ -644,9 +801,9 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
         raise ConfirmError(str(e), 3)
     pid, msg = card["id"], card.get("message") or ""
     link = conn.get("URL", "").rstrip("/") + "/" + conn.get("TEAM", "") + "/pl/" + pid
-    log(f"waiting for ✅ (id {cid}, post {pid}) {link} — hand the link to whoever presses")
     every = float(os.environ.get("AIMOST_CONFIRM_EVERY_S", "3"))
-    deadline = time.time() + timeout
+    posted = time.time()
+    deadline = posted + timeout
     buttons = [[a["id"], a["name"]] for att in (card.get("props") or {}).get("attachments") or []
                for a in att.get("actions") or [] if a.get("id") in ("yes", "no")]
     seen = (attest.text_hash(without_rule(msg)), listed_commands(spec.get("commands") or []),
@@ -654,46 +811,111 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
     want = {"id": cid, "role": role, "owners": sorted(ids[n] for n in connections.owners(conn, role) if n in ids), "action": action, "details": details, "mrs": spec.get("mrs") or [],
             "merges": spec.get("merges") or [], "commands": spec.get("commands") or [], "post": pid,
             "via": conn["NAME"], "allowed": sorted(allowed), "edge": edge, "me": me, "seen": list(seen),
-            "posted": time.time()}
-    while time.time() < deadline:
-        for done in attest.presses(api, edge, pid):
-            verdict = judge(want, done)
-            if verdict is None:
-                continue
-            if verdict == "no":
-                raise ConfirmError("❌ declined", 1, {"id": cid, "answer": "no", "by": done.get("by"),
-                                                     "user_id": done.get("user_id")})
-            if verdict == "changed":
-                raise ConfirmError("the post was not what this confirmation sent when it was pressed — not counted", 2)
-            save(role, mark_of(want, done))
-            if pressed is not None:
-                pressed.update({"id": cid, "answer": "yes", "by": done.get("by"), "user_id": done.get("user_id"),
-                                "record": done["record"]})
-            return cid
-        time.sleep(every)
-    # the card stays open for the life of a confirmation: a later press reaches the session as an event, and the
-    # bridge writes the mark from the edge's record (authority spec)
+            "posted": posted, "wait_end": deadline}
+    # the record from the post on: ``aimost post --cancel <id>`` finds the card through it, and the bridge reads a press
+    # on it once the wait has ended
     save_pending(role, want)
-    # a press between the last read and the pending file: the bridge found no file for it, so read once more here
-    for done in attest.presses(api, edge, pid):
-        verdict = judge(want, done)
-        if verdict is None:
-            continue
-        (_pending_dir(role) / f"{cid}.json").unlink(missing_ok=True)
+    log(f"waiting for ✅ (id {cid}, post {pid}) {link} — hand the link to whoever presses")
+
+    def settled(got: Tuple[str, dict]) -> str:
+        """What a press or a close seen on the card means for this command: the id on ✅, else ConfirmError."""
+        verdict, done = got
+        if verdict == "closed":
+            settle(role, cid, {"closed": done.get("outcome"), "why": done.get("why") or "", "at": time.time()})
+            raise ConfirmError(closed_text(done), 2)
         if verdict == "no":
+            settle(role, cid, press_outcome(done, "no"))
             raise ConfirmError("❌ declined", 1, {"id": cid, "answer": "no", "by": done.get("by"),
                                                  "user_id": done.get("user_id")})
         if verdict == "changed":
+            settle(role, cid, {"changed": True, "at": time.time()})
             raise ConfirmError("the post was not what this confirmation sent when it was pressed — not counted", 2)
-        if peek(role, cid) is None:
-            save(role, mark_of(want, done))
+        # the mark only where none is: a tombstone of a withdrawal written meanwhile stays
+        if withdrawn(role, cid) or (not save_new(role, mark_of(want, done)) and withdrawn(role, cid)):
+            raise ConfirmError("⏹ withdrawn — the confirmation was withdrawn after its ✅ (aimost post --cancel); ask "
+                               "again if the action is needed", 2)
+        settle(role, cid, press_outcome(done, "yes"))
         if pressed is not None:
             pressed.update({"id": cid, "answer": "yes", "by": done.get("by"), "user_id": done.get("user_id"),
                             "record": done["record"]})
         return cid
-    raise ConfirmError("⌛ not pressed within the wait — the card stays open for 15 minutes from its post; a press on "
-                       "it comes into the inbox as an event, and after ✅ the command with "
-                       f"AIMOST_CONFIRM={cid} passes", 2)
+
+    while time.time() < deadline:
+        got = look(api, want)
+        if got:
+            return settled(got)
+        time.sleep(every)
+    # a press between the last read and the end of the wait: the bridge reads none until the wait has ended
+    got = look(api, want)
+    if got:
+        return settled(got)
+    if timeout < TTL_S:
+        # the card stays open for the life of a confirmation: a later press reaches the session as an event, and the
+        # bridge writes the mark from the edge's record (authority spec); at the end of the life the bridge closes it
+        raise ConfirmError("⌛ not pressed within the wait — the card stays open for 15 minutes from its post; a press on "
+                           "it comes into the inbox as an event, and after ✅ the command with "
+                           f"AIMOST_CONFIRM={cid} passes; at the end of the 15 minutes the bridge closes the card", 2)
+    try:
+        cardreq.change(api, conn, card, {"kind": "close", "outcome": "expired", "why": ""}, props={"agent": role})
+    except cardreq.EdgeDown:
+        raise ConfirmError("⌛ not pressed within the life of the confirmation (15 minutes) — the edge did not answer the "
+                           "close, so the bridge closes the card later; ask again if the action is still needed", 2)
+    got = look(api, want)                    # a press just before the close: the edge kept the card as pressed
+    if got and got[0] != "closed":
+        return settled(got)
+    settle(role, cid, {"closed": "expired", "why": "", "at": time.time()})
+    raise ConfirmError("⌛ expired without an answer — the card is closed; ask again if the action is still needed", 2)
+
+
+def look(call: Callable[..., object], want: dict) -> Optional[Tuple[str, dict]]:
+    """What the card of ``want`` shows now, read from its thread: (``yes`` | ``no`` | ``changed``, the edge's record) for
+    the first press that counts, (``closed``, the card's ``aimost_closed``) for a card the edge closed, None — nothing
+    yet. A failed read raises."""
+    pid = want["post"]
+    posts = attest.thread_of(call, pid)
+    card = next((x for x in posts if x.get("id") == pid), None)
+    mark = card_closed(card, want["edge"]) if card else None
+    if mark:                            # a closed card — also a ✅ withdrawn since — counts for nothing any more
+        return "closed", mark
+    for done in attest.records(posts, want["edge"], pid):
+        verdict = judge(want, done)
+        if verdict is not None:
+            return verdict, done
+    return None
+
+
+def card_closed(post: dict, edge: str) -> Optional[dict]:
+    """The edge's ``aimost_closed`` of a confirmation card it wrote, else None."""
+    if not attest.card_of(post, edge):
+        return None
+    m = (post.get("props") or {}).get(CLOSED)
+    return m if isinstance(m, dict) else None
+
+
+def closed_text(mark: dict) -> str:
+    """The outcome line of a closed confirmation: ⌛ expired, ⏹ cancelled or ⏹ withdrawn, with the reason."""
+    o, why = mark.get("outcome") or mark.get("closed"), mark.get("why") or ""
+    if o == "expired":
+        return "⌛ expired without an answer"
+    if o == "withdrawn":
+        return f"⏹ withdrawn: {why}"
+    if o == "gone":
+        return "the card is gone"
+    return f"⏹ cancelled: {why}"
+
+
+def outcome_text(out: dict) -> str:
+    """The outcome a record holds, in the words the card shows."""
+    if out.get("closed"):
+        return closed_text(out)
+    if out.get("changed"):
+        return "the card was not what the confirmation sent when it was pressed — not counted"
+    return f"{DONE.get(out.get('answer'), DONE['no'])} by @{out.get('by') or '?'}"
+
+
+def press_outcome(done: dict, answer: str) -> dict:
+    return {"answer": answer, "by": done.get("by"), "user_id": done.get("user_id"), "record": done.get("record"),
+            "at": time.time()}
 
 
 def judge(want: dict, done: dict) -> Optional[str]:
@@ -721,66 +943,184 @@ def mark_of(want: dict, done: dict) -> dict:
             "via": want["via"]}
 
 
+# ── the session's record of a confirmation ───────────────────────────────────────────────────────────────────────────
 def _pending_dir(role: str) -> Path:
     return paths.marks_dir() / inbox.valid_name(role) / "pending"
 
 
-def save_pending(role: str, want: dict) -> None:
-    """What a confirmation waits for after ``aimost confirm`` stopped waiting, for the bridge to read a later press."""
+def _lock(role: str):
+    """An exclusive lock on the role's records: a settle reads and writes under it, so one outcome wins."""
+    f = open(paths.private_dir(_pending_dir(role)) / ".lock", "a")
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
+def _write_record(role: str, rec: dict) -> None:
     d = paths.private_dir(_pending_dir(role))
-    for old in d.glob("*.json"):           # a confirmation nobody pressed in its life: nothing more to wait for
-        try:
-            if time.time() - old.stat().st_mtime > PENDING_KEEP_S:
-                old.unlink()
-        except OSError:
-            pass
-    tmp = d / f".{want['id']}.tmp"
-    tmp.write_text(json.dumps(want, ensure_ascii=False))
+    tmp = d / f".{rec['id']}.tmp"
+    tmp.write_text(json.dumps(rec, ensure_ascii=False))
     os.chmod(tmp, 0o600)
-    os.replace(tmp, d / f"{want['id']}.json")
+    os.replace(tmp, d / f"{rec['id']}.json")
+
+
+def _age(f: Path, rec: Optional[dict] = None) -> float:
+    try:
+        at = float((rec or {}).get("posted") or 0) or f.stat().st_mtime
+    except (OSError, TypeError, ValueError):
+        return 0.0
+    return time.time() - at
+
+
+def save_pending(role: str, want: dict) -> None:
+    """The session's record of a confirmation, written when its card is posted (authority spec): the card's post, the
+    connection, the time of the post, the end of the wait, and later the outcome. Records older than a week go."""
+    d = paths.private_dir(_pending_dir(role))
+    for old in d.glob("*.json"):
+        try:
+            rec = json.loads(old.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            rec = None
+        if _age(old, rec if isinstance(rec, dict) else None) > PENDING_KEEP_S:
+            old.unlink(missing_ok=True)
+    _write_record(role, want)
+
+
+def pending_record(role: str, cid: str) -> Optional[dict]:
+    """The session's record of confirmation ``cid`` (None — none such)."""
+    if not ID_RE.match(cid or ""):
+        return None
+    try:
+        rec = json.loads((_pending_dir(role) / f"{cid}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def settle(role: str, cid: str, outcome: dict, force: bool = False) -> bool:
+    """Write the outcome into the record (a press told, or the close of the card). Without ``force`` only a record that
+    has none: whoever saw the press first settles it, and the others leave it. → written."""
+    with _lock(role):
+        rec = pending_record(role, cid)
+        if rec is None or (rec.get("outcome") and not force):
+            return False
+        rec["outcome"] = outcome
+        _write_record(role, rec)
+        return True
+
+
+def _records(role: str) -> List[dict]:
+    try:
+        files = sorted(_pending_dir(role).glob("*.json"))
+    except OSError:
+        return []
+    out = []
+    for f in files:
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and all(k in rec for k in ("id", "post", "edge", "allowed", "seen", "action")):
+            out.append(rec)
+    return out
+
+
+def _waited(want: dict, now: float) -> bool:
+    """The wait of ``aimost confirm`` has ended (a record of an older release has no end of the wait: it has)."""
+    try:
+        return now >= float(want.get("wait_end") or 0)
+    except (TypeError, ValueError):
+        return True
+
+
+def _tell(conn: dict, role: str, call: Callable[..., object], want: dict, put: Callable[..., None]) -> Optional[str]:
+    """Tell the session a press on the card of ``want`` (one ``answer`` event) and settle the record; on ✅ within the
+    life of the confirmation the session's mark too, unless the session already has one. → the id when a press counted
+    (or was found not to count), else None."""
+    got = look(call, want)
+    if not got:
+        return None
+    verdict, done = got
+    cid, pid = want["id"], want["post"]
+    if verdict == "closed":
+        settle(role, cid, {"closed": done.get("outcome"), "why": done.get("why") or "", "at": time.time()})
+        return cid
+    if verdict == "changed":
+        settle(role, cid, {"changed": True, "at": time.time()})    # a press that does not count puts no event
+        return cid
+    by = done.get("by") or "?"
+    what = f"confirmation {cid} «{want['action']}»"
+    if verdict == "no":
+        text = f"{what}: ❌ declined by @{by} — do not run it"
+    elif withdrawn(role, cid):
+        settle(role, cid, {"closed": "withdrawn", "why": "", "at": time.time()})
+        return cid                       # the session withdrew it itself: no mark, no event
+    elif time.time() - float(want.get("posted") or 0) > TTL_S:
+        text = f"{what}: ✅ by @{by}, but later than 15 minutes after the card — too old; ask again"
+    else:
+        # a mark the session already has (spent, or the tombstone of a withdrawal) stays as it is
+        if not save_new(role, mark_of(want, done)) and withdrawn(role, cid):
+            settle(role, cid, {"closed": "withdrawn", "why": "", "at": time.time()})
+            return cid
+        text = f"{what}: ✅ confirmed by @{by} — repeat the command with AIMOST_CONFIRM={cid}"
+    owner_ids = set(want.get("owners") or [])
+    put(role, text, sender=by, kind="answer", via=want["via"], thread=pid, post=pid,
+        role="owner" if not owner_ids or done.get("user_id") in owner_ids else "person")
+    settle(role, cid, press_outcome(done, verdict))
+    return cid
 
 
 def late_presses(conn: dict, role: str, call: Callable[..., object], post_id: str,
                  put: Callable[..., None]) -> List[str]:
     """The bridge's reader of a press on a confirmation card nobody waits for any more (authority spec): one ``answer``
-    event per pending confirmation of that card, and on ✅ within the life of a confirmation the session's mark, written
-    from the edge's record unless the session already has one. → the ids handled."""
-    d = _pending_dir(role)
-    try:
-        files = sorted(d.glob("*.json"))
-    except OSError:
-        return []
-    handled = []
-    for f in files:
-        try:
-            want = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+    event per record of that card with no outcome whose wait has ended, and on ✅ within the life of a confirmation the
+    session's mark, written from the edge's record unless the session already has one. → the ids handled."""
+    now, handled = time.time(), []
+    for want in _records(role):
+        if want.get("post") != post_id or want.get("via") != conn.get("NAME") or want.get("outcome") \
+                or not _waited(want, now):
             continue
-        if not isinstance(want, dict) or want.get("post") != post_id or want.get("via") != conn.get("NAME") \
-                or not all(k in want for k in ("id", "edge", "allowed", "seen", "action")):
-            continue
-        for done in attest.presses(call, want["edge"], post_id):
-            verdict = judge(want, done)
-            if verdict is None:
-                continue
-            cid, by = want["id"], done.get("by") or "?"
-            what = f"confirmation {cid} «{want['action']}»"
-            if verdict == "no":
-                text = f"{what}: ❌ declined by @{by} — do not run it"
-            elif verdict == "changed":
-                f.unlink(missing_ok=True)      # a press that does not count puts no event (authority spec)
-                handled.append(cid)
-                break
-            elif time.time() - float(want.get("posted") or 0) > TTL_S:
-                text = f"{what}: ✅ by @{by}, but later than 15 minutes after the card — too old; ask again"
-            else:
-                if peek(role, cid) is None:    # a mark the session already has (and maybe spent) stays as it is
-                    save(role, mark_of(want, done))
-                text = f"{what}: ✅ confirmed by @{by} — repeat the command with AIMOST_CONFIRM={cid}"
-            owner_ids = set(want.get("owners") or [])
-            put(role, text, sender=by, kind="answer", via=want["via"], thread=post_id, post=post_id,
-                role="owner" if not owner_ids or done.get("user_id") in owner_ids else "person")
-            f.unlink(missing_ok=True)
+        cid = _tell(conn, role, call, want, put)
+        if cid:
             handled.append(cid)
-            break
     return handled
+
+
+def expire_pending(conn: dict, role: str, call: Callable[..., object], put: Callable[..., None],
+                   now: Optional[float] = None) -> List[str]:
+    """The bridge's pass over the role's confirmations of this connection past their life (15 minutes from the post)
+    with no outcome, within the record's week (authority spec): a press on the card is read first and told as before;
+    otherwise the card is closed as expired and the close written into the record. With the edge not answering the
+    record keeps no outcome, and the next pass tries again. → the ids settled."""
+    now = time.time() if now is None else now
+    out = []
+    for want in _records(role):
+        posted = float(want.get("posted") or 0)
+        if want.get("via") != conn.get("NAME") or want.get("outcome") or now < posted + TTL_S \
+                or now - posted > PENDING_KEEP_S:
+            continue
+        cid = want["id"]
+        try:
+            if _tell(conn, role, call, want, put):
+                out.append(cid)
+                continue
+            card = call("GET", f"/posts/{want['post']}") or {}
+        except urllib.error.HTTPError as e:
+            if e.code == 404:               # gone; a 403 may pass (a channel the bot left and rejoins): tried again
+                settle(role, cid, {"closed": "gone", "why": "", "at": time.time()})
+                out.append(cid)
+            continue
+        if card.get("delete_at"):
+            settle(role, cid, {"closed": "gone", "why": "", "at": time.time()})
+            out.append(cid)
+            continue
+        try:
+            cardreq.change(call, conn, card, {"kind": "close", "outcome": "expired", "why": ""}, props={"agent": role})
+        except cardreq.EdgeDown:
+            continue                         # the next pass tries again
+        got = look(call, want)
+        if got and got[0] != "closed":      # pressed just before the close: told as a press
+            _tell(conn, role, call, want, put)
+        else:
+            settle(role, cid, {"closed": "expired", "why": "", "at": time.time()})
+        out.append(cid)
+    return out

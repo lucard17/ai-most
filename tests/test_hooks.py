@@ -534,6 +534,30 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertTrue(self.denied(r))
         self.assertIn("never allowed from chat", r.stdout, "deny holds even with a confirmation")
 
+    def test_the_deny_refusal_names_the_hint(self):
+        """(authority, "A confirmation is not asked for a command that never runs") the guard's refusal of a denied
+        command names the pattern's hint; a free comment gives none."""
+        self.owner_message()
+        cfg = paths.config_dir() / "confirm-deny"
+        cfg.write_text("# hint: write a migration and ask the owner to run it\n\\bpsql\\b.*\\bdelete\\b\n"
+                       "# no writes from chat\n\\bmysql\\b\n")
+        r = self.guard('psql -c "delete from jobs"')
+        self.assertTrue(self.denied(r))
+        self.assertIn("Hint: write a migration and ask the owner to run it", r.stdout)
+        r = self.guard("mysql -e 'select 1'")
+        self.assertTrue(self.denied(r))
+        self.assertIn("never allowed from chat", r.stdout)
+        self.assertNotIn("Hint:", r.stdout, "a free comment is no hint: the refusal is the one it was")
+
+    def test_a_withdrawn_confirmation_does_not_pass(self):
+        """(authority, "A session closes its confirmation card") after ``--cancel`` the mark stops passing."""
+        self.owner_message()
+        self.confirmed("a1b2c3d4", commands=[self.DEPLOY])
+        self.assertEqual(confirm.withdraw(self.ROLE, "a1b2c3d4", "moot")[0], "withdrawn")
+        r = self.guard(f"AIMOST_CONFIRM=a1b2c3d4 {self.DEPLOY}")
+        self.assertTrue(self.denied(r))
+        self.assertIn("was withdrawn", r.stdout)
+
     def test_confirmation_once_fresh_own(self):
         self.owner_message()
         self.confirmed("a1b2c3d4", commands=[self.DEPLOY])

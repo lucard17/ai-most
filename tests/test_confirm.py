@@ -46,6 +46,85 @@ class Patterns(IsolatedTest):
         self.assertIsNone(confirm.match("psql -h db -c 'SELECT 1'", deny))
 
 
+class Deny(ChatWorld, IsolatedTest):
+    """(authority, "A confirmation is not asked for a command that never runs") an entry of ``commands`` that
+    ``confirm-deny`` matches is refused before anything is posted, with the pattern's hint."""
+
+    DENY = "# hint: write a migration and ask the owner to run it\n\\bpsql\\b.*\\bdelete\\b\n"
+
+    def setUp(self):
+        super().setUp()
+        self.chat_world("deployer", env="EDGE_ACCOUNT=edge\nEDGE_PUBLIC=edge:1\n")
+        self.calls = []
+        self.api_hook = lambda method, path: self.calls.append((method, path))
+
+    def deny_file(self, text):
+        (paths.config_dir() / "confirm-deny").write_text(text)
+
+    def run_cli(self, spec):
+        import contextlib
+        import io
+        f = self.tmp / "action.json"
+        f.write_text(json.dumps(spec))
+        os.environ["AIMOST_ROLE"] = "deployer"
+        self.addCleanup(os.environ.pop, "AIMOST_ROLE", None)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = cli_confirm.main(["--via", "t", "--timeout", "1", "--spec", str(f)])
+        return code, err.getvalue()
+
+    def test_a_denied_command_is_refused_before_the_post(self):
+        self.deny_file(self.DENY)
+        code, err = self.run_cli(dict(SPEC, commands=["deploy.sh prod", 'psql -c "delete from jobs"']))
+        self.assertEqual(code, 4, err)
+        self.assertIn("commands[2]", err)
+        self.assertIn(r"\bpsql\b.*\bdelete\b", err)
+        self.assertIn("Hint: write a migration and ask the owner to run it", err)
+        self.assertNotIn("commands[1]", err)
+        self.assertEqual(self.calls, [], "no call to the chat server")
+        self.assertEqual(self.cards() + self.requests(), [])
+
+    def test_a_built_in_pattern_is_refused_too(self):
+        code, err = self.run_cli(dict(SPEC, commands=["psql -h db -c 'DROP TABLE t'"]))
+        self.assertEqual(code, 4, err)
+        self.assertIn("commands[1]", err)
+        self.assertNotIn("Hint:", err)
+
+    def test_a_free_comment_is_not_a_hint(self):
+        self.deny_file("# no writes from chat\n\\bpsql\\b.*\\bdelete\\b\n")
+        self.assertEqual(confirm.deny_hints(), {})
+        code, err = self.run_cli(dict(SPEC, commands=["psql -c 'delete from t'"]))
+        self.assertEqual(code, 4)
+        self.assertNotIn("Hint:", err)
+
+    def test_a_blank_line_drops_the_hint_and_other_comments_may_stand_between(self):
+        self.deny_file("# hint: lost\n\n\\bone\\b\n# hint: kept\n# a free note\n\\btwo\\b\n\\bthree\\b\n")
+        self.assertEqual(confirm.deny_hints(), {r"\btwo\b": "kept"})
+        self.deny_file("# hint: " + "x" * 400 + "\n\\bfour\\b\n")
+        self.assertEqual(len(confirm.deny_hints()[r"\bfour\b"]), confirm.HINT_MAX, "one line, at most 300 characters")
+
+    def test_a_user_line_equal_to_a_built_in_gives_it_the_hint(self):
+        self.deny_file(f"# hint: ask the owner\n{confirm.DEFAULT_DENY[0]}\n")
+        (hit,) = confirm.denied_commands(["psql -c 'drop table t'"])
+        self.assertEqual(hit[2:], (confirm.DEFAULT_DENY[0], "ask the owner"))
+
+    def test_confirm_patterns_take_no_hints(self):
+        (paths.config_dir() / "confirm-patterns").write_text("# hint: no\n\\bmy-deploy\\b\n")
+        self.assertEqual(confirm.deny_hints(), {})
+        self.assertIn(r"\bmy-deploy\b", confirm.patterns("patterns"))
+
+    def test_steps_are_not_matched(self):
+        self.deny_file(self.DENY + "\\bdelete\\b\n")
+        self.assertEqual(confirm.denied_commands([]), [])
+        spec = dict(SPEC, steps=["delete the old rows of the report table"], commands=["ansible-playbook deploy.yml"])
+        self.assertEqual(confirm.denied_commands(spec["commands"]), [])
+        self.start_edge()
+        with self.assertRaises(confirm.ConfirmError) as e:
+            confirm.request("deployer", spec, via="t", timeout=0.1)
+        self.assertEqual(e.exception.code, 2, "posted and not pressed")
+        self.assertEqual(len(self.cards()), 1, "the card is posted")
+
+
 class Records(ChatWorld, IsolatedTest):
     def setUp(self):
         super().setUp()
@@ -117,6 +196,24 @@ class SpendChecksTheServer(ChatWorld, IsolatedTest):
         self.assertEqual(self.spend(command="x"), "not attested")
         self.confirmed("b1b2c3d4", commands=["x"], answer="no")
         self.assertEqual(self.spend("b1b2c3d4", "x"), "not attested")
+
+    def test_a_closed_card_is_not_attested(self):
+        """(authority, "A session closes its confirmation card") a copy of the mark from before the withdrawal does not
+        pass: the server's card carries ``aimost_closed``."""
+        c = self.confirmed("a1b2c3d4", commands=["x"])
+        self.chat.posts[c["post"]]["props"]["aimost_closed"] = {"outcome": "withdrawn", "why": "moot", "by": "ann-deployer",
+                                                                "at": 1}
+        self.assertEqual(self.spend(command="x"), "withdrawn")
+        self.assertFalse(confirm.peek("deployer", "a1b2c3d4")["used"])
+
+    def test_a_withdrawn_mark_is_not_spent(self):
+        self.confirmed("a1b2c3d4", commands=["x", "y"])
+        self.assertIsNone(self.spend(command="x"))
+        self.assertEqual(confirm.withdraw("deployer", "a1b2c3d4", "moot"), ("withdrawn", ["x"]))
+        self.assertEqual(self.spend(command="y"), "withdrawn")
+        self.assertEqual(confirm.withdraw("deployer", "ffffffff", "moot"), ("withdrawn", []), "no mark: a tombstone")
+        self.assertEqual(confirm.spend("deployer", "ffffffff", command="x"), "withdrawn")
+        self.assertEqual(confirm.withdraw("deployer", "../x", "moot"), ("missing", []))
 
     def test_an_old_record(self):
         self.confirmed("a1b2c3d4", commands=["x"], at=int((time.time() - 1000) * 1000))
@@ -635,7 +732,7 @@ class EdgeCard(ChatWorld, IsolatedTest):
         with mock.patch.object(confirm, "save_pending", press_meanwhile):
             cid = confirm.request("deployer", SPEC, via="t", timeout=0)
         self.assertIsNotNone(confirm.peek("deployer", cid))
-        self.assertEqual(list((paths.marks_dir() / "deployer" / "pending").glob("*.json")), [])
+        self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["answer"], "yes", "settled, not removed")
 
     def test_a_press_on_a_changed_card_puts_no_event(self):
         card, cid = self.late()
@@ -646,6 +743,49 @@ class EdgeCard(ChatWorld, IsolatedTest):
         self.press_button(card, "✅ Confirm", self.ann)
         self.assertEqual(self.read_late(card), [])
         self.assertIsNone(confirm.peek("deployer", cid))
+        self.assertTrue(confirm.pending_record("deployer", cid)["outcome"]["changed"])
+        self.assertEqual(self.read_late(card), [], "settled: not read again")
+
+    # ── the end of the life (authority, "A confirmation card closes at the end of its life") ──
+    def test_the_end_of_the_life_closes_the_card(self):
+        with mock.patch.object(confirm, "TTL_S", 0.3):
+            with self.assertRaises(confirm.ConfirmError) as e:
+                confirm.request("deployer", SPEC, via="t", timeout=0.3)
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("expired without an answer", str(e.exception))
+        (card,) = self.cards()
+        self.assertTrue(card["message"].endswith("⌛ expired without an answer"), card["message"])
+        self.assertEqual(self.buttons(card), {})
+        self.assertEqual(card["props"]["aimost_closed"]["outcome"], "expired")
+        (f,) = (paths.marks_dir() / "deployer" / "pending").glob("*.json")
+        self.assertEqual(json.loads(f.read_text())["outcome"]["closed"], "expired")
+
+    def test_an_unanswered_close_is_left_to_the_bridge(self):
+        real = confirm.save_pending
+
+        def edge_goes_down(role, want):
+            real(role, want)
+            self.edge_down()                    # the card is posted; the close at the end of the life finds no edge
+        with mock.patch.object(confirm, "TTL_S", 0.3), mock.patch.object(confirm, "save_pending", edge_goes_down):
+            with self.assertRaises(confirm.ConfirmError) as e:
+                confirm.request("deployer", SPEC, via="t", timeout=0.3)
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("the bridge closes the card later", str(e.exception))
+        (card,) = self.cards()
+        self.assertEqual(sorted(self.buttons(card)), ["✅ Confirm", "❌ Cancel"])
+        (f,) = (paths.marks_dir() / "deployer" / "pending").glob("*.json")
+        self.assertNotIn("outcome", json.loads(f.read_text()))
+
+    def test_a_closed_card_ends_the_wait(self):
+        from aimost import post
+        t, out = self.run_request(timeout=20)
+        card = self.wait_card()
+        post.Poster("deployer", via="t", warn=lambda m: None).cancel(card["id"], "moot")
+        t.join(20)
+        self.assertEqual(out.get("code"), 2, out)
+        self.assertIn("⏹ cancelled: moot", out.get("why", ""))
+        (f,) = (paths.marks_dir() / "deployer" / "pending").glob("*.json")
+        self.assertEqual(json.loads(f.read_text())["outcome"]["closed"], "cancelled")
 
     def test_a_decline_puts_one_event(self):
         card, cid = self.late()
@@ -679,6 +819,76 @@ class EdgeCard(ChatWorld, IsolatedTest):
         inbox.Inbox("deployer").put(f"confirmation {cid}: ✅ confirmed by @ann — repeat the command with "
                                     f"AIMOST_CONFIRM={cid}", kind="answer", via="t", role="owner", sender="ann")
         self.assertEqual(confirm.spend("deployer", cid, command=SPEC["commands"][0]), "missing")
+
+
+class Record(ChatWorld, IsolatedTest):
+    """(authority, "A session keeps a record of each confirmation") the record is written at the post and settled with
+    the outcome; the bridge reads only a record with no outcome whose wait has ended."""
+
+    def setUp(self):
+        super().setUp()
+        self.chat_world("deployer", env="EDGE_ACCOUNT=edge\nEDGE_PUBLIC=edge:1\n")
+        os.environ["AIMOST_CONFIRM_EVERY_S"] = "0.05"
+        self.addCleanup(os.environ.pop, "AIMOST_CONFIRM_EVERY_S", None)
+        self.start_edge()
+
+    run_request, wait_card, late, read_late = EdgeCard.run_request, EdgeCard.wait_card, EdgeCard.late, EdgeCard.read_late
+
+    def records(self):
+        return [json.loads(f.read_text()) for f in (paths.marks_dir() / "deployer" / "pending").glob("*.json")]
+
+    def test_the_record_is_written_at_the_post(self):
+        t, out = self.run_request(timeout=20)
+        card = self.wait_card()
+        (rec,) = self.records()
+        self.assertEqual((rec["post"], rec["via"]), (card["id"], "t"))
+        self.assertAlmostEqual(rec["wait_end"] - rec["posted"], 20, places=3)
+        self.assertNotIn("outcome", rec)
+        self.assertEqual(self.read_late(card), [], "the wait runs: the bridge leaves it to the command")
+        self.press_button(card, "❌ Cancel", self.ann)
+        t.join(20)
+        self.assertEqual(out.get("code"), 1, out)
+        (rec,) = self.records()
+        self.assertEqual((rec["outcome"]["answer"], rec["outcome"]["by"]), ("no", "ann"))
+
+    def test_a_told_press_settles_the_record(self):
+        card, cid = self.late()
+        self.press_button(card, "❌ Cancel", self.ann)
+        (ev,) = self.read_late(card)
+        self.assertIn("❌ declined by @ann", ev[1])
+        rec = confirm.pending_record("deployer", cid)
+        self.assertEqual((rec["outcome"]["answer"], rec["outcome"]["by"]), ("no", "ann"), "kept with the outcome")
+        self.assertEqual(confirm.outcome_text(rec["outcome"]), "❌ declined by @ann")
+
+    def test_a_settled_record_is_not_read_again(self):
+        card, cid = self.late()
+        self.press_button(card, "✅ Confirm", self.ann)
+        self.assertEqual(len(self.read_late(card)), 1)
+        self.assertEqual(self.read_late(card), [], "a second pass puts no second event")
+        self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["answer"], "yes")
+
+    def test_an_older_record_reads_as_its_wait_ended(self):
+        card, cid = self.late()
+        f = paths.marks_dir() / "deployer" / "pending" / f"{cid}.json"
+        rec = json.loads(f.read_text())
+        rec["wait_end"] = time.time() + 3600
+        f.write_text(json.dumps(rec))
+        self.press_button(card, "✅ Confirm", self.ann)
+        self.assertEqual(self.read_late(card), [], "a wait not ended: not the bridge's")
+        del rec["wait_end"]                       # a record an older release wrote
+        f.write_text(json.dumps(rec))
+        self.assertEqual(len(self.read_late(card)), 1)
+
+    def test_records_older_than_a_week_go(self):
+        card, cid = self.late()
+        f = paths.marks_dir() / "deployer" / "pending" / f"{cid}.json"
+        rec = json.loads(f.read_text())
+        rec["posted"] -= confirm.PENDING_KEEP_S + 60
+        f.write_text(json.dumps(rec))
+        self.late_two = self.cards()
+        with self.assertRaises(confirm.ConfirmError):
+            confirm.request("deployer", SPEC, via="t", timeout=0.1)
+        self.assertIsNone(confirm.pending_record("deployer", cid))
 
 
 class Json(ChatWorld, IsolatedTest):

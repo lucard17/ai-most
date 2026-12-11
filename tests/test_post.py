@@ -539,3 +539,344 @@ class EdgeAsks(ChatWorld, IsolatedTest):
         self.assertEqual([p for p in self.chat.posts.values() if p["user_id"] == self.bot], [],
                          "no question in the thread, neither as a card nor as text")
         self.assertEqual(askstore.asks("deployer"), {})
+
+
+class CancelConfirm(ChatWorld, IsolatedTest):
+    """(authority, "A session closes its confirmation card") ``aimost post --cancel <confirmation id|post id>`` closes the
+    role's own confirmation card, and after ✅ withdraws the confirmation; offline, on the in-memory chat with a real
+    ``Edge`` behind ``/commands/execute``."""
+
+    SPEC = {"do": "deploy api", "why": "the owner asked", "steps": ["the new image starts"], "keeps": "the database",
+            "rollback": "redeploy", "commands": ["deploy.sh prod"]}
+
+    def setUp(self):
+        super().setUp()
+        self.chat_world("deployer", env="EDGE_ACCOUNT=edge\nEDGE_PUBLIC=edge:1\n")
+        os.environ["AIMOST_CONFIRM_EVERY_S"] = "0.05"
+        self.addCleanup(os.environ.pop, "AIMOST_CONFIRM_EVERY_S", None)
+        self.start_edge()
+
+    def poster(self, role="deployer"):
+        return post.Poster(role, via="t", warn=lambda m: None)
+
+    def waited(self, role="deployer", **spec):
+        """A confirmation whose wait ended unpressed: (its card, its id)."""
+        from aimost import confirm
+        with self.assertRaises(confirm.ConfirmError):
+            confirm.request(role, dict(self.SPEC, **spec), via="t", timeout=0.2)
+        card = self.cards()[-1]
+        return card, card["props"]["aimost_card"]["id"]
+
+    def pressed(self, **spec):
+        """A confirmation the owner pressed ✅ while ``aimost confirm`` waited: (its card, its id)."""
+        import threading
+        from aimost import confirm
+        out = {}
+        t = threading.Thread(target=lambda: out.update(id=confirm.request("deployer", dict(self.SPEC, **spec), via="t",
+                                                                           timeout=20)))
+        t.start()
+        for _ in range(500):
+            if self.cards() and (paths.marks_dir() / "deployer" / "pending").exists() \
+                    and list((paths.marks_dir() / "deployer" / "pending").glob("*.json")):
+                break
+            import time
+            time.sleep(0.02)
+        card = self.cards()[-1]
+        self.press_button(card, "✅ Confirm", self.ann)
+        t.join(20)
+        return self.chat.posts[card["id"]], out["id"]
+
+    def guard_spend(self, cid, cmd):
+        from aimost import confirm
+        return confirm.spend("deployer", cid, command=cmd)
+
+    def test_a_confirmation_id_closes_the_card(self):
+        from aimost import confirm
+        card, cid = self.waited()
+        stale = self.buttons(card)["✅ Confirm"]                  # what a screen that was not refreshed still shows
+        out = self.poster().cancel(cid, "the fix went into the next release")
+        self.assertIn(f"confirmation {cid} cancelled", out[0])
+        got = self.chat.posts[card["id"]]
+        self.assertTrue(got["message"].endswith("⏹ cancelled: the fix went into the next release"), got["message"])
+        self.assertEqual(self.buttons(got), {})
+        outcome = confirm.pending_record("deployer", cid)["outcome"]
+        self.assertEqual((outcome["closed"], outcome["why"]), ("cancelled", "the fix went into the next release"),
+                         "the close is the record's outcome")
+        r = self.edge_obj.handle_action({"user_id": self.ann, "post_id": card["id"], "trigger_id": "T",
+                                         "context": stale})
+        self.assertIn("This confirmation is closed", r[1]["ephemeral_text"])
+
+    def test_a_confirmation_id_through_the_command_line(self):
+        import contextlib
+        import io
+        card, cid = self.waited()
+        os.environ["AIMOST_ROLE"] = "deployer"
+        self.addCleanup(os.environ.pop, "AIMOST_ROLE", None)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(cli_post.main(["--cancel", cid, "moot"]), 0)      # --via from the record
+        self.assertIn("cancelled", buf.getvalue())
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli_post.main(["--cancel", cid, "moot"]), 2)
+        self.assertIn("closed already: ⏹ cancelled: moot", err.getvalue())
+
+    def test_a_post_id_closes_the_card(self):
+        card, cid = self.waited()
+        self.poster().cancel(card["id"], "moot")
+        self.assertTrue(self.chat.posts[card["id"]]["message"].endswith("⏹ cancelled: moot"))
+        self.assertEqual(self.chat.posts[card["id"]]["props"]["aimost_closed"]["outcome"], "cancelled")
+
+    def test_a_confirmed_one_is_withdrawn(self):
+        from aimost import confirm
+        card, cid = self.pressed()
+        out = self.poster().cancel(cid, "the fix went into the next release")
+        self.assertIn(f"confirmation {cid} withdrawn", out[0])
+        got = self.chat.posts[card["id"]]
+        self.assertIn("✅ confirmed — @ann", got["message"])
+        self.assertTrue(got["message"].endswith("⏹ withdrawn: the fix went into the next release"), got["message"])
+        self.assertEqual(got["props"]["aimost_closed"]["outcome"], "withdrawn")
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+        self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["closed"], "withdrawn")
+
+    def test_a_confirmed_one_is_withdrawn_with_the_edge_down(self):
+        card, cid = self.pressed()
+        before = dict(self.chat.posts[card["id"]])
+        self.edge_down()
+        with self.assertRaises(post.PostError) as e:
+            self.poster().cancel(cid, "moot")
+        self.assertEqual(e.exception.code, 3)
+        self.assertIn("the card was not changed", str(e.exception))
+        self.assertEqual(self.chat.posts[card["id"]]["message"], before["message"])
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn", "the mark is withdrawn all the same")
+
+    def test_a_spent_confirmation_is_not_withdrawn(self):
+        from aimost import confirm
+        card, cid = self.pressed()
+        self.assertIsNone(self.guard_spend(cid, "deploy.sh prod"))
+        mark = confirm.peek("deployer", cid)
+        msg = self.chat.posts[card["id"]]["message"]
+        with self.assertRaises(post.PostError) as e:
+            self.poster().cancel(cid, "moot")
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("already ran", str(e.exception))
+        self.assertEqual(self.chat.posts[card["id"]]["message"], msg, "the card is unchanged")
+        self.assertEqual(confirm.peek("deployer", cid), mark, "the mark is unchanged")
+
+    def test_a_partly_run_confirmation_is_withdrawn_for_the_rest(self):
+        card, cid = self.pressed(commands=["migrate.sh", "deploy.sh prod"])
+        self.assertIsNone(self.guard_spend(cid, "migrate.sh"))
+        out = self.poster().cancel(cid, "rolled back")
+        self.assertIn("withdrawn", out[0])
+        self.assertIn("already ran, not withdrawn: migrate.sh", out[1])
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    def test_a_declined_confirmation_names_the_answer(self):
+        from aimost import confirm, connections, mattermost
+        card, cid = self.waited()
+        self.press_button(card, "❌ Cancel", self.ann)
+        conn = connections.connections()["t"]
+        confirm.late_presses(conn, "deployer", lambda m, path, b=None: mattermost.api(conn, m, path, b, token="tok-deployer"),
+                             card["id"], lambda *a, **k: None)                 # the bridge told the session
+        msg = self.chat.posts[card["id"]]["message"]
+        with self.assertRaises(post.PostError) as e:
+            self.poster().cancel(cid, "moot")
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("❌ declined by @ann", str(e.exception))
+        self.assertEqual(self.chat.posts[card["id"]]["message"], msg)
+
+    def test_a_press_the_record_does_not_know_is_read_first(self):
+        card, cid = self.waited()
+        self.press_button(card, "❌ Cancel", self.ann)                   # nobody has told it yet
+        with self.assertRaises(post.PostError) as e:
+            self.poster().cancel(cid, "moot")
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("❌ declined by @ann", str(e.exception))
+
+    def test_a_closed_one_is_refused(self):
+        card, cid = self.waited()
+        self.poster().cancel(cid, "moot")
+        with self.assertRaises(post.PostError) as e:
+            self.poster().cancel(card["id"], "again")
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("⏹ cancelled: moot", str(e.exception))
+
+    def test_another_roles_card_is_refused(self):
+        card, cid = self.waited(role="rogue")
+        msg = self.chat.posts[card["id"]]["message"]
+        with self.assertRaises(post.PostError) as e:
+            self.poster().cancel(card["id"], "moot")
+        self.assertEqual(e.exception.code, 3)
+        self.assertEqual(self.chat.posts[card["id"]]["message"], msg)
+
+    def test_an_unknown_id_is_refused(self):
+        with self.assertRaises(post.PostError) as e:
+            self.poster().cancel("0badc0de", "moot")
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("no record of confirmation 0badc0de", str(e.exception))
+
+    # ── review of #244 ──
+    def held_request(self):
+        """``aimost confirm`` waiting, held after its first read of the card until the test lets it go: (thread, out,
+        first read done, go)."""
+        import threading
+        from aimost import confirm
+        real, first, go, n = confirm.look, threading.Event(), threading.Event(), []
+
+        def look(call, want):
+            n.append(1)
+            if len(n) == 2:
+                first.set()
+                go.wait(20)
+            return real(call, want)
+        p = mock.patch.object(confirm, "look", look)
+        p.start()
+        self.addCleanup(p.stop)
+        out = {}
+
+        def run():
+            try:
+                out["id"] = confirm.request("deployer", dict(self.SPEC), via="t", timeout=20)
+            except confirm.ConfirmError as e:
+                out["code"], out["why"] = e.code, str(e)
+        t = threading.Thread(target=run)
+        t.start()
+        self.assertTrue(first.wait(20))
+        return t, out, go
+
+    def test_a_yes_the_waiting_command_has_not_seen_stays_withdrawn_with_the_edge_down(self):
+        """A ✅ that neither the record nor a mark knows yet, then --cancel with the edge down: the waiting command must
+        not write a fresh mark that passes."""
+        from aimost import confirm
+        t, out, go = self.held_request()
+        card = self.cards()[-1]
+        cid = card["props"]["aimost_card"]["id"]
+        self.press_button(card, "✅ Confirm", self.ann)
+        self.edge_down()
+        with self.assertRaises(post.PostError) as e:
+            self.poster().cancel(cid, "moot")
+        self.assertEqual(e.exception.code, 3)
+        go.set()
+        t.join(20)
+        self.assertEqual(out.get("code"), 2, out)
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    def test_a_withdrawn_card_does_not_confirm_the_waiting_command(self):
+        from aimost import confirm
+        t, out, go = self.held_request()
+        card = self.cards()[-1]
+        cid = card["props"]["aimost_card"]["id"]
+        self.press_button(card, "✅ Confirm", self.ann)
+        self.poster().cancel(cid, "moot")
+        go.set()
+        t.join(20)
+        self.assertEqual(out.get("code"), 2, out)
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    def test_look_reads_a_withdrawn_card_as_closed(self):
+        from aimost import confirm, connections, mattermost
+        card, cid = self.pressed()
+        self.poster().cancel(cid, "moot")
+        conn = connections.connections()["t"]
+        got = confirm.look(lambda m, path, b=None: mattermost.api(conn, m, path, b, token="tok-deployer"),
+                           confirm.pending_record("deployer", cid))
+        self.assertEqual((got[0], got[1]["outcome"]), ("closed", "withdrawn"))
+
+    def test_an_older_edge_that_leaves_a_pressed_card_is_named(self):
+        from aimost import cardreq
+        card, cid = self.pressed()
+        msg = self.chat.posts[card["id"]]["message"]
+        with mock.patch.object(cardreq, "change", lambda *a, **k: None):    # answered, changed nothing
+            with self.assertRaises(post.PostError) as e:
+                self.poster().cancel(cid, "moot")
+        self.assertEqual(e.exception.code, 3)
+        self.assertIn("the card was not changed", str(e.exception))
+        self.assertEqual(self.chat.posts[card["id"]]["message"], msg)
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    def test_a_restored_mark_stays_withdrawn(self):
+        from aimost import confirm
+        card, cid = self.pressed()
+        f = confirm.record_path("deployer", cid)
+        copy = f.read_text()
+        self.edge_down()
+        with self.assertRaises(post.PostError):
+            self.poster().cancel(cid, "moot")
+        f.write_text(copy)                                   # the marks file set back from a copy
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    def test_the_bridge_writes_no_mark_over_a_withdrawal(self):
+        from aimost import confirm, connections, mattermost
+        card, cid = self.waited()
+        self.press_button(card, "✅ Confirm", self.ann)
+        self.assertEqual(confirm.withdraw("deployer", cid, "moot"), ("withdrawn", []), "a tombstone with no mark yet")
+        conn = connections.connections()["t"]
+        events = []
+        confirm.late_presses(conn, "deployer", lambda m, path, b=None: mattermost.api(conn, m, path, b, token="tok-deployer"),
+                             card["id"], lambda *a, **k: events.append(a))
+        self.assertEqual(events, [], "the session withdrew it itself: no event")
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+    # ── re-review of #244: races ──
+    def test_a_withdrawal_and_a_run_written_at_once_both_stay(self):
+        """Every ledger write takes one lock: a withdrawal journaled while ``spend`` writes its run is not lost."""
+        import threading
+        import time
+        from aimost import confirm
+        card, cid = self.pressed()
+        real, other = confirm.ledger_write, []
+
+        def slow_write(role, d):
+            if not other:
+                t = threading.Thread(target=confirm._journal_withdrawal, args=("deployer", "0000aaaa", "moot"))
+                other.append(t)
+                t.start()
+                time.sleep(0.2)                 # the other writer reads the ledger now, unless a lock holds it
+            real(role, d)
+        with mock.patch.object(confirm, "ledger_write", slow_write):
+            self.assertIsNone(self.guard_spend(cid, "deploy.sh prod"))
+            other[0].join(5)
+        ledger = confirm.ledger_read("deployer")
+        self.assertIn("\0withdrawn:0000aaaa", ledger, "the withdrawal stays")
+        self.assertTrue(any("deploy.sh prod" in v for v in ledger.values()), "the run stays")
+
+    def test_a_tombstone_written_before_the_mark_is_not_replaced(self):
+        """The bridge writes a mark only where none is: a tombstone that lands between its check and its write stays."""
+        from aimost import confirm, connections, mattermost
+        card, cid = self.waited()
+        self.press_button(card, "✅ Confirm", self.ann)
+        real = confirm.mark_of
+
+        def tomb_first(want, done):
+            confirm.save("deployer", {"id": cid, "at": 0, "used": False, "withdrawn": {"why": "moot", "at": 0}})
+            return real(want, done)
+        conn = connections.connections()["t"]
+        events = []
+        with mock.patch.object(confirm, "mark_of", tomb_first):
+            confirm.late_presses(conn, "deployer",
+                                 lambda m, path, b=None: mattermost.api(conn, m, path, b, token="tok-deployer"),
+                                 card["id"], lambda *a, **k: events.append(a))
+        self.assertTrue(confirm.peek("deployer", cid)["withdrawn"])
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+        self.assertEqual(events, [])
+
+    def test_a_card_not_read_back_is_named_so(self):
+        from aimost import cardreq
+        import fakechat
+        card, cid = self.pressed()
+        real = cardreq.change
+
+        def then_unreadable(*a, **k):
+            real(*a, **k)
+
+            def fail(method, path):
+                if method == "GET" and path == f"/posts/{card['id']}":
+                    raise fakechat.err(path, 502)
+            self.api_hook = fail
+        with mock.patch.object(cardreq, "change", then_unreadable):
+            with self.assertRaises(post.PostError) as e:
+                self.poster().cancel(cid, "moot")
+        self.assertEqual(e.exception.code, 3)
+        self.assertIn("could not be read back; the withdrawal holds", str(e.exception))
+        self.api_hook = None
+        self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")

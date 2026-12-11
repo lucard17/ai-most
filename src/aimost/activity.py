@@ -404,7 +404,7 @@ def _pending_confirmation(name: str, now: float) -> str:
         except (OSError, ValueError):
             continue
         t = float(rec.get("at") or 0)
-        if rec.get("used") is False and now - t <= confirm.TTL_S and t >= at and rec.get("action"):
+        if rec.get("used") is False and not rec.get("withdrawn") and now - t <= confirm.TTL_S and t >= at and rec.get("action"):
             best, at = rec["action"], t
     return best
 

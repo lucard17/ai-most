@@ -17,7 +17,7 @@ from datetime import datetime
 from unittest import mock
 
 import fakechat
-from attested import EdgeHook
+from attested import ChatWorld, EdgeHook
 from helpers import IsolatedTest
 from itenv import IT, requires_mattermost
 
@@ -242,9 +242,10 @@ class Rules(IsolatedTest):
 # ── the decision log: what a pass records about each post ──────────────────────────────────────────────────────────────
 
 
-class EdgeCards(IsolatedTest):
+class EdgeCards(ChatWorld, IsolatedTest):
     """(delivery: "An edge card is read as its requester's own post") a card of the edge account naming one of the bridge's
-    bots is that bot's question or confirmation, never a message."""
+    bots is that bot's question or confirmation, never a message. (authority: "A confirmation card closes at the end of
+    its life") the bridge's pass closes a confirmation past its life."""
 
     CH = {"type": "D", "name": "a__b"}
 
@@ -281,6 +282,102 @@ class EdgeCards(IsolatedTest):
             for post in (rec, card, other):
                 self.feed(post)
         self.assertEqual(got, [("deployer", "K1"), ("deployer", "K1")])
+
+    # ── the end of a confirmation's life ──
+    def expired_world(self, age=None):
+        """A confirmation whose short wait ended unpressed, ``age`` seconds after its post (default: past its life), and
+        a Link of the connection: (the card, its id, the link, the events it put)."""
+        from aimost import confirm
+        self.chat_world("deployer", env="EDGE_ACCOUNT=edge\nEDGE_PUBLIC=edge:1\n")
+        self.start_edge()
+        os.environ["AIMOST_CONFIRM_EVERY_S"] = "0.05"
+        self.addCleanup(os.environ.pop, "AIMOST_CONFIRM_EVERY_S", None)
+        with self.assertRaises(confirm.ConfirmError):
+            confirm.request("deployer", {"do": "deploy", "why": "asked", "steps": ["one"], "keeps": "data",
+                                         "rollback": "undo", "commands": ["deploy.sh prod"]}, via="t", timeout=0.1)
+        (card,) = self.cards()
+        cid = card["props"]["aimost_card"]["id"]
+        self.age(cid, confirm.TTL_S + 60 if age is None else age)
+        x = fake_link(c=self.conn())
+        x.bots = {"deployer": "tok-deployer"}
+        x.api = lambda m, path, b=None, who=None: link.Link.api(x, m, path, b, who)
+        events = []
+        p = mock.patch.object(link.waiting, "put_event", lambda *a, **k: events.append((a, k)))
+        p.start()
+        self.addCleanup(p.stop)
+        return card, cid, x, events
+
+    def age(self, cid, seconds):
+        f = paths.marks_dir() / "deployer" / "pending" / f"{cid}.json"
+        rec = json.loads(f.read_text())
+        rec["posted"] = time.time() - seconds
+        f.write_text(json.dumps(rec))
+
+    def test_the_bridge_closes_an_expired_confirmation(self):
+        from aimost import confirm
+        card, cid, x, events = self.expired_world()
+        for fn in link.TICK_HOOKS[1:2]:
+            fn(x)                                  # the bridge's pass
+        got = self.chat.posts[card["id"]]
+        self.assertTrue(got["message"].endswith("⌛ expired without an answer"), got["message"])
+        self.assertEqual(self.buttons(got), {})
+        self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["closed"], "expired")
+        self.assertEqual(events, [], "an expiry puts no event")
+        n = len(self.commands_seen)
+        x.expire_confirmations()
+        self.assertEqual(len(self.commands_seen), n, "closed once: the next pass asks the edge nothing")
+
+    def test_a_confirmation_within_its_life_is_left_open(self):
+        card, cid, x, events = self.expired_world(age=60)
+        x.expire_confirmations()
+        self.assertEqual(sorted(self.buttons(self.chat.posts[card["id"]])), ["✅ Confirm", "❌ Cancel"])
+
+    def test_a_pressed_confirmation_is_not_expired(self):
+        from aimost import confirm
+        card, cid, x, events = self.expired_world(age=60)
+        self.press_button(card, "✅ Confirm", self.ann)                 # minute 14
+        self.age(cid, confirm.TTL_S + 60)                               # the pass at minute 16
+        x.expire_confirmations()
+        got = self.chat.posts[card["id"]]
+        self.assertNotIn("expired", got["message"])
+        self.assertIn("✅ confirmed — @ann", got["message"])
+        ((args, kw),) = events
+        self.assertEqual((args[0], kw["kind"]), ("deployer", "answer"))
+        self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["answer"], "yes")
+
+    def test_the_bridge_tries_again_after_the_edge_did_not_answer(self):
+        from aimost import confirm
+        card, cid, x, events = self.expired_world()
+        self.edge_down()
+        x.expire_confirmations()
+        self.assertNotIn("outcome", confirm.pending_record("deployer", cid))
+        self.assertEqual(sorted(self.buttons(self.chat.posts[card["id"]])), ["✅ Confirm", "❌ Cancel"])
+        self.chat.commands_hook = self._execute                          # the edge is back
+        x.expire_confirmations()
+        self.assertTrue(self.chat.posts[card["id"]]["message"].endswith("⌛ expired without an answer"))
+        self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["closed"], "expired")
+
+    def test_a_card_closed_to_the_bot_is_tried_again(self):
+        """A 403 on the card is not "gone": the record keeps no outcome, and a later pass closes the card."""
+        import fakechat
+        from aimost import confirm
+        card, cid, x, events = self.expired_world()
+
+        def forbidden(method, path):
+            if method == "GET" and path == f"/posts/{card['id']}":
+                raise fakechat.err(path, 403)
+        self.api_hook = forbidden
+        x.expire_confirmations()
+        self.assertNotIn("outcome", confirm.pending_record("deployer", cid))
+        self.api_hook = None
+        x.expire_confirmations()
+        self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["closed"], "expired")
+
+    def test_a_record_older_than_a_week_is_left(self):
+        from aimost import confirm
+        card, cid, x, events = self.expired_world(age=confirm.PENDING_KEEP_S + 60)
+        x.expire_confirmations()
+        self.assertEqual(sorted(self.buttons(self.chat.posts[card["id"]])), ["✅ Confirm", "❌ Cancel"])
 
     def test_an_edge_card_is_not_a_message(self):
         x, seen = self.feed(self.card())

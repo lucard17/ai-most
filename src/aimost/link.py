@@ -79,6 +79,7 @@ COMMAND_SINK = "aimost:command"
 
 # ── extension points ───────────────────────────────────────────────────────────────────────────────────────────────────
 TICK_HOOKS: List[Callable[["Link"], None]] = [lambda x: waiting.tick(x.c),    # deadlines, the pin, reminders
+                                              lambda x: x.expire_confirmations(),  # cards at the end of their life
                                               prefixsuggest.tick]             # the owner's login changed: the card
 POST_HOOKS: List[Callable[["Link", dict, str], None]] = []
 
@@ -805,6 +806,17 @@ class Link:
                 log(f"[{self.name}] {who}: a press on confirmation {cid} → the inbox")
         except Exception as e:
             log(f"[{self.name}] {who}: a press on confirmation card {post_id[:6]} not read: {e}")
+
+    def expire_confirmations(self) -> None:
+        """The confirmation cards of this connection's bots past their life with no outcome: a press read first, else
+        the card closed as expired (authority spec). Never raises."""
+        for who in list(self.bots):
+            try:
+                for cid in confirm.expire_pending(self.c, who, lambda m, path, b=None, w=who: self.api(m, path, b, who=w),
+                                                  waiting.put_event):
+                    log(f"[{self.name}] {who}: confirmation {cid} settled at the end of its life")
+            except Exception as e:
+                log(f"[{self.name}] {who}: confirmations at the end of their life not read: {e}")
 
     def on_post(self, p: dict, who: str, st: dict, ch: dict, base: int) -> None:
         props = p.get("props") or {}
