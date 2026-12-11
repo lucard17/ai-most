@@ -5,7 +5,8 @@
 `<ref>` SHALL be `<repo>!<N>` or `<repo>#<N>`, the two forms naming the same merge request.
 
 **Which role.** With `<role>` the *[edge](../../../../../docs/glossary.md#edge)* SHALL address the command post to a *[bot](../../../../../docs/glossary.md#bot)* of that role the caller may confirm for: one the caller owns, or one whose *bridge* names the caller among the role's *confirmers* in its heartbeat.
-In a thread whose *bot* is of that role, only that *bot* SHALL be taken; a caller who may confirm for no *bot* of the role SHALL be refused at once.
+The caller's own *bot* of the role SHALL come first, since a heartbeat is the *bot*'s own word; in a thread where another's *bot* of that role asked, a caller it does not list SHALL be refused.
+A caller who may confirm for no *bot* of the role SHALL be refused at once.
 
 Without `<role>` the *edge* SHALL take the *bot* that asked where the command is typed, in this order, and address the post to it — never to the caller's freshest *bot*:
 - the thread root's *bot*: its post, or a *[card](../../../../../docs/glossary.md#card)* it requested;

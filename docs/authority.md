@@ -112,7 +112,8 @@ A "yes" to closing a review whose card shows a merge request does not cover merg
 A slash command carries the caller's user id from the chat server to the *edge*, so the *edge*'s command post is as attested as its record of a press, and the *bridge* takes it as the confirmation itself, with no *card*.
 Without a role, the *edge* addresses the command post to the *bot* that asked, never to the caller's freshest *bot*: the thread root's *bot* (its post or a *card* it requested), else the one role *bot* that posted in the thread, else the *bot* of a direct message with the caller.
 When it finds none, finds two in the thread or cannot read the server, it answers with the usage at once.
-With a role, it takes a *bot* of that role the caller may confirm for — one the caller owns, or one whose *bridge* lists the caller in its heartbeat — and in that *bot*'s own thread only that *bot*; a caller who may confirm for none is refused at once.
+With a role, it takes a *bot* of that role the caller may confirm for — first one the caller owns, else one whose *bridge* lists the caller in its heartbeat, which is only the *bot*'s own word.
+In a thread where another's *bot* of that role asked, a caller it does not list is refused, and so is a caller who may confirm for none.
 
 The *bridge* refuses in the command post's thread, writing nothing:
 - a caller who is not the *owner*, a *[co-owner](glossary.md#co-owner)* or a *[confirmer](glossary.md#confirmer)* of the role;
