@@ -16,6 +16,7 @@
   After ✅ the session's mark is `<marks>/<role>/<id>.json` (`src/aimost/confirm.py:116-128`).
   After a wait that ended without a press, what the *card* waits for is `<marks>/<role>/pending/<id>.json` (`src/aimost/confirm.py:724-740`), with the post id, the connection and the time of the post; it is kept up to seven days (`PENDING_KEEP_S`).
   While `aimost confirm` still waits, neither file exists; the post id is in its "waiting for ✅ (id …, post …)" line.
+  Once a press is told, the pending file is removed (`src/aimost/confirm.py:682`, `:771`, `:783`), so after ❌ the session keeps nothing about the confirmation.
 
 ## Decisions
 
@@ -43,20 +44,30 @@ This change keeps that and closes the *card* when the confirmation's life, 15 mi
 `aimost confirm` closes it itself when its wait reaches that end; its default wait is the life, measured from the post.
 For a shorter wait the *bridge* closes it on its pass, as it cancels a question at its deadline (`src/aimost/waiting.py:557-585`, run from `TICK_HOOKS`, `src/aimost/link.py:81`).
 The *bridge* reads the presses on the *card* first: a pressed *card* is not closed, and its press is told as before.
-With the *edge* down, the pending file stays and the next pass tries again, until the file is older than `PENDING_KEEP_S`.
+When the *edge* does not answer a close, whoever sent it leaves the record with no outcome, and the *bridge*'s next pass tries again, within the record's seven days.
+This covers `aimost confirm`'s own close at the end of the default wait: it says the *bridge* closes the *card* later, and nothing is lost.
+A press after the end of the life can still reach a *card* that was not closed in time, because the *bridge* or the *edge* was down; it is told as too old, as today.
+A press on a closed *card* gets no record (D6), so no event.
 
 ### D5. `--cancel` takes a confirmation id or the card's post id
-An eight-hex-digit target is a confirmation id and is found through the pending file.
+An eight-hex-digit target is a confirmation id and is found through the session's record (D7).
 A target of another shape is a post id, and the post decides: a confirmation *card* of the *[edge account](../../../docs/glossary.md#edge-account)* whose `requester` is the role's *[bot](../../../docs/glossary.md#bot)* is closed, a question goes the old way.
-A confirmation id with no pending file is refused with the reason: a mark of that id means it was confirmed, otherwise the session gives the post id from its waiting line.
-A confirmation pressed already (✅ or ❌) is not closed, and the session's mark, if any, stays; closing a confirmation is about the *card*, not about a word the *owner* has given.
-The pending file goes away with the close, so the *bridge* does not try to close the *card* again.
+A confirmation pressed already (✅ or ❌) is not closed, and the refusal names the answer and who pressed, from the record or, when the record does not know it yet, from the *edge*'s record of the press.
+The session's mark, if any, stays: closing a confirmation is about the *card*, not about a word the *owner* has given.
+The close is written into the record as its outcome, so the *bridge* does not try to close the *card* again, and a second `--cancel` names it.
 
 ### D6. The edge marks a closed confirmation and refuses a press on it
 The close writes `aimost_closed` = {outcome, why, by, at} into the *card*'s properties, in the same write that empties the buttons.
 A press on a *card* with that mark gets "⏹ This confirmation is closed: <why> — the press is not taken" and no record.
 The *bridge*'s check of the text stays, so an older *edge* that records such a press still does not make it count.
-A waiting `aimost confirm` reads the *card* with the thread it already reads for presses; on the mark it stops with exit code 2 naming the outcome and leaves no pending file.
+A waiting `aimost confirm` reads the *card* with the thread it already reads for presses; on the mark it stops with exit code 2 naming the outcome and writes the close into the record.
+
+### D7. The pending file becomes the session's record of a confirmation
+Today the pending file is written only when the wait ends and is removed once a press is told, so `--cancel <id>` could not tell a declined confirmation from an unknown one, nor find one still waited for.
+The same file, `<marks>/<role>/pending/<id>.json`, is now written when the *card* is posted, with the end of the wait, and settled instead of removed: it gets the answer and who pressed, or the close.
+The *bridge*'s readers act only on a record with no outcome whose wait has ended, which keeps the rule "one press, one event" that the removal kept before.
+The record is kept seven days (`PENDING_KEEP_S`), as the pending file is now.
+A record of an older release has no end of the wait and no outcome; it reads as one whose wait has ended, which is what it was.
 
 ## Risks
 - A hint is shown to a session as the *owner*'s words; the file is the *owner*'s, and the threat model already trusts files the session could edit.

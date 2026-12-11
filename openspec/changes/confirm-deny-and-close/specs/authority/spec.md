@@ -25,17 +25,32 @@ Test: NEW — `tests/test_confirm.py` (Deny.test_a_free_comment_is_not_a_hint), 
 - **THEN** the *card* is posted
 Test: NEW — `tests/test_confirm.py` (Deny.test_steps_are_not_matched)
 
+### Requirement: A session keeps a record of each confirmation
+`aimost confirm` SHALL write the session's local record of a confirmation when its *card* is posted, and keep it for seven days.
+The record SHALL hold the *card*'s post, its connection, the time of the post, the end of the wait, and the outcome once it is known.
+The outcome is the answer with who pressed, written by whoever saw the press first (`aimost confirm` or the *bridge*), or the close with its reason.
+
+A settled record SHALL stay with its outcome and MUST NOT be removed before its seven days.
+The *bridge* SHALL act only on a record with no outcome whose wait has ended, so a press is told once, by one reader.
+The record is the session's own memory and never proof: a command still passes only through the mark written from the *edge*'s record of a press.
+
+#### Scenario: a decline is remembered
+- **WHEN** the *owner* presses ❌ after the wait ended, and the *bridge* tells the session
+- **THEN** the record holds "❌ declined by @<login>", and a second pass of the *bridge* puts no second event
+Test: NEW — `tests/test_confirm.py` (Record.test_a_told_press_settles_the_record, Record.test_a_settled_record_is_not_read_again)
+
 ### Requirement: A session closes its confirmation card
 `aimost post --cancel <confirmation id|post id> "<why>"` SHALL close the role's own confirmation *card* in place: the *[edge](../../../../../docs/glossary.md#edge)* removes the buttons and adds "⏹ cancelled: <why>".
-A confirmation id SHALL be found through what the confirmation waits for after `aimost confirm` stopped waiting; a post id SHALL be taken when the post is a confirmation *card* of the *[edge account](../../../../../docs/glossary.md#edge-account)* whose requester is the role's *[bot](../../../../../docs/glossary.md#bot)*.
+A confirmation id SHALL be found through the session's record of the confirmation, from the post of its *card* on; a post id SHALL be taken when the post is a confirmation *card* of the *[edge account](../../../../../docs/glossary.md#edge-account)* whose requester is the role's *[bot](../../../../../docs/glossary.md#bot)*.
 The `ask-` form and a question's post id SHALL cancel a question as before.
 
 The command SHALL refuse, closing nothing:
 - with exit code 3 a *card* another role asked for;
-- with exit code 2 a confirmation pressed already, ✅ or ❌, naming the answer; the session's mark, if any, stays;
-- with exit code 2 a confirmation id with nothing to find, saying that a confirmed one has its mark and that a *card* still waited for is named by its post id.
+- with exit code 2 a confirmation pressed already, naming the answer and who pressed ("✅ confirmed by @…", "❌ declined by @…"); a press the record does not know yet is read from the *edge*'s record, and the session's mark, if any, stays;
+- with exit code 2 a confirmation closed already, naming the outcome;
+- with exit code 2 a confirmation id the session has no record of.
 
-After the close nothing about the confirmation SHALL be waited for, so no later pass of the *[bridge](../../../../../docs/glossary.md#bridge)* closes the *card* again.
+After the close the record SHALL hold it, so no later pass of the *[bridge](../../../../../docs/glossary.md#bridge)* closes the *card* again.
 A waiting `aimost confirm` whose *card* was closed SHALL stop with exit code 2 naming the outcome.
 
 #### Scenario: the session drops its action
@@ -53,6 +68,11 @@ Test: NEW — `tests/test_post.py` (CancelConfirm.test_a_post_id_closes_the_card
 - **THEN** exit code 2, the *card* keeps "✅ confirmed", and the mark stays
 Test: NEW — `tests/test_post.py` (CancelConfirm.test_a_pressed_confirmation_is_not_closed)
 
+#### Scenario: already declined
+- **WHEN** the *owner* pressed ❌ after the wait ended, the *bridge* told the session, and the session runs `aimost post --cancel <id> "moot"`
+- **THEN** exit code 2 and "❌ declined by @<login>"; nothing changes
+Test: NEW — `tests/test_post.py` (CancelConfirm.test_a_declined_confirmation_names_the_answer)
+
 #### Scenario: another role's card
 - **WHEN** a session runs `aimost post --cancel <post id>` on a confirmation *card* another role's *bot* asked for
 - **THEN** exit code 3, nothing changes
@@ -61,11 +81,12 @@ Test: NEW — `tests/test_post.py` (CancelConfirm.test_another_roles_card_is_ref
 ### Requirement: A confirmation card closes at the end of its life
 When the life of a confirmation, 15 minutes from the post of its *card*, is over with no press, the *card* SHALL be closed with "⌛ expired without an answer" by a request of kind `close`.
 `aimost confirm` SHALL send it when its wait reaches the end of the life; its default wait is the life, measured from the post.
+When the *edge* does not answer that request, the record SHALL stay with no outcome and `aimost confirm` SHALL say that the *bridge* closes the *card* later.
 For a shorter wait the *bridge* SHALL send it on its first pass after the end of the life, for the confirmations of its connection.
 
 The *bridge* SHALL read the presses on the *card* first: a pressed *card* is not closed, and its press is told as before.
-With the *edge* not answering, the *bridge* SHALL try again on the next pass, for as long as it keeps what the confirmation waits for.
-A closed *card* SHALL be waited for no more.
+With the *edge* not answering, the *bridge* SHALL try again on each pass while the record has no outcome, within its seven days.
+A closed *card* SHALL get the close as its record's outcome.
 
 #### Scenario: the default wait
 - **WHEN** a session runs `aimost confirm` with no `--timeout`, and nobody presses
@@ -82,6 +103,11 @@ Test: NEW — `tests/test_link.py` (EdgeCards.test_the_bridge_closes_an_expired_
 - **THEN** the *card* is not closed, and the press reaches the session as an event
 Test: NEW — `tests/test_link.py` (EdgeCards.test_a_pressed_confirmation_is_not_expired)
 
+#### Scenario: the edge is down at the end of the default wait
+- **WHEN** a session runs `aimost confirm` with no `--timeout`, nobody presses, and the *edge* does not answer the close at minute 15
+- **THEN** exit code 2 with "the *bridge* closes the *card* later", the record has no outcome, and the *bridge*'s first pass after the *edge* is back closes the *card* as expired
+Test: NEW — `tests/test_confirm.py` (EdgeCard.test_an_unanswered_close_is_left_to_the_bridge), `tests/test_link.py` (EdgeCards.test_the_bridge_closes_an_expired_confirmation)
+
 ## MODIFIED Requirements
 
 ### Requirement: A press on a confirmation reaches the session
@@ -90,7 +116,8 @@ The event SHALL name the confirmation's id, its action and who pressed, and say 
 After ✅ that is to repeat the command with `AIMOST_CONFIRM=<id>`; after ❌, not to run it.
 
 On ✅ the *bridge* SHALL write the session's local mark of the confirmation from the *[edge](../../../../../docs/glossary.md#edge)*'s record, the same mark `aimost confirm` writes when it sees the press, so that the repeated command passes.
-A press later than the life of a confirmation (15 minutes from the *card*'s post) SHALL write no mark, and its event SHALL say to ask again.
+A press later than the life of a confirmation (15 minutes from the *card*'s post) on a *card* not closed yet, because the *bridge* or the *edge* was down at its end, SHALL write no mark, and its event SHALL say to ask again.
+A press on a closed *card* gets no record (*edge* spec) and MUST NOT put an event.
 The end of the wait of `aimost confirm` MUST NOT close the *card* while the life of the confirmation lasts: it SHALL say that a later press comes as an event.
 
 The event is a notice and MUST NOT count as a confirmation: a command passes only through the mark written from the *edge*'s record of the press, as before.
@@ -102,9 +129,14 @@ A press that does not count (by someone not allowed, on a *card* someone edited)
 Test: `tests/test_confirm.py` (EdgeCard.test_a_press_puts_one_event, EdgeCard.test_the_end_of_the_wait_leaves_the_card_open), `tests/test_link.py` (EdgeCards.test_a_press_on_a_confirmation_reaches_the_late_reader)
 
 #### Scenario: a press after the life of a confirmation
-- **WHEN** the *owner* presses ✅ 20 minutes after the *card* was posted
-- **THEN** the event says the confirmation is too old and to ask again, and `AIMOST_CONFIRM=<id>` is refused
+- **WHEN** the *bridge* was down from minute 14 to minute 21, so the *card* was not closed, and the *owner* presses ✅ at minute 20
+- **THEN** on its return the *bridge* puts an event that says the confirmation is too old and to ask again, and `AIMOST_CONFIRM=<id>` is refused
 Test: `tests/test_confirm.py` (EdgeCard.test_a_late_press_writes_no_mark)
+
+#### Scenario: a press on a closed card
+- **WHEN** the *card* was closed as expired at minute 15, and the *owner* presses ✅ at minute 20 from a screen that still shows the buttons
+- **THEN** the *edge* answers that the confirmation is closed, writes no record, and no event is put
+Test: NEW — `tests/test_edge.py` (EdgeCards.test_a_closed_confirmation_takes_no_press)
 
 #### Scenario: a decline
 - **WHEN** the *owner* presses ❌ on a confirmation
