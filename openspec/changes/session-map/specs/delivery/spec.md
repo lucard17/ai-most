@@ -8,8 +8,8 @@ A transcript SHALL NOT be read whole to find the latest name.
 **The map.** The *[bridge](../../../../../docs/glossary.md#bridge)* SHALL keep one entry per role: the id of the session that last ran a hook of the *bridge* under that role, its working directory and the time.
 A hook run of a session with a role SHALL write its entry when the id or the directory differs from the stored one, and MUST NOT write otherwise.
 
-**The lookup.** A lookup SHALL read the map first and take its entry only when that session's latest name, read from the end of its transcript, is still the role, and no transcript changed after the entry's time ends with the role's name.
-Those transcripts are found by their modification time, and of each only what was appended since it was last read is read for a rename; the entry's time is the time it was written.
+**The lookup.** A lookup SHALL read the map first and take its entry only when that session's latest name, read from the end of its transcript, is still the role, and no other session's transcript changed after the entry's time has the role as its latest name.
+Those transcripts are found by their modification time and checked through the index of titles, which reads only what was appended to a transcript since it last read it; the entry's time is the time it was written.
 Only a role without a valid entry SHALL be looked up among all transcripts; such a lookup MUST NOT run once per inbox in a pass of the dispatcher.
 
 #### Scenario: a session renamed away from the role
@@ -29,7 +29,7 @@ Test: `tests/test_connections.py` (SessionCwd)
 
 #### Scenario: a closed role is found from the map
 - **WHEN** the session of `deployer` ran a turn yesterday and was closed, and an event for `deployer` arrives today
-- **THEN** the lookup reads the map and the end of that one transcript, and no other transcript is opened
+- **THEN** the lookup reads the map and the end of that one transcript; of the other transcripts it reads only what was appended since the index of titles last read them
 Test: NEW — `tests/test_adapters.py` (Find.test_a_closed_role_is_found_from_the_map)
 
 #### Scenario: the map points to a renamed session
