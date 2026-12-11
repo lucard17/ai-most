@@ -4,7 +4,7 @@
 An option of a `--ask` question, from the command line or from a `.json` spec, MAY carry its meaning: `{"label": "<button>", "text": "<meaning>"}` in a spec, `"<label> :: <meaning>"` on the command line (the separator with its spaces), or a plain label.
 The label SHALL be at most 40 characters, counted as characters and not bytes, after its ends are trimmed; the meaning has no limit.
 A question with a longer label MUST NOT be sent (exit code 4, nothing is posted), the same code as for a question over 300 characters.
-An option object without a label is refused the same way.
+An option without a label — an object with none, or nothing before " :: " — is refused the same way.
 
 **The message of a long label** SHALL name the offending option by its number and the beginning of its text, and say the limit.
 It SHALL say that the details of an option are its meaning, shown on the *[card](../../../../../docs/glossary.md#card)* next to its button, and show the good shape: `"1 :: <what and why>"` on the command line, `{"label": "1", "text": "<what and why>"}` in a spec, and `--rec N` for the recommended button.
@@ -14,12 +14,14 @@ The buttons the *[bridge](../../../../../docs/glossary.md#bridge)* adds itself a
 **A bare label** — a number or a single letter, optionally followed by a dot or a closing parenthesis — is a reference, and its meaning SHALL stand on the *card*.
 A bare button with a meaning of its own passes.
 Bare buttons without one SHALL take their meanings from a numbered list in the part's text, or in the question's context when the question has one part, and only when the list is plainly theirs:
-- the lines that start with a button's label, and every other numbered or lettered list line beside them, are exactly one per button;
+- a line counts when it is a list item: the label, case as on the button, then ".", ")" or a dash, then a space ("1. …", "A) …", "1 — …"); prose that starts with a label ("A merge is pending", "1:30 deploy", "1 file was removed") is none;
+- the items of the buttons' labels, and every other numbered or lettered list item beside them, are exactly one per button;
 - they stand in one field, consecutive and in the buttons' order, each with text after the label.
 
 Then the lines leave the text and become the meanings of their buttons.
 Otherwise the question MUST NOT be sent (exit code 4, nothing is posted), and the message SHALL say to give each button its meaning, with both shapes.
 A question of several parts takes no list from the shared context, and a part that mixes bare buttons with others takes none either.
+This refusal is the asking *bridge*'s: the *edge*, checking a request, SHALL leave a list that is not plainly the buttons' where it is and draw the question as it came, so that a question of a *bridge* older than this rule is not refused there.
 
 #### Scenario: a sentence with consequences as an option
 - **WHEN** an option of 200 characters ("Yes (Recommended): I will do A, then B, because …") is passed to `--ask`
@@ -86,6 +88,16 @@ Test: `tests/test_questions.py` (OptionMeaning.test_a_day_summary_is_no_meaning)
 - **THEN** exit code 4, nothing is posted
 Test: `tests/test_questions.py` (OptionMeaning.test_a_day_summary_is_no_meaning, OptionMeaning.test_several_parts_take_no_list_from_the_shared_context, OptionMeaning.test_mixed_bare_and_word_buttons_are_refused)
 
+#### Scenario: prose is no meaning
+- **WHEN** the buttons are "A", "B" under the context "A merge is pending\nB-side tests are red", or "1", "2" under "Plan:\n1:30 deploy\n2:00 notify"
+- **THEN** exit code 4, nothing is posted
+Test: `tests/test_questions.py` (OptionMeaning.test_prose_is_no_meaning, CardOptions.test_an_empty_label_before_the_separator_is_refused)
+
+#### Scenario: an older bridge's list on the edge
+- **WHEN** a *bridge* older than this rule asks a question of two parts with the list of the first part's buttons "1", "2" in the shared context
+- **THEN** the *edge* draws the *card* with the list where it was, and refuses nothing
+Test: `tests/test_edge.py` (EdgeCards.test_the_edge_draws_an_older_bridges_list_as_it_came), `tests/test_questions.py` (OptionMeaning.test_the_edge_draws_an_older_bridges_list_as_it_came)
+
 #### Scenario: word options need no list
 - **WHEN** a question has the options "Merge" and "Wait" and no context
 - **THEN** the question is posted
@@ -131,7 +143,10 @@ A question of several parts SHALL title each "Question <n> of <total>: <question
 
 **An answered part** SHALL show the chosen label in bold with its meaning and who answered ("✅ **✅ Merge** — merge the spec · @ann"), and without a meaning "✅ **<label>** — @<who>", as before.
 
-**The session sees the *card*.** `aimost post --ask` SHALL print, after the link and the question's id, the *card* as the person will see it in plain text: the message, each part's title, text and meaning lines, and its buttons in brackets, the "🚫 Decline" the *edge* adds included.
+**The session sees the *card*.** `aimost post --ask` SHALL print, after the link and the question's id, the *card* as the person will see it in plain text: the message, each part's title, text and meaning lines, and its buttons in brackets, the "🚫 Decline" the *edge* adds included, and "❓" when the connection asks for it.
+When the *card* has meanings, the output SHALL end with a note that an older *edge* shows them as plain lines at the end of the part's text.
+
+**The own-answer dialog** SHALL show the part's text and its meaning lines above the field, so the person sees what the buttons offer while typing.
 
 #### Scenario: meanings above the buttons
 - **WHEN** a question of one part has the text "why" and the options "✅ Merge :: merge the spec" and "⏳ Wait :: not yet" with `--rec 1`
@@ -151,7 +166,12 @@ Test: `tests/test_questions.py` (CardOptions.test_an_answered_part_shows_the_lab
 #### Scenario: the agent sees what it sent
 - **WHEN** a session asks a question with meanings
 - **THEN** the output ends with `the card as the person sees it:`, the meaning lines and "[⭐ ✅ Merge]  [⏳ Wait]  [✍️ own answer]", then "[🚫 Decline]"
-Test: `tests/test_questions.py` (CardOptions.test_the_card_as_the_person_sees_it), `tests/test_post.py` (EdgeAsks.test_the_meanings_stand_next_to_the_buttons_and_the_agent_sees_the_card)
+Test: `tests/test_questions.py` (CardOptions.test_the_card_as_the_person_sees_it), `tests/test_post.py` (EdgeAsks.test_the_meanings_stand_next_to_the_buttons_and_the_agent_sees_the_card, EdgeAsks.test_the_question_button_follows_the_setting)
+
+#### Scenario: the dialog shows the meanings
+- **WHEN** the person presses "✍️ own answer" on a part with the text "why" and the buttons "go" (deploy now) and "stop" (wait)
+- **THEN** the dialog opens with "why", then "**go** — deploy now" and "**stop** — wait"
+Test: `tests/test_edge.py` (EdgeCards.test_the_own_answer_dialog_shows_the_meanings)
 
 ### Requirement: Several questions are answered together
 On a question of several parts whose buttons are all the *edge*'s (no answer sink, no sink's own buttons), a press on an option SHALL be a choice, not an answer.
@@ -161,6 +181,7 @@ The post body SHALL say how many parts are chosen and that a choice can change u
 
 **The send.** "📨 Send answers" SHALL appear once every part has a choice.
 Nothing SHALL reach the session, and nothing SHALL be recorded as an answer, before it is pressed; a press on it before every part has a choice is refused with a note and records nothing.
+A press on it after the answers were sent — a second 📨 at the same moment, or a stale button — SHALL say they were already sent and record nothing: the *edge* serves one 📨 at a time and reads the *card* again before it records.
 When it is pressed, every chosen part SHALL become an answer at once, by the person who pressed it, and the session SHALL get one `answer` event with all of them, one line per part, with the retelling demand when any part was typed.
 
 **What stays.** A question of one part SHALL stay as it is: a press is the answer.
@@ -175,7 +196,7 @@ Test: `tests/test_edge.py` (EdgeCards.test_a_choice_can_change_and_nothing_is_re
 #### Scenario: the send button waits for every part
 - **WHEN** one of two parts has a choice
 - **THEN** there is no "📨 Send answers", and a send pressed anyway records nothing
-Test: `tests/test_edge.py` (EdgeCards.test_send_before_every_part_is_chosen_records_nothing), `tests/test_questions.py` (Choices.test_a_choice_carries_a_check_and_the_send_button_waits_for_every_part)
+Test: `tests/test_edge.py` (EdgeCards.test_send_before_every_part_is_chosen_records_nothing, EdgeCards.test_a_second_send_is_already_sent), `tests/test_questions.py` (Choices.test_a_choice_carries_a_check_and_the_send_button_waits_for_every_part)
 
 #### Scenario: own answer among several questions
 - **WHEN** the *owner* types "after 18:00" for the second part, then presses an option there, then types the answer again, chooses the first part and sends
