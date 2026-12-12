@@ -8,7 +8,7 @@ An expired confirmation SHALL be closed by a request of kind `close`.
 
 When no *card* comes, the confirmation MUST be refused with exit code 3, and nothing MUST be left for the *[owner](../../../../../docs/glossary.md#owner)* to press:
 - **No answer** — the *edge* does not answer, or answers without a *card*: "the *edge* did not answer — nothing to press; retry later";
-- **A refusal** — the *edge* answers `refused: <reason>`: "the *edge* refused: <reason>", without "retry later": a refusal does not change on a retry, and its reason is where the fix is named.
+- **A refusal** — the *edge* answers `refused: <reason>`: "the *edge* refused: <reason>" with the whole reason, uncut, and without "retry later": a refusal does not change on a retry, and its reason is where the fix is named.
 
 The same holds for every other caller of the *edge*'s *cards* — `aimost post --ask` and the requests that close or redraw a *card*.
 

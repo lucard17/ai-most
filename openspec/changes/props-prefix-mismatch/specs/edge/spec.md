@@ -3,7 +3,7 @@
 ### Requirement: A props prefix mismatch is named
 A post sent to the *[edge](../../../../../docs/glossary.md#edge)* as a *[card](../../../../../docs/glossary.md#card)* request or an admin request may carry no key under the *edge*'s own props prefix but the same key under another prefix — `aimost_card_request` or `aimost_admin` where `chat_card_request` or `chat_admin` is read.
 The *edge* SHALL refuse such a post with one line naming both prefixes and the setting that fixes it.
-The line SHALL read `props prefix mismatch — the request carries <their key>, this edge reads <its key>: set AIMOST_PROPS_PREFIX=<its prefix> for the bridge (or <its prefix> in <config>/props-prefix)`, and SHALL fit in 200 characters.
+The line SHALL read `props prefix mismatch — the request carries <their key>, this edge reads <its key>: set AIMOST_PROPS_PREFIX=<its prefix> for the bridge (or <its prefix> in <config>/props-prefix)`.
 Another prefix is a word that the prefix rule of "One props prefix per chat server" accepts, other than the *edge*'s own.
 
 The refusal SHALL reach the requesting *[bot](../../../../../docs/glossary.md#bot)* the way every refusal of the request does — as the answer of the command it called — and SHALL NOT be posted where people read.
