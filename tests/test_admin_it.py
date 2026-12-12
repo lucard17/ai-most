@@ -1362,8 +1362,11 @@ class PostExpiry(IsolatedTest):
                                                             "display_name": f"ttl{self.sfx}", "type": "O"})
         self.ch = ch["id"]
         self.addCleanup(self.call, self.owner, "DELETE", f"/channels/{self.ch}")
+        # the countdown needs the edge account in the channel, and so in its team (the stand's edge is in no team)
+        team = IT["AIMOST_IT_TEAM_ID"]
+        self.call(self.owner, "POST", f"/teams/{team}/members", {"team_id": team, "user_id": IT["AIMOST_IT_EDGE_BOT_ID"]})
         for uid in (IT["AIMOST_IT_BOT_ID_DEPLOYER"], IT["AIMOST_IT_EDGE_BOT_ID"], IT["AIMOST_IT_USER_ID_COLLEAGUE"]):
-            self.call(self.owner, "POST", f"/channels/{self.ch}/members", {"user_id": uid})
+            self.assertEqual(self.call(self.owner, "POST", f"/channels/{self.ch}/members", {"user_id": uid})[0], 200, uid)
 
     def cmd(self, token, text):
         return (self.call(token, "POST", "/commands/execute", {"channel_id": self.ch, "command": text})[1] or {}).get("text", "")
@@ -1384,6 +1387,7 @@ class PostExpiry(IsolatedTest):
         self.assertIn("Rule set", self.cmd(self.owner, "/post expire rule mr 3d"))
         out = self.cmd(self.owner, "/post expire --now")
         self.assertIn("**Post expiry — pass**", out)
+        self.assertNotIn(f"not a member of ttl{self.sfx}", out)
         self.assertEqual(self.call(self.owner, "GET", f"/posts/{gone}")[0], 404)
         self.assertEqual(self.edge_marks(later), {"hourglass_flowing_sand", "two"})
         self.assertEqual(self.call(self.owner, "GET", f"/posts/{person}")[0], 200, "a person's post never goes")
