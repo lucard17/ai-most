@@ -119,8 +119,7 @@ def inbox_put(session: str, sender: str, text: str) -> None:
 
 # An approval is a colleague's word: the event names the next step, so that it is not read as leave to merge.
 APPROVAL_NEXT = ("an approval is not an order to merge: ask the owner what next (merge, wait for the owner's review, "
-                 "other) in the merge request's thread, with buttons; do not merge before the answer, unless merging "
-                 "is within your own standing permissions")
+                 "other), and do not merge before the answer unless an explicit standing rule of yours allows it")
 
 
 def poll(ref: str, e: dict, me_name: str, put: Put = inbox_put) -> bool:

@@ -179,6 +179,7 @@ class Watch(Glab):
         self.flush()
         watch.once()
         (text,) = [t for _, t, _, _ in self.box()]
+        self.assertIn("\n", text, "the approval carries a second line")
         first, nxt = text.split("\n", 1)
         self.assertTrue(first.startswith("✅ @ann approved [backend!12]"))
         self.assertEqual(nxt, watch.APPROVAL_NEXT)

@@ -5,8 +5,8 @@ For a linked MR, approval and its removal, notes by people (not the session's ow
 A green pipeline and anything that happened before linking MUST NOT arrive.
 Merged or closed SHALL unlink the MR.
 
-The approval event SHALL carry, below its first line, the line `an approval is not an order to merge: ask the owner what next (merge, wait for the owner's review, other) in the merge request's thread, with buttons; do not merge before the answer, unless merging is within your own standing permissions`.
-An approval is a colleague's word, and merging is the *[owner](../../../../../docs/glossary.md#owner)*'s call; the event is where a session would first read it otherwise.
+The approval event SHALL carry, below its first line, the line `an approval is not an order to merge: ask the owner what next (merge, wait for the owner's review, other), and do not merge before the answer unless an explicit standing rule of yours allows it`.
+An approval is a colleague's word, and merging is the *[owner](../../../../../docs/glossary.md#owner)*'s call; the event is where a session would first take the approval for leave to merge.
 No other event carries the line.
 
 #### Scenario: the MR is merged

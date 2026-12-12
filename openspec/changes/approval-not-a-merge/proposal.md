@@ -3,8 +3,8 @@
 ## In plain words
 
 When a colleague approves a merge request a session opened, the session's inbox gets `✅ @ann approved backend!12 (a link) «title»`, and nothing more.
-A session that reads it may take the approval for leave to merge, though merging is the *[owner](../../../docs/glossary.md#owner)*'s call unless a standing rule of the session says otherwise.
-After this change the event carries a second line that says so and names the next step: ask the *owner* (and the approver) what next, in the merge request's thread, and do not merge before the answer.
+A session that reads it may take the approval for leave to merge, though merging is the *[owner](../../../docs/glossary.md#owner)*'s call unless an explicit standing rule of the session allows it.
+After this change the event carries a second line that says so and names the next step: ask the *owner* what next, and do not merge before the answer.
 Example: ann approves backend!12 → the inbox gets `✅ @ann approved backend!12 (a link) «title»` and below it `an approval is not an order to merge: ask the owner what next …`.
 
 ## Why
@@ -13,7 +13,7 @@ A session that merged on a colleague's approval alone would act on a peer's word
 
 ## What changes
 
-- The approval event of a linked merge request gets one more line: `an approval is not an order to merge: ask the owner what next (merge, wait for the owner's review, other) in the merge request's thread, with buttons; do not merge before the answer, unless merging is within your own standing permissions`.
+- The approval event of a linked merge request gets one more line: `an approval is not an order to merge: ask the owner what next (merge, wait for the owner's review, other), and do not merge before the answer unless an explicit standing rule of yours allows it`.
 - The removal of an approval, notes, pipelines, merged and closed events stay as they are.
 
 ## Impact
