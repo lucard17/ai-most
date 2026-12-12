@@ -72,6 +72,13 @@ from . import activity, adapters, claude_store, connections, inbox, paths, trace
 
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
 
+# Wake gates (extension point ``wake_gate``, proto/inbox-triage): fn(role, events, now) -> "now" | "hold" | "drop" | None,
+# asked once per pass for a role in chat or auto mode with events since its last wake. ``events`` — the visible
+# unread (line, event) pairs after that wake. "now" from any gate wakes as before; otherwise "hold" leaves the events
+# for a later pass (a batch), "drop" marks them handled for waking (read at the next wake, never lost); None abstains.
+# A gate only defers or spares a wake: it never launches one, never changes an event, and a gate that raises abstains.
+WAKE_GATES: List = []
+
 
 def _env_f(name: str, default: float) -> float:
     try:
@@ -1068,6 +1075,15 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
     woke = box.dir / f"{name}.woke"
     if _floor(box, last, now):
         return
+    if total > prev and WAKE_GATES:
+        gate = _gate_verdict(name, [(i, e) for i, e in box._visible() if i > prev], now)
+        if gate == "hold":
+            _skip(box, "triage-hold")
+            return
+        if gate == "drop":
+            _skip(box, "triage-drop")
+            _write(woke, total, last, wmode)   # handled for waking; the time of the last real wake is kept (the floor)
+            return
     cmd = entry.get("argv")   # a black-box entry: its own command, no liveness, no adapter
     registered = bool(entry.get("listed"))   # an adapter entry of the registry
     aname = str(entry.get("adapter") or _default_adapter())
@@ -1183,6 +1199,25 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
         log(f"wake {name} — {aname} launch failed to start, retry on the next pass")
         wake_failed(name, adapters.KIND, box, n)
         _write(woke, prev, now)
+
+
+def _gate_verdict(name: str, events: list, now: int) -> Optional[str]:
+    """The wake gates' joint word: any "now" wins, then "hold", then "drop"; no gate, no events or only abstentions — None."""
+    if not events:
+        return None
+    said = set()
+    for fn in list(WAKE_GATES):
+        try:
+            v = fn(name, events, now)
+        except Exception as e:   # a gate's failure is an abstention: the wake goes on as without it
+            log(f"{name}: wake gate {getattr(fn, '__name__', '?')} failed ({type(e).__name__}) — ignored")
+            continue
+        if v in ("now", "hold", "drop"):
+            said.add(v)
+    for v in ("now", "hold", "drop"):
+        if v in said:
+            return None if v == "now" else v
+    return None
 
 
 def _when(v: object) -> str:

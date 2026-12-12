@@ -36,9 +36,9 @@ from .connections import Connection, _split
 
 GROUP = "aimost.plugins"
 BUILTIN = {"aimost_gitlab": "gitlab"}   # module → plugin name
-OPTIONAL = {"aimost_health": "health", "aimost_admin": "admin", "aimost_telegram": "telegram"}
+OPTIONAL = {"aimost_health": "health", "aimost_admin": "admin", "aimost_telegram": "telegram", "aimost_triage": "triage"}
 # shipped, off unless listed (PLUGINS / AIMOST_PLUGINS)
-KINDS = ("transport", "source", "delivery", "command", "answer_sink", "text_check", "admission", "notify")
+KINDS = ("transport", "source", "delivery", "command", "answer_sink", "text_check", "admission", "notify", "wake_gate")
 
 # notify channels: plugin name → channel. A channel is an object with ``notify(conn, rows, now=None)``: on each bridge
 # pass it is offered the open questions to the owner (the rows ``waiting`` builds for the pin — key, title, who,
@@ -210,6 +210,14 @@ class Registrar:
         """``sink.answer(conn, q, part, answer, title)``, optional ``sink.rows(conn)`` — see ANSWER_SINKS."""
         self._pending.append(lambda: ANSWER_SINKS.__setitem__(key, (self.plugin.name, sink)))
         return sink
+
+    def wake_gate(self, fn: Callable) -> Callable:
+        """fn(role, events, now) -> "now" | "hold" | "drop" | None — see ``dispatch.WAKE_GATES``; runs only for a role whose
+        own connection has the plugin on."""
+        from . import connections, dispatch
+        g = self._gate(fn, lambda role, events, now: connections.own_connection(role))
+        self._pending.append(lambda: dispatch.WAKE_GATES.append(g))
+        return fn
 
     def notify_channel(self, channel):
         """``channel.notify(conn, rows, now=None)`` — see NOTIFY."""

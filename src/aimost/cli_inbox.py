@@ -53,12 +53,23 @@ def main(argv: List[str]) -> int:
     md.add_argument("value", nargs="?", choices=["chat", "cli", "auto"])
     md.add_argument("--if-unset", action="store_true")
 
+    tr = sub.add_parser("triage", help="the triage plugin's switches and channel rules (aimost inbox triage rules)",
+                        add_help=False)
+    tr.add_argument("rest", nargs=argparse.REMAINDER)
+
     kn = sub.add_parser("known", help="whether the bridge knows each role and would wake it closed (reads only)")
     kn.add_argument("roles", nargs="+", metavar="role")
     kn.add_argument("--json", action="store_true", help="one object per role, in the order given")
 
     a = p.parse_args(argv)
     try:
+        if a.cmd == "triage":   # proto/inbox-triage: the plugin owns its command; the core only hands it over
+            try:
+                from aimost_triage import cli as triage_cli
+            except ImportError:
+                print("aimost inbox: the triage plugin is not installed", file=sys.stderr)
+                return 2
+            return triage_cli.main(a.rest)
         if a.cmd == "known":
             return _known(a.roles, a.json)
         if a.cmd == "name":

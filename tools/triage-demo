@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Run ~20 synthetic inbox events through the triage plugin and print its decisions (proto/inbox-triage).
+
+    tools/triage-demo            Jev when a key exists (TYPESAFE_API_KEY or <config>/typesafe-key), else the stub
+    tools/triage-demo --stub     the local keyword stub, nothing leaves the machine
+
+Only the synthetic events below are ever sent. Rules and state live in a temporary directory, not in your config —
+except the key, which is read from your config when present.
+"""
+import os
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+
+from aimost import paths  # noqa: E402
+
+real_config = paths.config_dir()
+from aimost_triage import classify  # noqa: E402
+
+use_stub = "--stub" in sys.argv[1:]
+try:
+    has_key = bool(classify.key())
+except classify.Unavailable as x:
+    print(f"key refused: {x}")
+    has_key = False
+tmp = tempfile.mkdtemp(prefix="triage-demo-")
+os.environ["AIMOST_CONFIG_DIR"] = tmp
+os.environ["AIMOST_STATE_DIR"] = tmp
+os.environ.pop("AIMOST_INBOX_DIR", None)
+
+from aimost_triage import cli, decide, rules, verdict  # noqa: E402
+
+if has_key and not use_stub:
+    real = os.environ.get("TYPESAFE_API_KEY") or (real_config / "typesafe-key").read_text().strip()
+    os.environ["TYPESAFE_API_KEY"] = real
+    fn, how = classify.jev, f"Jev ({classify.MODEL}) — synthetic events only"
+else:
+    fn, how = classify.stub, ("STUB classifier (keywords) — no TypeSafe key found" if not has_key
+                              else "STUB classifier (keywords) — --stub given")
+
+ROLE = "backend"
+ROLES = ["backend", "frontend", "reviewer", "deployer"]
+OPEN = ["Which index should the orders migration use?"]
+
+for argv in (["on"], ["on", ROLE], ["rule", "town-square", "wake"], ["rule", "builds", "batch-unless-urgent"],
+             ["rule", "kind:gitlab", "classify"], ["rule", "dev-team", "classify"], ["rule", "local", "classify"],
+             ["rule", "random", "skip"], ["rule", "*", "off"]):
+    with open(os.devnull, "w") as null:
+        out, sys.stdout = sys.stdout, null
+        try:
+            cli.main(argv)
+        finally:
+            sys.stdout = out
+
+E = lambda text, **kw: dict({"kind": "message", "via": "chat", "role": "person", "from": "ann"}, text=text, **kw)  # noqa: E731
+G = lambda text: {"kind": "gitlab", "from": "gitlab", "role": "peer", "text": text}  # noqa: E731
+EVENTS = [
+    ("23:05", G("✅ @bob approved backend!41 «Add order index»")),
+    ("23:20", G("💬 @bob on backend!41: nit — rename the variable")),
+    ("23:40", G("❌ pipeline failed on backend!41 (lint)")),
+    ("00:10", E("frontend: can you expose the order total in the API? not urgent", channel="dev-team", from_="carl")),
+    ("00:30", G("✅ @dina approved backend!42 «Bump deps»")),
+    ("01:00", E("thanks!", channel="dev-team", from_="carl")),
+    ("01:15", E("nightly build 812 passed", channel="builds", role="peer", from_="ci")),
+    ("01:40", E("nightly build 813 passed", channel="builds", role="peer", from_="ci")),
+    ("02:00", E("good morning", channel="random", from_="ed")),
+    ("02:30", G("💬 @bob on backend!42: looks fine")),
+    ("03:00", {"kind": "message", "from": "reviewer", "role": "peer", "text": "reviewer → backend: round 2 of backend!41 is done, 2 notes"}),
+    ("03:30", E("@deployer when is the next deploy window?", channel="dev-team")),
+    ("04:00", E("nightly build 814 FAILED: prod is down after migration, 500 on every request", channel="builds", role="peer", from_="ci")),
+    ("04:05", E("prod is down — orders API returns 500, customers blocked", channel="town-square")),
+    ("04:20", E("lol", channel="random", from_="ed")),
+    ("08:00", {"kind": "message", "via": "chat", "channel": "dm", "role": "owner", "from": "owner", "text": "use the btree index on (seller_id, created_at)"}),
+    ("08:10", E("migration index: use btree on seller_id, created_at — answered in the thread", channel="dev-team", from_="ann")),
+    ("08:30", G("❌ pipeline failed on backend!42 (unit tests)")),
+    ("09:00", E("please merge backend!42 when green", channel="dev-team", from_="carl")),
+    ("09:15", {"kind": "reminder", "from": "backend", "role": "owner", "text": "check the overnight batch"}),
+]
+
+print(f"Classifier: {how}\n")
+print("Rules (aimost inbox triage rules):")
+print(cli.show(rules.load()))
+print()
+hdr = f"{'time':5}  {'key':13} {'rule':19} {'decision':8} {'urg':>4} {'owner':>5} {'fwd':9} {'src':16} event"
+print(hdr)
+print("-" * len(hdr))
+decisions = []
+usage = 0
+for t, e in EVENTS:
+    if "from_" in e:
+        e["from"] = e.pop("from_")
+    d = decide(ROLE, e, ROLES, OPEN, rules.load(), classifier=fn)
+    usage += int((d.get("usage") or {}).get("input_tokens") or 0)
+    hh, mm = map(int, t.split(":"))
+    decisions.append(((hh + (24 if hh < 12 else 0)) * 3600 + mm * 60, d))   # the night runs 23:00 → 09:00
+    urg = f"{d['urgent']:.2f}" if "urgent" in d else "—"
+    own = f"{d['needs_owner']:.2f}" if "needs_owner" in d else "—"
+    print(f"{t:5}  {d['key'][:13]:13} {d['rule']:19} {d['wake']:8} {urg:>4} {own:>5} {d.get('forward', ''):9} "
+          f"{d['source'][:16]:16} {e['text'][:60]}")
+
+sent = sum(1 for _, d in decisions if d["rule"] in rules.SENDS_TEXT)
+if fn is classify.stub:
+    print(f"\nWould go to Jev with a key: {sent} of {len(EVENTS)} events (stub: nothing was sent)")
+else:
+    print(f"\nSent to Jev: {sent} of {len(EVENTS)} events, {usage} input tokens")
+counts = {w: sum(1 for _, d in decisions if d["wake"] == w) for w in ("now", "batch", "none")}
+print(f"Decisions: now {counts['now']}, batch {counts['batch']}, no wake {counts['none']}")
+
+# the dispatcher's view: a pass every minute over the events since the last wake
+window = float(os.environ.get("AIMOST_TRIAGE_BATCH_S", 3600))
+print(f"\nWakes, a pass every minute (batch window {window:g} s, AIMOST_TRIAGE_BATCH_S; size 15):")
+arrivals = list(zip(EVENTS, decisions))
+pending, wakes, k = [], 0, 0
+for sec in range(decisions[0][0], decisions[-1][0] + int(window) + 61, 60):
+    while k < len(arrivals) and arrivals[k][1][0] <= sec:
+        pending.append(arrivals[k][1])
+        k += 1
+    if not pending:
+        continue
+    v = verdict(pending, sec)
+    if v == "now":
+        wakes += 1
+        print(f"  {sec // 3600 % 24:02d}:{sec // 60 % 60:02d}  WAKE with {len(pending)} event(s)")
+        pending = []
+    elif v == "drop":
+        pending = []
+print(f"  → {wakes} wakes for {len(EVENTS)} events (without triage: a wake per event or per pass with new events)")
