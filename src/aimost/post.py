@@ -263,7 +263,7 @@ class Poster:
     # ── a post ─────────────────────────────────────────────────────────────────────────────────────────────────────
     def send(self, text: str = "", *, files: List[str] = (), channel: str = "dm", thread: str = "",
              new_thread: bool = False, attach: bool = False, invite: bool = False, plain: bool = False,
-             pin: str = "") -> List[str]:
+             pin: str = "", expire_ms: Optional[int] = None) -> List[str]:
         """A text post (and/or files). ``.md`` without text — the post's text, in parts into the thread when long. → lines
         of output."""
         files = list(files)
@@ -286,7 +286,10 @@ class Poster:
         chunks = [d.message] + d.chunks
         if pin and len(chunks) > 1:
             raise PostError("--pin: the text is longer than one post — shorten it (a pin is one post)")
-        post = {"channel_id": cid, "props": self._props(),
+        props = self._props()
+        if expire_ms:                       # PROTOTYPE (proto/bot-post-ttl): the edge's pass deletes it after this
+            props[P("expires_at")] = int(time.time() * 1000) + expire_ms
+        post = {"channel_id": cid, "props": props,
                 "message": chunks[0] + (f"\n\n_(part 1 of {len(chunks)}, the rest — in the thread)_"
                                         if len(chunks) > 1 else "")}
         if where["thread"]:
@@ -304,7 +307,7 @@ class Poster:
         root = post.get("root_id") or p["id"]
         self._phone_copy(cid, root, chunks[0])
         for i, ch in enumerate(chunks[1:], 2):
-            self.api("POST", "/posts", {"channel_id": cid, "root_id": root, "props": self._props(),
+            self.api("POST", "/posts", {"channel_id": cid, "root_id": root, "props": props,
                                         "message": self.sign(ch) + f"\n\n_(part {i} of {len(chunks)})_"})
             self._phone_copy(cid, root, ch)
         out = [f"posted ({self.conn['NAME']}, post {p['id']}" + (f", {len(chunks)} parts" if len(chunks) > 1 else "") + ") "

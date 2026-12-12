@@ -378,7 +378,10 @@ PATHS = [
     ("POST", r"/users/tokens/revoke", (), _ENA + ("bot-delete", "bot-claim")),
     ("POST", rf"/users/{_I}/tokens", (), ("bot-create",)),
     # the edge's own posts outside an action: an expired status line, the agent directory (never permanent)
-    ("DELETE", rf"/posts/{_I}", (), ("status-expire", "agents-publish")),
+    ("DELETE", rf"/posts/{_I}", (), ("status-expire", "agents-publish", "post-expire")),
+    # PROTOTYPE (proto/bot-post-ttl): the bot-post pass reads the bots' channels and a post's reactions
+    ("GET", rf"/users/{_I}/channels", (), ("post-expire",)),
+    ("GET", rf"/posts/{_I}/reactions", (), ("post-expire",)),
     ("GET", rf"/channels/{_I}/pinned", (), ("agents-publish",)),
     ("POST", rf"/posts/{_I}/(pin|unpin)", (), ("agents-publish",)),
     ("GET", r"/users", ("in_team", "active", "page", "per_page"), ("agents-publish",)),
@@ -1911,6 +1914,11 @@ class Admin:
             out["status_expired"] = self.expire_status()
         except Exception as e:
             self._log(f"admin: sweep: status lines: {type(e).__name__}")
+        try:                                    # PROTOTYPE (proto/bot-post-ttl): the bot-post pass
+            from . import postexpire
+            out["posts_expired"] = postexpire.due(self)
+        except Exception as e:
+            self._log(f"admin: sweep: post-expire: {type(e).__name__}")
         try:
             out["directory"] = 1 if self.directory_due() else 0
         except Exception as e:

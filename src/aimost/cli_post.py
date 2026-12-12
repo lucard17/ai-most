@@ -1,7 +1,9 @@
 """``aimost post`` — post as the role's bot (specs: text, questions).
 
   aimost post [--via <conn>] [--channel <name>|dm|dm:<login>] [--thread <root_id>|--new-thread] [--file <path>]…
-             [--attach] [--invite] [--plain] ["<text>"|-]
+             [--attach] [--invite] [--plain] [--expire <30m|36h|1d>] ["<text>"|-]
+      --expire (PROTOTYPE, proto/bot-post-ttl): the edge's daily pass deletes the post after that long
+      (props ``<prefix>_expires_at``, ms); not for --ask, --pin or --edit
   aimost post [--via …] [--channel …|--thread …] --ask "<question>" "<option>"… [--rec N]
       an option is "<label> :: <meaning>" (or a bare label): the label, at most 40 characters, is the button, and the card
       shows one line per button above them — the label in bold, then its meaning (markdown); --rec N marks one with ⭐.
@@ -44,7 +46,18 @@ from typing import List
 from . import plugins, post, questions
 
 VALUED = ("--via", "--channel", "--thread", "--file", "--edit", "--to", "--pin", "--cancel", "--ttl", "--conclude", "--sink",
-          "--ref")
+          "--ref", "--expire")
+
+
+def duration_ms(v: str):
+    """``30m``, ``36h``, ``1d`` → ms; None — not a duration above zero."""
+    import re
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([mhd])", (v or "").strip().lower())
+    if not m or not float(m.group(1)) > 0:
+        return None
+    return int(float(m.group(1)) * {"m": 60_000, "h": 3_600_000, "d": 86_400_000}[m.group(2)])
+
+
 FLAGS = ("--plain", "--new-thread", "--attach", "--invite", "--open-asks", "--blocking")
 
 
@@ -122,6 +135,13 @@ def main(argv: List[str]) -> int:
                 ttl = -1.0
             if not ttl > 0:
                 return die(f"--ttl {opts['ttl']!r}: hours, a number above zero")
+        expire = None
+        if "expire" in opts:
+            if is_ask or opts.get("edit") or opts.get("pin") or "cancel" in opts or "conclude" in opts:
+                return die("--expire — only for a plain post (not --ask, --pin, --edit, --cancel, --conclude)")
+            expire = duration_ms(opts["expire"])
+            if expire is None:
+                return die(f"--expire {opts['expire']!r}: a duration like 30m, 36h, 1d")
         if not is_ask and len(a) > 1:
             return die("one text argument (quote it); see --help")
         if not is_ask and a == ["-"]:
@@ -158,7 +178,7 @@ def main(argv: List[str]) -> int:
                             blocking="blocking" in flags, sink=opts.get("sink", ""), ref=opts.get("ref", ""), **where)
             else:
                 out = p.send(a[0] if a else "", files=files, attach="attach" in flags, invite="invite" in flags,
-                             plain="plain" in flags, pin=opts.get("pin", ""), **where)
+                             plain="plain" in flags, pin=opts.get("pin", ""), expire_ms=expire, **where)
     except (post.PostError, questions.AskError) as e:
         return die(str(e), e.code)
     except urllib.error.HTTPError as e:

@@ -902,6 +902,34 @@ def post_delete(call: Call) -> str:
             "minutes to press; until then nothing is deleted.")
 
 
+# ── PROTOTYPE (proto/bot-post-ttl): /post expire — the bot-post pass on demand, or its dry run
+POST_EXPIRE_USAGE = ("Usage: `/post expire --dry-run` — list the bot posts the pass would delete now (expired, or marked "
+                     "🗑️ by who may), and why the rest stay; nothing is deleted · `/post expire --now` — run the pass "
+                     "now · the edge owner and the admin confirmers")
+
+
+def post_expire(call: Call) -> str:
+    edge, args = call.edge, [a.lower() for a in call.args]
+    if args not in (["--dry-run"], ["--now"]):
+        return POST_EXPIRE_USAGE
+    from .connections import _split
+    if "admin" not in _split(os.environ.get("AIMOST_PLUGINS", "")):
+        return "Post expiry is not set up on this server — ask the chat admin to enable the admin plugin."
+    from aimost_admin import executor, postexpire
+    a = executor.Admin(edge)
+    try:
+        allowed = call.user_id == edge.edge_owner_id() or call.user_id in a.confirmers()
+    except Exception:
+        allowed = False
+    if call.caller.get("is_bot") or not allowed:
+        return "The post pass is run by the edge owner and the admin confirmers."
+    try:
+        return postexpire.run(a, call.user_name or call.user_id, dry=args == ["--dry-run"])
+    except Exception as e:
+        edge.log(f"admin: post-expire by {call.user_name}: {type(e).__name__}: {e}")
+        return f"The pass did not finish ({type(e).__name__}) — see the edge log; nothing more was deleted."
+
+
 # ── /merge
 MERGE_ARGS = "<repo>!<N>|<repo>#<N> [<role>]"
 MERGE_USAGE = f"Usage: `/merge {MERGE_ARGS}`"
@@ -1033,6 +1061,8 @@ register(Command("user", "invite", "edge", "ask for a person; an admin confirms,
                  who=("owner", "person"), handler=user_invite))
 register(Command("post", "delete", "edge", "ask to delete posts (people named for `posts-delete`); an admin confirms, then they are deleted for good",
                  '<link or post id>… "<why>"', who=("owner", "person"), handler=post_delete))
+register(Command("post", "expire", "edge", "the bot-post pass: dry run or now (edge owner, confirmers)",
+                 "--dry-run | --now", who=("owner", "person"), handler=post_expire))
 register(Command("merge", "", "bridge", "allow one merge request to be merged by a role's session (owner, co-owners, "
                  "confirmers)", MERGE_ARGS, who=("owner", "person"), role_arg=lambda a: 1 if len(a) > 1 else None,
                  min_args=1, target=merge_target, stale="run"))
