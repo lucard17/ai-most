@@ -30,10 +30,10 @@ The check SHALL cover every post the request takes, the thread replies of a root
 
 **What is finished.**
 - A status line (`<prefix>_admin_status`): its result is not `waiting`, or the end of its window (`until`) has passed.
-- A confirmation *[card](../../../../../docs/glossary.md#card)*: it carries an answer (`<prefix>_confirm`) or `aimost_closed`, and its last edit by the *edge* is at least `EDGE_CARD_KEEP_MIN` minutes old.
+- A confirmation *[card](../../../../../docs/glossary.md#card)*: it carries an answer (`<prefix>_confirm`) or `<prefix>_closed`, and its last edit by the *edge* is at least `EDGE_CARD_KEEP_MIN` minutes old.
 - A question *card*: every part is answered, or it is cancelled or declined, and its last edit by the *edge* is at least `EDGE_CARD_KEEP_MIN` minutes old.
 - A press record (`<prefix>_press`): the *card* it names is finished or gone.
-- The agent directory (`aimost_agents`): `EDGE_AGENTS_CHANNEL` does not name its channel.
+- The agent directory (`<prefix>_agents`): `EDGE_AGENTS_CHANNEL` does not name its channel.
 
 **The setting.** `EDGE_CARD_KEEP_MIN` SHALL default to 15; a value under 15 SHALL read as 15, because a *[bridge](../../../../../docs/glossary.md#bridge)* checks a ✅ against its *card* for 15 minutes.
 A value that is not a number SHALL take the default with a log line naming the setting.
@@ -66,6 +66,37 @@ Test: `tests/test_admin.py` (EdgePosts.test_a_waiting_status_line_is_kept) — N
 - **WHEN** a request names a post of the *edge account* outside the log channel that carries none of the kinds above
 - **THEN** refused, naming it as a post of the *edge* this release does not know to be finished
 Test: `tests/test_admin.py` (EdgePosts.test_an_unknown_edge_post_is_refused) — NEW
+
+### Requirement: posts-delete takes a finished request post in a bot's direct message with the edge
+`posts-delete` SHALL take a post of a direct message only when that direct message is between the *edge account* and a *[bot](../../../../../docs/glossary.md#bot)*, the post is written by that *bot*, and it carries `<prefix>_card_request` or `<prefix>_admin`.
+Such a post SHALL be finished: served by the *edge*, or older by the server's time than the 60 seconds within which the *edge* serves a request.
+A request post that is neither SHALL be refused as one the *edge* may still serve.
+
+**Who may ask.** The asker SHALL be the *bot*'s *[bot owner](../../../../../docs/glossary.md#bot-owner)* (`owner_id`) or the *[edge owner](../../../../../docs/glossary.md#edge-owner)*, named for `posts-delete` in `EDGE_ADMIN_ORIGINS`; a *confirmer* SHALL press as for every request, and the copy SHALL come first.
+Anyone else SHALL get the answer a post they cannot read gets, which names nothing of its content.
+
+**What stays refused.** Any other post of that direct message, the *edge account*'s own included, SHALL be refused.
+A direct or group message with a person in it SHALL stay refused, whatever its posts carry.
+
+#### Scenario: a card request its bridge failed to delete
+- **WHEN** bob's *bot* `bob-ops` left a served `<prefix>_card_request` post an hour old in its direct message with the *edge account*, and bob asks `/post delete <its link> "left by a failed delete"`
+- **THEN** the *request card* lists the post, a *confirmer*'s ✅ deletes it, "done 1 of 1"
+Test: `tests/test_admin.py` (RequestResidue.test_a_finished_request_post_is_deleted) — NEW, `tests/test_commands.py` (PostDelete.test_a_request_post_in_a_bot_dm) — NEW
+
+#### Scenario: a request still in its minute
+- **WHEN** the request post is 20 seconds old and not served
+- **THEN** refused as a request the *edge* may still serve
+Test: `tests/test_admin.py` (RequestResidue.test_a_fresh_request_is_kept) — NEW
+
+#### Scenario: someone else's bot
+- **WHEN** alice, who is not the *bot owner* of `bob-ops` and not the *edge owner*, names that post
+- **THEN** "post 1 is not found or not visible to you", nothing recorded
+Test: `tests/test_commands.py` (PostDelete.test_a_request_post_of_another_owners_bot) — NEW
+
+#### Scenario: another post of the same direct message, or a person's direct message
+- **WHEN** a request names an ordinary post of `bob-ops` in that direct message, a post of the *edge account* there, or any post of a direct message between two people
+- **THEN** refused, "a DM or a group message: not allowed"
+Test: `tests/test_admin.py` (RequestResidue.test_other_dm_posts_stay_refused) — NEW
 
 ### Requirement: A status line expires after its outcome
 The *edge* SHALL delete its own status line `EDGE_STATUS_TTL_H` hours after the request's outcome, on its sweep (`EDGE_INVITE_SWEEP_S`); `EDGE_STATUS_TTL_H` SHALL default to 24, and 0 SHALL keep every line.

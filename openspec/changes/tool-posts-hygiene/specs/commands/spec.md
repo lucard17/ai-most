@@ -10,12 +10,15 @@ The last argument SHALL be the reason, in quotes, and SHALL NOT be empty.
 A command without a reason, without a post, with more than 100 posts, or with a link to another server SHALL be answered with the usage line and record nothing.
 
 **Who may ask.** The asker SHALL be a member of the channel of every named post.
-A post that does not exist, or whose channel the asker is not a member of, SHALL be refused with the same answer, "post <n> is not found or not visible to you", which names its position in the command and nothing of its content, and record nothing.
-A caller who is a *[bot](../../../../../docs/glossary.md#bot)* SHALL be refused; a caller whom the `posts-delete` entry of `EDGE_ADMIN_ORIGINS` does not name SHALL be answered that deleting posts is not open to them.
+
+**A request post left behind.** For a request post in a *[bot](../../../../../docs/glossary.md#bot)*'s direct message with the *[edge account](../../../../../docs/glossary.md#edge-account)* (admin spec, "posts-delete takes a finished request post in a *bot*'s direct message with the *edge*") the asker SHALL instead be that *bot*'s *[bot owner](../../../../../docs/glossary.md#bot-owner)* or the *[edge owner](../../../../../docs/glossary.md#edge-owner)*.
+
+**Who is answered alike.** A post that does not exist, or whose channel the asker is not a member of, SHALL be refused with the same answer, "post <n> is not found or not visible to you", which names its position in the command and nothing of its content, and record nothing.
+A caller who is a *bot* SHALL be refused; a caller whom the `posts-delete` entry of `EDGE_ADMIN_ORIGINS` does not name SHALL be answered that deleting posts is not open to them.
 Without the admin plugin the command SHALL answer that deleting posts is not set up on this server.
 
 **What the executor refuses.** A well-formed command the executor refuses SHALL be answered with the reason and leave a `refused` journal line of the asker:
-- a post in a direct or group message;
+- a post in a direct or group message, except a finished request post in a *bot*'s direct message with the *edge account*;
 - a post of the log channel;
 - a post of the *[edge](../../../../../docs/glossary.md#edge)* that is not finished (admin spec, "posts-delete takes the *edge*'s finished posts");
 - post deletion through the API switched off on the server.
@@ -39,6 +42,11 @@ Test: `tests/test_commands.py` (PostDelete.test_usage)
 - **WHEN** bob, not named for `posts-delete`, types a well-formed command, or a *bot* calls it through the slash command endpoint
 - **THEN** bob is answered that deleting posts is not open to them, the *bot* that a request comes from a person; no *request card*
 Test: `tests/test_commands.py` (PostDelete.test_who_may_ask)
+
+#### Scenario: a request post its bridge left behind
+- **WHEN** bob names a served *card* request of his *bot* `bob-ops`, an hour old, in its direct message with the *edge account*, which bob is not a member of
+- **THEN** "recorded — request <id>", and after a *confirmer*'s ✅ the post is gone; alice naming the same post gets "post 1 is not found or not visible to you"
+Test: `tests/test_commands.py` (PostDelete.test_a_request_post_in_a_bot_dm, PostDelete.test_a_request_post_of_another_owners_bot) — NEW
 
 #### Scenario: a live card of the edge
 - **WHEN** alice names a confirmation *[card](../../../../../docs/glossary.md#card)* of the *edge* whose buttons still wait for a press

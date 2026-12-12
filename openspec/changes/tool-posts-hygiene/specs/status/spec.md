@@ -1,8 +1,9 @@
 ## MODIFIED Requirements
 
 ### Requirement: The agent directory is built from bot profiles
-The agent directory SHALL be built from *[bot](../../../../../docs/glossary.md#bot)* profile descriptions (deleted and disabled *bots* excluded) and published as one pinned post with the mark `aimost_agents`, edited in place; a hand-kept list of agents MUST NOT exist.
-A channel SHALL hold at most one directory written by ai-most: a publication finds the directory by its mark among the channel's pinned posts, whoever wrote it, and never adds a second one.
+The agent directory SHALL be built from *[bot](../../../../../docs/glossary.md#bot)* profile descriptions (deleted and disabled *bots* excluded) and published as one pinned post with the mark `<prefix>_agents`, edited in place; a hand-kept list of agents MUST NOT exist.
+A directory SHALL be a pinned post with the mark written by the *[edge account](../../../../../docs/glossary.md#edge-account)* or by a *bot*; a person's post with the mark is not a directory and no publication touches it.
+A publication SHALL look for the directory among the channel's pinned posts by its mark, whoever of those wrote it, and SHALL leave at most one pinned directory in the channel: the *edge* unpins the copies of *bots*, and a client refuses to add one next to another account's.
 No publication SHALL choose a channel by itself: the channel is always one a setting or the caller names.
 
 #### Scenario: nothing changed
@@ -14,11 +15,12 @@ Test: `tests/test_agents.py`
 
 ### Requirement: The edge keeps the agent directory
 When `EDGE_AGENTS_CHANNEL` names a channel by its id, the *[edge](../../../../../docs/glossary.md#edge)* SHALL keep the agent directory in it; empty, the default, the *edge* SHALL publish no directory.
-The directory SHALL list the *bots* of that channel's team as the server lists them (`GET /bots`, page by page), each with its description.
+The directory SHALL list the *bots* of that channel's team: the active members of the team that are *bots* (`GET /users?in_team=<team id>&active=true`, page by page, `is_bot` set), each with its description.
+The *bot owner* of each SHALL be read from `GET /bots` (page by page, `user_id` → `owner_id`); `GET /bots` alone does not say which team a *bot* is in.
 A failed publication SHALL be a log line, tried again on the next sweep, and SHALL NOT change the result of any action.
 
 **Whose.** "Whose" SHALL be `@<login>` of the *[bot owner](../../../../../docs/glossary.md#bot-owner)* (`owner_id`), read from the server.
-It SHALL be "shared" when the server records the *[edge account](../../../../../docs/glossary.md#edge-account)* as its `owner_id`, or the *bot*'s login is listed in `EDGE_AGENTS_SHARED`.
+It SHALL be "shared" when the server records the *edge account* as its `owner_id`, or the *bot*'s login is listed in `EDGE_AGENTS_SHARED`.
 The *bots* listed in `EDGE_AGENTS_SERVICE` SHALL be named apart as service *bots*, as a client's `BOT_SERVICE` names them.
 
 **When.** The *edge* SHALL publish after the result of an executed `bot-create`, `bot-enable`, `bot-delete`, `bot-rename` or `bot-prefix-rename`, or of a rollback of one, when the result is `done` or `partial`.
