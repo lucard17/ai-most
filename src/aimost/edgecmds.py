@@ -921,10 +921,11 @@ def _rules_text(a, cid: str) -> str:
     if pe.channel_off(a, cid):
         lines.append("_This channel is switched off: no bot post here goes by itself (`/post expire channel on`)._")
     for k in pe.KINDS:
-        v, src = r.get(k, ("", ""))
+        v, src = r.get(k, ("", "", 0))[:2]
         lines.append(f"- `{k}` — " + (("stays" if v == "off" else f"goes after {v}") +
                                        (" · edge default" if src == "default" else "") if v else "stays (no rule)"))
-    lines.append("A post's own `--expire` is stronger than a rule; ♾️ by its bot's owner keeps it for good.")
+    lines.append("A rule counts from when it was set, never back; a post's own `--expire` is stronger than a rule; ♾️ by "
+                 "its bot's owner keeps it for good.")
     return "\n".join(lines)
 
 
@@ -985,24 +986,41 @@ def post_expire(call: Call) -> str:
     if args == ["--now"] and not pe.enabled(a):
         return ("Post expiry is off on this edge (`EDGE_POST_EXPIRE`) — no pass runs; `/post expire --dry-run` shows "
                 "what it would do.")
+    dry = args == ["--dry-run"]
+    pe.spawn(lambda: _post_expire_job(edge, call.user_id, call.user_name or call.user_id, dry))
+    return ("Started — the " + ("dry run" if dry else "pass") + " reads every bot channel; its report comes to your "
+            "direct message with the edge account.")
+
+
+def _post_expire_job(edge: "Edge", uid: str, by: str, dry: bool) -> None:
+    """A pass or dry run off the slash command's request (the edge serves one request at a time): its report goes to
+    the caller's direct message with the edge account; a failure is a log line and a short note there."""
+    from aimost_admin import executor, postexpire as pe
     try:
-        return pe.run(a, call.user_name or call.user_id, dry=args == ["--dry-run"])
+        text = pe.run(executor.Admin(edge), by, dry=dry)
     except Exception as e:
-        edge.log(f"admin: post-expire by {call.user_name}: {type(e).__name__}: {e}")
-        return f"The pass did not finish ({type(e).__name__}) — see the edge log."
+        edge.log(f"admin: post-expire by {by}: {type(e).__name__}: {e}")
+        text = f"The post expiry {'dry run' if dry else 'pass'} did not finish ({type(e).__name__}) — see the edge log."
+    try:
+        dm = edge.api("POST", "/channels/direct", [uid, edge.me()])["id"]
+        edge.api("POST", "/posts", {"channel_id": dm, "message": text})
+    except Exception as e:
+        edge.log(f"admin: post-expire report to {by}: {type(e).__name__}")
 
 
 # ── /post purge — a system admin or the edge owner deletes the posts of a channel marked 🗑️, behind their own ✅
-POST_PURGE_HELP = ("`/post purge` — in a channel: the edge lists the posts here that carry a 🗑️ (anyone's) on a card; "
-                   "your ✅ within 15 minutes deletes exactly those, their text kept in the edge's journal. A system "
-                   "admin or the edge owner. Never: a pinned post, a root whose thread has another person's reply, the "
-                   "admin log channel.")
+def _post_purge_help() -> str:
+    from aimost_admin import postpurge
+    return (f"`/post purge` — in a channel: the edge lists the posts here that carry a 🗑️ (anyone's) on a card; your ✅ "
+            f"within {postpurge.window_min()} minutes deletes exactly those, their text kept in the edge's journal. A "
+            "system admin or the edge owner. Never: a pinned post, a root whose thread has another person's reply, the "
+            "admin log channel.")
 
 
 def post_purge(call: Call) -> str:
     edge, args = call.edge, call.args
     if args and args[0].lower() == "help":
-        return POST_PURGE_HELP
+        return _post_purge_help()
     if args:
         return "Usage: `/post purge` — no arguments; type it in the channel to purge."
     from .connections import _split

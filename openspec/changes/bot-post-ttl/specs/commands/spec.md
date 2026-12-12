@@ -14,9 +14,11 @@ A rule and the switch SHALL be set only by a channel admin (`scheme_admin` of th
 The *edge* SHALL keep them in its state while the pass is off, and every change SHALL be a *[journal](../../../../../docs/glossary.md#journal)* line naming who, the channel and what.
 Anyone may read the rules.
 
-**The pass on demand.** `/post expire --dry-run` SHALL answer with what a pass would do now, writing nothing: each post with the source of its term and the days left, what would go, what waits, what ♾️ keeps, which reactions are ignored and what is never deleted.
-`/post expire --now` SHALL run the pass and answer with its report; it SHALL be refused while `EDGE_POST_EXPIRE` is off.
-Both SHALL be open only to the *edge owner* and the *[confirmers](../../../../../docs/glossary.md#confirmer)*, because the report names posts of channels the caller may not be in.
+**The pass on demand.** `/post expire --dry-run` SHALL report what a pass would do now, writing nothing: each post with the source of its term and the days left, what would go, what waits, what ♾️ keeps, which reactions are ignored and what is never deleted.
+`/post expire --now` SHALL run the pass; it SHALL be refused while `EDGE_POST_EXPIRE` is off.
+Both SHALL run apart from the slash command's request: the command SHALL answer at once that it started, and the report SHALL come as a post into the caller's direct message with the *[edge account](../../../../../docs/glossary.md#edge-account)*.
+
+**Who may run it.** Both SHALL be open only to the *edge owner* and the *[confirmers](../../../../../docs/glossary.md#confirmer)*, because the report names posts of channels the caller may not be in.
 A command of any other shape SHALL be answered with the usage line and change nothing.
 
 #### Scenario: a channel admin sets a rule
@@ -26,12 +28,12 @@ Test: `tests/test_post_expiry.py` (ExpireCommand.test_rules_are_set_by_channel_a
 
 #### Scenario: the pass on demand
 - **WHEN** bob types `/post expire --now`, then ann, the *edge owner*, types `--dry-run` and `--now`
-- **THEN** bob is refused; the dry run deletes nothing; the pass deletes the post past its term and answers "deleted 1"
-Test: `tests/test_post_expiry.py` (ExpireCommand.test_the_pass_is_for_the_edge_owner_and_confirmers, ExpireCommand.test_a_bot_is_refused) — NEW, `tests/test_admin_it.py` (PostExpiry.test_the_pass_on_a_real_server) — NEW
+- **THEN** bob is refused; each of ann's commands answers "Started" at once, the dry run's report in her direct message with the *edge account* deletes nothing, and the pass's report there says "deleted" once the post carried ⏳ from an earlier pass
+Test: `tests/test_post_expiry.py` (ExpireCommand.test_the_pass_runs_off_the_request_and_reports_by_dm, ExpireCommand.test_the_command_does_not_wait_for_the_pass, ExpireCommand.test_a_bot_is_refused) — NEW, `tests/test_admin_it.py` (PostExpiry.test_the_pass_on_a_real_server) — NEW
 
 #### Scenario: the pass is off on the edge
 - **WHEN** `EDGE_POST_EXPIRE` is off and ann types `/post expire --now`, `rules` and `rule mr 3d`
-- **THEN** `--now` is refused naming the setting, `rules` says the pass is off, and the rule is kept
+- **THEN** `--now` is refused naming the setting, `rules` and the dry run's report say the pass is off, and the rule is kept
 Test: `tests/test_post_expiry.py` (ExpireCommand.test_off_on_the_edge) — NEW
 
 ### Requirement: `/post purge` is open to system admins and the edge owner

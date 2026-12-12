@@ -28,16 +28,19 @@ A channel that collected many marked posts has no single action to clear them.
 - **The rules of a channel.** `/post expire rule <kind> <duration|off>` sets how long the *bots*' posts of that kind live in the current channel; `/post expire rules` shows them.
   `/post expire channel off|on` switches the channel off as a whole, keeping its rules.
   A channel admin and the *[edge owner](../../../docs/glossary.md#edge-owner)* set them; `EDGE_POST_RULES_DEFAULT` gives the rules where a channel has none, empty by default.
+  A rule never reaches back: it counts from the later of the post's creation and the time it was set.
 - **The countdown, ♾️ and 🗑️.** The pass puts ⏳ and a keycap digit of the whole days left on each post with a term and renews them: 0️⃣ in the last day, ⏳ alone at ten days or more.
-  ♾️ by the *bot owner*, the *edge owner* or a login in `EDGE_POST_TRASHERS` keeps the post for good, and the *edge* takes its countdown off.
+  A term deletes a post only after it carried ⏳ through at least one pass; where the *[edge account](../../../docs/glossary.md#edge-account)* is not in the channel, nothing goes.
+  ♾️ by the *bot owner*, the *edge owner* or a user id in `EDGE_POST_TRASHERS` keeps the post for good, and the *edge* takes its countdown off; ♾️ wins over 🗑️.
   🗑️ by the same people deletes the post once it has stood `EDGE_POST_TRASH_GRACE_MIN` minutes, 720 by default.
-- **What the pass never deletes:** a person's post, the *[edge account](../../../docs/glossary.md#edge-account)*'s own post, a pinned post, a post of the admin log channel, and a root whose thread has a reply by anyone but its own *bot* and the *edge account*.
+- **What the pass never deletes:** a person's post, the *edge account*'s own post, a pinned post, anything in the admin log channel or in a direct or group message, and a root whose thread has a reply by anyone but its own *bot* and the *edge account*.
+  Each post is read again right before its delete; one that changed is skipped.
 - **The pass and its switches.** `EDGE_POST_EXPIRE=on` switches the pass on; it is off by default, and the first sweep after it goes off takes the *edge*'s countdowns off.
   The sweep runs the pass every `EDGE_POST_EXPIRE_EVERY_H` hours (24; 0 — only on demand), counted from the last pass on disk, and the pass reads `EDGE_POST_SCAN_DAYS` days back (30).
-  `/post expire --dry-run` shows what the pass would do and why, writing nothing; `/post expire --now` runs it; both are for the *edge owner* and the *confirmers*.
-  Every deletion is a *journal* line with the post's text, and every pass one *journal* line and one log line with its counts.
+  `/post expire --dry-run` shows what the pass would do and why, writing nothing; `/post expire --now` runs it; both are for the *edge owner* and the *confirmers*, run apart from the request and send the report to the caller's direct message with the *edge account*.
+  Every deletion is a *journal* line with the post's text and the texts of the replies deleted with it, and every pass one *journal* line and one log line with its counts.
 - **`/post purge`.** A system admin or the *edge owner* types it in a channel; the *edge* posts a *[card](../../../docs/glossary.md#card)* there listing every post that carries a 🗑️, with its author, first line and who put the 🗑️, and the posts it will not take.
-  The asker's ✅ within 15 minutes deletes exactly the posts listed, if the channel still gives the same list; the *card* goes after the press or after its window.
+  The asker's ✅ within 15 minutes deletes exactly the posts listed, if the channel still gives the same list, its threads included; the *card* goes after the press or after its window.
   Each deleted post's text is a *journal* line, and one line goes into the admin log channel.
   It does not depend on `EDGE_POST_EXPIRE`.
 

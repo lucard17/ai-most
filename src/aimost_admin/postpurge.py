@@ -4,8 +4,10 @@
 The command lists them on a card the edge posts where it was typed — author, first line, who put the 🗑️ — people's
 posts included and with no grace; the posts that may not go are named apart: a pinned post, a root whose thread has a
 reply by a person other than its author, a post of the edge account. ✅ by the one who asked, within the confirmation's
-15 minutes and once, deletes exactly the posts listed: the press reads the channel again and refuses when the list's
-fingerprint changed. Every deleted post's text is a journal line; one line goes into the admin log channel. The card is
+15 minutes (the confirmation window) and once, deletes exactly the posts listed: the press reads the channel again and
+refuses when the list's fingerprint (posts, their edits, who marked them, their thread replies) changed, and each post is
+read again right before its delete. The texts of the thread replies the server takes with a root go into the journal
+too. Every deleted post's text is a journal line; one line goes into the admin log channel. The card is
 deleted after the press; an unpressed one by the sweep once its window has passed. Independent of ``EDGE_POST_EXPIRE``.
 """
 
@@ -27,7 +29,16 @@ from . import postexpire as pe
 
 ACTION = "posts-purge"
 PURGE = P("purge")
-MAX_LISTED = 100                        # as many as one posts-delete request takes
+MAX_LISTED = 100                        # EDGE_POST_PURGE_MAX: posts one card lists at most (as one posts-delete takes)
+
+
+def max_listed(a) -> int:
+    return int(a.setting("EDGE_POST_PURGE_MAX", MAX_LISTED, 1))
+
+
+def window_min() -> int:
+    from .executor import TTL_S
+    return TTL_S // 60
 
 
 def may_purge(a, user: dict) -> bool:
@@ -53,22 +64,24 @@ def _people(a, uids) -> Dict[str, dict]:
 
 
 def collect(a, cid: str) -> Tuple[List[dict], List[dict]]:
-    """The posts of the channel that carry a 🗑️ → (listed, skipped). An item: {post, author, text, trashers, edit_at}
-    and for a skipped one ``why``. Reads only."""
+    """The posts of the channel that carry a 🗑️ → (listed, skipped). An item: {post, author, author_id, text,
+    trashers, edit_at, replies: [[id, update_at]…]} and for a skipped one ``why``. Reads only."""
     a.action = ACTION
     try:
         me = a.edge.me()
         since = int(a.clock() * 1000) - int(a.setting("EDGE_POST_SCAN_DAYS", pe.SCAN_DAYS) * pe.DAY_MS)
         login = pe.Names(a)
         listed, skipped = [], []
-        for p in pe.posts(a, cid, since):
+        got, _ = pe.posts(a, cid, since)
+        for p in sorted(got, key=lambda x: -x.get("create_at", 0)):
             if p.get("delete_at"):
                 continue
             trash = sorted({r.get("user_id") for r in pe.reactions(a, p) if r.get("emoji_name") == pe.TRASH})
             if not trash:
                 continue
             item = {"post": p["id"], "author": login(p.get("user_id", "")), "text": pe.first_line(p),
-                    "trashers": [login(u) for u in trash], "edit_at": int(p.get("edit_at") or 0)}
+                    "trashers": [login(u) for u in trash], "edit_at": int(p.get("edit_at") or 0),
+                    "author_id": p.get("user_id"), "root": not p.get("root_id"), "replies": []}
             if p.get("user_id") == me:
                 skipped.append(dict(item, why="a post of the edge — `/post delete` takes it when it is finished"))
                 continue
@@ -76,7 +89,9 @@ def collect(a, cid: str) -> Tuple[List[dict], List[dict]]:
                 skipped.append(dict(item, why="pinned — unpin it first"))
                 continue
             if not p.get("root_id"):
-                others = [u for u in set(pe.thread_authors(a, p)) if u not in (p.get("user_id"), me)]
+                replies = pe.thread_replies(a, p["id"])
+                item["replies"] = [[r.get("id"), int(r.get("update_at") or 0)] for r in replies]
+                others = [u for u in {r.get("user_id") for r in replies} if u not in (p.get("user_id"), me)]
                 people = sorted(login(u) for u, x in _people(a, others).items() if not x.get("is_bot"))
                 if people:
                     skipped.append(dict(item, why="its thread has replies by " + ", ".join("@" + x for x in people) +
@@ -90,7 +105,7 @@ def collect(a, cid: str) -> Tuple[List[dict], List[dict]]:
 
 
 def fingerprint(cid: str, listed: List[dict]) -> str:
-    raw = json.dumps({"channel": cid, "posts": [[x["post"], x["edit_at"], x["trashers"]] for x in listed]},
+    raw = json.dumps({"channel": cid, "posts": [[x["post"], x["edit_at"], x["trashers"], x["replies"]] for x in listed]},
                      sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -104,7 +119,7 @@ def card_text(cname: str, listed: List[dict], skipped: List[dict], more: int, as
     if skipped:
         lines.append(f"\nNot taken ({len(skipped)}):")
         lines += [f"- @{x['author']} — “{x['text']}” · {x['why']}" for x in skipped]
-    lines.append(f"\nAsked by @{asker}; only @{asker} presses, within 15 minutes.")
+    lines.append(f"\nAsked by @{asker}; only @{asker} presses, within {window_min()} minutes.")
     return "\n".join(lines)
 
 
@@ -130,8 +145,8 @@ def ask(a, call) -> str:
     if ch.get("id") == log or not ID.fullmatch(str(ch.get("id") or "")):
         return "Cannot purge — the admin log channel is the audit: it is not purged."
     listed, skipped = collect(a, ch["id"])
-    more = max(0, len(listed) - MAX_LISTED)
-    listed = listed[:MAX_LISTED]
+    more = max(0, len(listed) - max_listed(a))
+    listed = listed[:max_listed(a)]
     cname = "~" + (ch.get("name") or ch["id"])
     if not listed:
         a.journal(action=ACTION, by=call.user_name, channel=ch["id"], result="nothing", skipped=len(skipped))
@@ -160,8 +175,30 @@ def ask(a, call) -> str:
         a._log(f"admin: posts-purge: the card's record was not written ({type(e).__name__})")
     a.journal(action=ACTION, by=call.user_name, channel=ch["id"], card=card.get("id"), fingerprint=fp,
               posts=[x["post"] for x in listed], result="asked")
-    return (f"The list of {len(listed)} post(s) is posted here — your ✅ on it within 15 minutes deletes exactly those; "
+    return (f"The list of {len(listed)} post(s) is posted here — your ✅ on it within {window_min()} minutes deletes "
+            "exactly those; "
             "nothing is deleted until then.")
+
+
+def _changed(a, x: dict, me: str):
+    """The post read again right before its delete → (why it may no longer go, or None; its thread replies; the post)."""
+    try:
+        p = a.api("GET", f"/posts/{x['post']}") or {}
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return "gone already", [], {}
+        raise
+    if p.get("delete_at"):
+        return "gone already", [], p
+    if p.get("is_pinned"):
+        return "pinned since the card", [], p
+    if not any(r.get("emoji_name") == pe.TRASH for r in a.api("GET", f"/posts/{x['post']}/reactions") or []):
+        return "the 🗑️ was taken off", [], p
+    replies = pe.thread_replies(a, x["post"]) if x["root"] else []
+    others = [u for u in {r.get("user_id") for r in replies} if u not in (x["author_id"], me)]
+    if any(not who.get("is_bot") for who in _people(a, others).values()):
+        return "a person replied since the card", [], p
+    return None, replies, p
 
 
 def _button_path() -> str:
@@ -212,7 +249,7 @@ def press(a, body: dict) -> dict:
             raise Refused("only the one who asked presses this — run `/post purge` yourself")
         if time.time() - float(ctx.get("at") or 0) > TTL_S:
             _drop_card(a, pid)
-            raise Refused("15 minutes passed — run `/post purge` again")
+            raise Refused(f"{window_min()} minutes passed — run `/post purge` again")
         who = a.api("GET", f"/users/{user}") or {}
         if not may_purge(a, who):
             raise Refused("a purge is pressed by a system admin or the edge owner")
@@ -224,22 +261,29 @@ def press(a, body: dict) -> dict:
             return {"ephemeral_text": "Purge declined — nothing deleted."}
         cid = ctx["channel"]
         listed, _ = collect(a, cid)
-        listed = listed[:MAX_LISTED]
+        listed = listed[:max_listed(a)]
         if not hmac.compare_digest(fingerprint(cid, listed), str(ctx.get("fp"))):
             a.journal(action=ACTION, by=by, channel=cid, card=pid, result="refused",
                       why="the list changed after the card")
             _drop_card(a, pid)
             return {"ephemeral_text": "Purge refused — the list changed after the card (a 🗑️, a post or a reply); "
                                       "nothing deleted. Run `/post purge` again."}
-        done, failed = 0, None
+        done, failed, skipped = 0, None, 0
+        me = a.edge.me()
         for x in listed:
             a.action = ACTION
             try:
-                post = a.api("GET", f"/posts/{x['post']}") or {}
+                why, replies, post = _changed(a, x, me)
+                if why:
+                    skipped += 1
+                    a.journal(action=ACTION, by=by, channel=cid, card=pid, post=x["post"], author=x["author"],
+                              result=f"skipped: changed — {why}")
+                    continue
                 a.api("DELETE", f"/posts/{x['post']}")
                 done += 1
                 a.journal(action=ACTION, by=by, channel=cid, card=pid, post=x["post"], author=x["author"],
-                          trashers=x["trashers"], message=post.get("message") or "", result="deleted")
+                          trashers=x["trashers"], message=post.get("message") or "",
+                          replies=pe.replies_record(replies), result="deleted")
             except Exception as e:
                 failed = failed or (a.api_error(e) if isinstance(e, urllib.error.HTTPError) else type(e).__name__)
                 a.journal(action=ACTION, by=by, channel=cid, card=pid, post=x["post"], author=x["author"],
@@ -247,15 +291,16 @@ def press(a, body: dict) -> dict:
             finally:
                 a.action = None
         a.journal(action=ACTION, by=by, channel=cid, card=pid, fingerprint=ctx.get("fp"), result="done",
-                  done=done, total=len(listed))
+                  done=done, skipped=skipped, total=len(listed))
         _drop_card(a, pid)
         try:
             cname = "~" + ((a.api("GET", f"/channels/{cid}") or {}).get("name") or cid)
         except Exception:
             cname = cid
-        a.log_post(f"🗑️ @{by} purged {done} post(s) in {cname}" + (f" · {len(listed) - done} failed: {code(failed, 80)}"
-                                                                    if failed else ""))
+        a.log_post(f"🗑️ @{by} purged {done} post(s) in {cname}" + (f" · skipped: changed {skipped}" if skipped else "")
+                   + (f" · {len(listed) - done - skipped} failed: {code(failed, 80)}" if failed else ""))
         return {"ephemeral_text": f"Purged {done} of {len(listed)} post(s)" +
+                                  (f"; skipped: changed {skipped}" if skipped else "") +
                                   (f"; the rest failed: {failed}" if failed else "") + " — the journal keeps their text."}
     except Refused as e:
         a.journal(action=ACTION, card=pid, requester=user, result="refused", why=str(e))

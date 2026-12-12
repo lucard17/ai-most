@@ -23,6 +23,11 @@
 - [x] `edgecmds.py`: `/post purge`.
 - Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests --top-level-directory tests -k Purge` — green.
 
+## 4a. After the review (13.12)
+- [x] `tests/test_post_expiry.py` (Rules, Never, Recheck, Reactions, ExpireCommand, PurgeChecks): red on the first version — a rule that reaches back, a term that deletes without an earlier ⏳, a channel the edge is not in, direct and group messages, a change after the scan, the replies in the journal, a failing channel, the page limit, one pass at a time, the report by DM, ♾️ over 🗑️, `EDGE_POST_TRASHERS` as ids, the purge's fingerprint with the threads, its read-again and its settings.
+- [x] `postexpire.py`, `postpurge.py`, `edgecmds.py`: those changes.
+- Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests --top-level-directory tests -p test_post_expiry.py` — green.
+
 ## 5. Over a real server
 - [x] `tests/integration/edge-up.sh`: `EDGE_POST_EXPIRE=on`, `EDGE_POST_EXPIRE_EVERY_H=0`.
 - [x] `tests/test_admin_it.py` (PostExpiry.test_the_pass_on_a_real_server, PostExpiry.test_purge_on_a_real_server), `tests/test_post.py` (Basics.test_kind_and_expire_go_into_the_props).
@@ -33,6 +38,6 @@
 - [x] `docs/commands.md`: `/post expire` and `/post purge` in the table.
 - [x] `docs/glossary.md`: *expiry pass*, *post kind*.
 - [x] `README.md`: one line in the first run on bot posts that go by themselves.
-- [x] `src/aimost/data/config/edge.env.example`, `src/aimost/edge.py` (settings list): the six new settings with their defaults.
+- [x] `src/aimost/data/config/edge.env.example`, `src/aimost/edge.py` (settings list): the eight new settings with their defaults.
 - [x] `docs/backlog.md`: the three ideas set aside (expiry after a merge, the flags with `--ask`/`--pin`/`--edit`, the bridge telling the edge).
 - Verify: `AIMOST_IT=0 python3 -m unittest tests.test_openspec_shape tests.test_glossary tests.test_prose_lines` — green.

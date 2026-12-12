@@ -1375,6 +1375,28 @@ class PostExpiry(IsolatedTest):
         rs = self.call(self.owner, "GET", f"/posts/{pid}/reactions")[1] or []
         return {r["emoji_name"] for r in rs if r["user_id"] == IT["AIMOST_IT_EDGE_BOT_ID"]}
 
+    def wait(self, what, ok, timeout=30):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            got = ok()
+            if got:
+                return got
+            time.sleep(0.4)
+        raise AssertionError("never happened: " + what)
+
+    def reports(self):
+        """The pass's reports in the owner's direct message with the edge account, newest first."""
+        dm = self.call(self.owner, "POST", "/channels/direct", [IT["AIMOST_IT_USER_ID_OWNER"], IT["AIMOST_IT_EDGE_BOT_ID"]])[1]
+        posts = (self.call(self.owner, "GET", f"/channels/{dm['id']}/posts?per_page=30")[1] or {}).get("posts") or {}
+        return [p["message"] for p in sorted(posts.values(), key=lambda p: -p["create_at"])
+                if p["user_id"] == IT["AIMOST_IT_EDGE_BOT_ID"] and p["message"].startswith("**Post expiry")]
+
+    def now_pass(self):
+        """`/post expire --now` answers at once; the report comes to the caller's direct message with the edge."""
+        before = len(self.reports())
+        self.assertIn("Started", self.cmd(self.owner, "/post expire --now"))
+        return self.wait("the pass's report", lambda: (self.reports() if len(self.reports()) > before else None))[0]
+
     def test_the_pass_on_a_real_server(self):
         now = int(time.time() * 1000)
         gone = self.call(self.dep, "POST", "/posts", {"channel_id": self.ch, "message": f"old status {self.sfx}",
@@ -1385,15 +1407,17 @@ class PostExpiry(IsolatedTest):
         self.call(self.owner, "POST", "/reactions", {"user_id": IT["AIMOST_IT_USER_ID_OWNER"], "post_id": person,
                                                     "emoji_name": "wastebasket"})
         self.assertIn("Rule set", self.cmd(self.owner, "/post expire rule mr 3d"))
-        out = self.cmd(self.owner, "/post expire --now")
-        self.assertIn("**Post expiry — pass**", out)
+        out = self.now_pass()
         self.assertNotIn(f"not a member of ttl{self.sfx}", out)
-        self.assertEqual(self.call(self.owner, "GET", f"/posts/{gone}")[0], 404)
+        self.assertEqual(self.call(self.owner, "GET", f"/posts/{gone}")[0], 200, "the first pass only marks it")
+        self.assertEqual(self.edge_marks(gone), {"hourglass_flowing_sand", "zero"})
         self.assertEqual(self.edge_marks(later), {"hourglass_flowing_sand", "two"})
+        self.now_pass()
+        self.assertEqual(self.call(self.owner, "GET", f"/posts/{gone}")[0], 404)
         self.assertEqual(self.call(self.owner, "GET", f"/posts/{person}")[0], 200, "a person's post never goes")
         self.call(self.owner, "POST", "/reactions", {"user_id": IT["AIMOST_IT_USER_ID_OWNER"], "post_id": later,
                                                     "emoji_name": "infinity"})
-        self.cmd(self.owner, "/post expire --now")
+        self.now_pass()
         self.assertEqual(self.edge_marks(later), set(), "♾️ by the bot's owner: the countdown is taken off")
         self.assertIn("edge owner and the admin confirmers", self.cmd(IT["AIMOST_IT_TOKEN_COLLEAGUE"], "/post expire --now"))
 

@@ -88,9 +88,32 @@ class Rules(Expiry):
     def test_own_expiry_is_stronger_than_a_rule(self):
         pe.set_rule(self.admin(), self.news, "status", "10d")
         pid = self.put(kind="status", expire_s=3600)
+        self.run_pass(after_s=60)
         self.run_pass(after_s=3700)
         self.assertNotIn(pid, self.c.posts)
         self.assertEqual(self.deleted()[0]["source"], "--expire")
+
+    def test_a_term_deletes_only_after_a_pass_with_the_hourglass(self):
+        pid = self.put(expire_s=-DAY)                           # past its term before the edge ever saw it
+        out = self.run_pass()
+        self.assertIn(pid, self.c.posts, "the first pass only marks it")
+        self.assertEqual(self.marks(pid), {pe.COUNT, "zero"})
+        self.assertIn("marked now, goes at the next pass", out)
+        self.run_pass(after_s=60)
+        self.assertNotIn(pid, self.c.posts)
+
+    def test_a_rule_never_reaches_back(self):
+        old = self.put(kind="mr", at=int((self.now - 10 * DAY) * 1000))
+        pe.set_rule(self.admin(), self.news, "mr", "3d")
+        self.run_pass(after_s=60)
+        self.assertIn(old, self.c.posts)
+        self.assertEqual(self.marks(old), {pe.COUNT, "two"}, "counted from the rule, not from the post")
+        self.run_pass(after_s=2 * DAY)
+        self.assertIn(old, self.c.posts)
+        self.run_pass(after_s=3 * DAY + 60)
+        self.assertNotIn(old, self.c.posts)
+        rules = json.loads((self.tmp / "state" / "post-rules.json").read_text())
+        self.assertEqual(rules[self.news]["rules"]["mr"], {"d": "3d", "at": int(self.now * 1000)})
 
     def test_no_term_stays_untouched(self):
         pe.set_rule(self.admin(), self.news, "mr", "1d")
@@ -100,25 +123,29 @@ class Rules(Expiry):
         self.assertEqual(self.marks(pid), set())
 
     def test_a_rule_off_overrides_the_edge_default(self):
-        self.make_edge(EDGE_POST_RULES_DEFAULT="status=1d,bogus=2d")
+        self.make_edge(EDGE_POST_EXPIRE="on", EDGE_POST_RULES_DEFAULT="status=1d,bogus=2d")
         a = self.admin()
-        self.assertEqual(pe.rules_for(a, self.news), {"status": ("1d", "default")})
+        self.assertEqual({k: v[:2] for k, v in pe.rules_for(a, self.news).items()}, {"status": ("1d", "default")})
         self.assertTrue(any("bogus" in x for x in self.lines), "a pair that is not one is named in the log")
-        pid = self.put(kind="status")
+        pid = self.put(kind="status", at=int((self.now - 5 * DAY) * 1000))
         quiet = self.c.channel(self.team, "quiet", "O", {self.bot, self.c.me})
         kept = self.put(kind="status", channel=quiet)
         pe.set_rule(a, quiet, "status", "off")
-        self.run_pass(after_s=DAY + 60)
+        self.run_pass(after_s=60)
+        self.assertIn(pid, self.c.posts, "a default does not reach back either: it counts from when the edge saw it")
+        self.run_pass(after_s=DAY + 120)
         self.assertNotIn(pid, self.c.posts, "the default applies where the channel has no rule")
         self.assertIn(kept, self.c.posts, "off in the channel overrides the default")
 
     def test_the_dry_run_deletes_and_marks_nothing(self):
         pe.set_rule(self.admin(), self.news, "mr", "5d")
-        due = self.put(kind="mr", text="old announcement", at=int((self.now - 6 * DAY) * 1000))
+        due = self.put(kind="mr", text="old announcement", expire_s=-60)
+        self.c.react(due, self.c.me, pe.COUNT)                   # marked by an earlier pass
         later = self.put(kind="mr", text="fresh announcement")
         writes = len(self.c.writes)
         out = self.run_pass(after_s=60, dry=True)
         self.assertEqual(len(self.c.writes), writes, "nothing written")
+        self.assertFalse((self.tmp / "state" / "post-defaults.json").exists())
         self.assertIn(due, self.c.posts)
         self.assertIn("rule mr 5d", out)
         self.assertIn("4 d left", out)
@@ -137,6 +164,14 @@ class Reactions(Expiry):
         self.run_pass(after_s=3 * DAY)
         self.assertIn(pid, self.c.posts)
         self.assertEqual(self.marks(pid), set())
+
+    def test_infinity_wins_over_the_wastebasket(self):
+        pid = self.put()
+        self.c.react(pid, self.ann, pe.TRASH, at=int(self.now * 1000))
+        self.c.react(pid, self.ann, pe.KEEP)
+        out = self.run_pass(after_s=DAY)
+        self.assertIn(pid, self.c.posts)
+        self.assertIn("Kept ♾️", out)
 
     def test_trash_goes_after_its_grace(self):
         pid = self.put(text="one-off report")
@@ -163,7 +198,7 @@ class Reactions(Expiry):
         self.c.react(mine, self.ann, pe.TRASH, at=t)            # the edge owner
         self.c.react(stranger, self.carol, pe.TRASH, at=t)      # neither owner nor listed
         self.c.react(listed, dave, pe.TRASH, at=t)
-        self.make_edge(EDGE_POST_EXPIRE="on", EDGE_POST_TRASHERS="@dave")
+        self.make_edge(EDGE_POST_EXPIRE="on", EDGE_POST_TRASHERS=dave)     # user ids, as EDGE_ADMIN_CONFIRMERS
         out = pe.run(self.admin(13 * 3600), "test", dry=False)
         self.assertNotIn(mine, self.c.posts)
         self.assertNotIn(listed, self.c.posts)
@@ -187,36 +222,120 @@ class Never(Expiry):
         other_bot = self.put(text="answered by another bot")
         reply = self.c.post(self.news, self.bobs, "a bot's reply", root=other_bot, at=int(self.now * 1000))
         logged = self.put(channel=self.log, text="in the log")
-        for pid in (person, edge_own, plugin, pinned, answered, other_bot, logged):
+        group = self.c.channel(self.team, "g", "G", {self.bot, self.ann, self.c.me})
+        grouped = self.put(channel=group, text="in a group message", expire_s=-DAY)
+        for pid in (person, edge_own, plugin, pinned, answered, other_bot, logged, grouped):
             self.trash(pid)
+        self.run_pass(after_s=60)
         out = self.run_pass(after_s=2 * DAY)
-        for pid in (person, edge_own, plugin, pinned, answered, other_bot, logged):
+        for pid in (person, edge_own, plugin, pinned, answered, other_bot, logged, grouped):
             self.assertIn(pid, self.c.posts, self.c.posts.get(pid, {}).get("message"))
         self.assertIn("pinned — unpin it first", out)
         self.assertIn("replies by others (@carol)", out)
         self.assertIn("replies by others (@bob-ci)", out)
         self.assertNotIn("in the log", out, "the log channel is not read at all")
+        self.assertNotIn("group message", out, "a direct or group message is not read at all")
+        self.assertEqual(self.marks(grouped), set())
         self.assertEqual([j["post"] for j in self.deleted()], [reply], "a reply is a post of its own bot")
 
     def test_a_root_with_replies_of_its_own_bot_and_the_edge_goes(self):
         root = self.put(text="a long report", expire_s=60)
         part = self.c.post(self.news, self.bot, "part 2", root=root)
         self.c.post(self.news, self.c.me, "an edge note", root=root)
+        self.run_pass(after_s=30)
         self.run_pass(after_s=120)
         self.assertNotIn(root, self.c.posts)
         self.assertNotIn(part, self.c.posts, "the server takes the replies with the root")
+        line = self.deleted()[0]
+        self.assertEqual([r["message"] for r in line["replies"]], ["part 2", "an edge note"],
+                         "the replies' texts are in the journal too")
+
+    def test_not_a_member_nothing_goes(self):
+        aside = self.c.channel(self.team, "aside", "O", {self.bot, self.ann})
+        pid = self.put(channel=aside, expire_s=-DAY)
+        self.c.react(pid, self.ann, pe.TRASH, at=int((self.now - DAY) * 1000))
+        self.run_pass()
+        out = self.run_pass(after_s=60)
+        self.assertIn(pid, self.c.posts)
+        self.assertIn("not a member of aside — no ⏳ countdown and nothing deleted there", out)
 
     def test_a_bot_in_no_channel_does_not_stop_the_pass(self):
         self.c.user("lonely-bot", bot=True, owner=self.bob)       # the server answers its channels with a broken body
         pid = self.put(expire_s=-60)
-        self.assertIn("deleted 1", self.run_pass())
+        self.run_pass()
+        self.assertIn("deleted 1", self.run_pass(after_s=60))
         self.assertNotIn(pid, self.c.posts)
+
+    def test_a_channel_that_fails_is_a_line_and_the_pass_goes_on(self):
+        broken = self.c.channel(self.team, "broken", "O", {self.bot, self.c.me})
+        self.put(channel=broken, expire_s=-60)
+        pid = self.put(expire_s=-60)
+        self.c.fail_always = [(rf"GET /channels/{broken}/posts", 500)]
+        self.run_pass()
+        out = self.run_pass(after_s=60)
+        self.assertNotIn(pid, self.c.posts)
+        self.assertIn("⚠️ broken: not read (500)", out)
+        last = json.loads((self.tmp / "state" / "post-expire.json").read_text())
+        self.assertEqual(last["failed_channels"], ["broken"], "the pass is recorded, so the sweep waits a period")
+
+    def test_the_page_limit_is_a_setting_and_said(self):
+        self.make_edge(EDGE_POST_EXPIRE="on", EDGE_POST_SCAN_PAGES="1")
+        for n in range(201):
+            self.put(text=f"n{n}")
+        out = self.run_pass(dry=True)
+        self.assertIn("only the newest `EDGE_POST_SCAN_PAGES` pages were read", out)
 
     def test_posts_older_than_the_scan_are_not_read(self):
         self.make_edge(EDGE_POST_EXPIRE="on", EDGE_POST_SCAN_DAYS="3")
         old = self.put(expire_s=-DAY, at=int((self.now - 4 * DAY) * 1000))
         self.run_pass()
+        self.run_pass(after_s=60)
         self.assertIn(old, self.c.posts)
+
+
+class Recheck(Expiry):
+    """Each post is read again right before its delete: what changed since the scan is skipped."""
+
+    def stale(self, change):
+        pid = self.put(expire_s=-60)
+        self.c.react(pid, self.c.me, pe.COUNT)
+        a = self.admin(60)
+        plan = pe.scan(a)
+        change(pid)
+        with mock.patch.object(pe, "scan", return_value=plan):
+            out = pe.run(a, "test", dry=False)
+        self.assertIn(pid, self.c.posts)
+        self.assertIn("skipped: changed", out)
+        return out
+
+    def test_infinity_after_the_scan(self):
+        self.assertIn("♾️ since the scan", self.stale(lambda pid: self.c.react(pid, self.ann, pe.KEEP)))
+
+    def test_pinned_after_the_scan(self):
+        self.assertIn("pinned since the scan", self.stale(lambda pid: self.c.posts[pid].update(is_pinned=True)))
+
+    def test_a_reply_after_the_scan(self):
+        out = self.stale(lambda pid: self.c.post(self.news, self.carol, "wait", root=pid))
+        self.assertIn("a reply by someone else since the scan", out)
+
+    def test_the_wastebasket_taken_off(self):
+        pid = self.put()
+        self.c.react(pid, self.ann, pe.TRASH, at=int(self.now * 1000))
+        a = self.admin(DAY)
+        plan = pe.scan(a)
+        self.c.reactions = [r for r in self.c.reactions if r["post_id"] != pid]
+        with mock.patch.object(pe, "scan", return_value=plan):
+            out = pe.run(a, "test", dry=False)
+        self.assertIn(pid, self.c.posts)
+        self.assertIn("the 🗑️ was taken off", out)
+
+    def test_one_pass_at_a_time(self):
+        self.assertTrue(pe._PASS_LOCK.acquire(blocking=False))
+        try:
+            self.assertIn("running already", pe.run(self.admin(), "test", dry=False))
+            self.assertEqual(pe.due(self.admin()), -1)
+        finally:
+            pe._PASS_LOCK.release()
 
 
 class Switches(Expiry):
@@ -262,7 +381,7 @@ class Switches(Expiry):
         self.assertIn("switched off", out)
         pe.set_channel(self.admin(), self.news, True)
         self.run_pass(after_s=4 * DAY)
-        self.assertNotIn(pid, self.c.posts)
+        self.assertNotIn(pid, self.c.posts, "a 🗑️ that stood its grace needs no countdown")
 
 
 class Schedule(Expiry):
@@ -273,11 +392,13 @@ class Schedule(Expiry):
         pid = self.put(expire_s=60)
         self.assertEqual(self.sweep(0), -1, "the first start runs no pass")
         self.assertEqual(self.sweep(23 * 3600), -1)
-        self.assertIn(pid, self.c.posts)
+        self.assertEqual(self.marks(pid), set())
         self.make_edge(EDGE_POST_EXPIRE="on")                    # a restart: the last pass is read from disk
-        self.assertEqual(self.sweep(24 * 3600 + 1), 1)
-        self.assertNotIn(pid, self.c.posts)
+        self.assertEqual(self.sweep(24 * 3600 + 1), 0, "the first pass marks")
+        self.assertEqual(self.marks(pid), {pe.COUNT, "zero"})
         self.assertEqual(self.sweep(25 * 3600), -1)
+        self.assertEqual(self.sweep(48 * 3600 + 2), 1)
+        self.assertNotIn(pid, self.c.posts)
 
     def test_zero_runs_only_on_demand(self):
         self.make_edge(EDGE_POST_EXPIRE="on", EDGE_POST_EXPIRE_EVERY_H="0")
@@ -291,8 +412,12 @@ class ExpireCommand(Expiry):
     def say(self, user, text, channel=None):
         form = {"user_id": user, "user_name": self.c.users[user]["username"], "team_id": self.team,
                 "channel_id": channel or self.news, "text": text}
-        with patch.dict(os.environ, {"AIMOST_PLUGINS": "admin"}):
+        with patch.dict(os.environ, {"AIMOST_PLUGINS": "admin"}), patch.object(pe, "spawn", lambda job: job()):
             return commands.run(self.e, "post", form)
+
+    def dm_reports(self, user):
+        dm = next(cid for cid, ch in self.c.channels.items() if ch["type"] == "D" and self.c.members[cid] == {user, self.c.me})
+        return [p["message"] for p in sorted(self.c.posts.values(), key=lambda p: p["create_at"]) if p["channel_id"] == dm]
 
     def test_rules_are_set_by_channel_admins_and_the_edge_owner(self):
         self.assertIn("channel admins and the edge owner", self.say(self.bob, "expire rule mr 3d"))
@@ -319,14 +444,26 @@ class ExpireCommand(Expiry):
         for text in ("expire rule mr", "expire rule chat 3d", "expire rule mr soon", "expire channel maybe", "expire x"):
             self.assertIn("Usage", self.say(self.ann, text), text)
 
-    def test_the_pass_is_for_the_edge_owner_and_confirmers(self):
+    def test_the_pass_runs_off_the_request_and_reports_by_dm(self):
         pid = self.put(expire_s=-60)
         self.assertIn("edge owner and the admin confirmers", self.say(self.bob, "expire --now"))
         self.assertIn(pid, self.c.posts)
-        self.assertIn("dry run", self.say(self.ann, "expire --dry-run"))
+        self.assertIn("Started", self.say(self.ann, "expire --dry-run"))
+        self.assertIn("dry run", self.dm_reports(self.ann)[-1])
         self.assertIn(pid, self.c.posts)
-        self.assertIn("deleted 1", self.say(self.ann, "expire --now"))
+        self.assertIn("Started", self.say(self.ann, "expire --now"))
+        self.say(self.ann, "expire --now")
+        self.assertIn("deleted 1", self.dm_reports(self.ann)[-1])
         self.assertNotIn(pid, self.c.posts)
+
+    def test_the_command_does_not_wait_for_the_pass(self):
+        jobs = []
+        form = {"user_id": self.ann, "user_name": "ann", "team_id": self.team, "channel_id": self.news,
+                "text": "expire --now"}
+        with patch.dict(os.environ, {"AIMOST_PLUGINS": "admin"}), patch.object(pe, "spawn", jobs.append), \
+                patch.object(pe, "run", side_effect=AssertionError("run on the request")):
+            self.assertIn("Started", commands.run(self.e, "post", form))
+        self.assertEqual(len(jobs), 1)
 
     def test_off_on_the_edge(self):
         self.make_edge(EDGE_POST_EXPIRE="off")
@@ -334,15 +471,17 @@ class ExpireCommand(Expiry):
         self.assertIn("off on this edge", self.say(self.ann, "expire --now"))
         self.assertIn(pid, self.c.posts)
         self.assertIn("off on this edge", self.say(self.ann, "expire rules"))
-        self.assertIn("off on this edge", self.say(self.ann, "expire --dry-run"))
+        self.say(self.ann, "expire --dry-run")
+        self.assertIn("off on this edge", self.dm_reports(self.ann)[-1])
         self.say(self.ann, "expire rule mr 3d")
-        self.assertEqual(pe.rules_for(self.admin(), self.news), {"mr": ("3d", "channel")}, "a rule is kept while off")
+        self.assertEqual({k: v[:2] for k, v in pe.rules_for(self.admin(), self.news).items()}, {"mr": ("3d", "channel")},
+                         "a rule is kept while off")
 
     def test_a_bot_is_refused(self):
         self.assertIn("not open to you", self.say(self.bot, "expire rules"))
 
 
-class Purge(Expiry):
+class PurgeWorld(Expiry):
     def setUp(self):
         super().setUp()
         self.make_edge(EDGE_POST_EXPIRE="off")                  # independent of the pass
@@ -366,6 +505,8 @@ class Purge(Expiry):
                    if a["integration"]["context"]["answer"] == answer)
         return executor.Admin(self.e).press({"user_id": user or self.root, "post_id": card["id"], "context": ctx})
 
+
+class Purge(PurgeWorld):
     def test_the_card_lists_and_the_press_deletes_exactly_those(self):
         person = self.put(user=self.bob, text="a person's line\nsecond")
         bots = self.put(text="a bot's line")
@@ -485,6 +626,52 @@ class Purge(Expiry):
         now = int(time.time() * 1000)
         self.assertIn("purge card", a.edge_post_kept(card, self.c.me, now))
         self.assertIsNone(a.edge_post_kept(card, self.c.me, now + 16 * 60_000))
+
+
+class PurgeChecks(PurgeWorld):
+    def test_a_reply_after_the_card_changes_the_list(self):
+        root = self.put(user=self.bob, text="root")
+        self.c.react(root, self.ann, pe.TRASH)
+        self.purge(self.root)
+        self.c.post(self.news, self.bot, "a bot's late reply", root=root)
+        self.assertIn("list changed", self.press()["ephemeral_text"])
+        self.assertIn(root, self.c.posts)
+
+    def test_each_post_is_read_again_before_its_delete(self):
+        a = self.put(text="first")
+        b = self.put(text="second")
+        for pid in (a, b):
+            self.c.react(pid, self.ann, pe.TRASH)
+        self.purge(self.root)
+        listed, skipped = postpurge.collect(executor.Admin(self.e), self.news)
+        self.c.reactions = [r for r in self.c.reactions if r["post_id"] != a]      # the 🗑️ taken off since the card
+        with mock.patch.object(postpurge, "collect", return_value=(listed, skipped)):
+            r = self.press()
+        self.assertIn("Purged 1 of 2", r["ephemeral_text"])
+        self.assertIn("skipped: changed 1", r["ephemeral_text"])
+        self.assertIn(a, self.c.posts)
+        self.assertNotIn(b, self.c.posts)
+        skipped_lines = [j for j in self.journal() if str(j.get("result", "")).startswith("skipped: changed")]
+        self.assertEqual([j["post"] for j in skipped_lines], [a])
+
+    def test_the_replies_taken_with_a_root_are_in_the_journal(self):
+        root = self.put(user=self.bob, text="bob's question")
+        self.c.post(self.news, self.bob, "bob adds", root=root)
+        self.c.post(self.news, self.bot, "the bot answers", root=root)
+        self.c.react(root, self.ann, pe.TRASH)
+        self.purge(self.root)
+        self.press()
+        line = next(j for j in self.journal() if j.get("result") == "deleted" and j.get("post") == root)
+        self.assertEqual([r["message"] for r in line["replies"]], ["bob adds", "the bot answers"])
+
+    def test_the_limit_and_the_window_come_from_settings(self):
+        self.make_edge(EDGE_POST_EXPIRE="off", EDGE_POST_PURGE_MAX="1")
+        for n in range(3):
+            self.c.react(self.put(text=f"p{n}"), self.ann, pe.TRASH)
+        self.assertIn("1 post(s)", self.purge(self.root))
+        msg = self.card()["message"]
+        self.assertIn("…and 2 more", msg)
+        self.assertIn(f"within {executor.TTL_S // 60} minutes", msg)
 
 
 class PostFlags(unittest.TestCase):
