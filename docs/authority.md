@@ -121,6 +121,8 @@ Each listed command goes through once, in any order, and the confirmation is spe
 A second run of a listed command, or any use after 15 minutes, is refused; what has run is kept per command in a ledger of the bridge's state, so setting the mark's file back to unused does not give a command a second run.
 The hook checks the mark against the server: the record's author is the edge account, the pressing user is allowed, the id matches, the record is at most 15 minutes old, the card it names is a post of the edge account that names the role's bot as its requester and still has the text the edge read, and the commands and merges in the mark's file are exactly what the card showed.
 A mark written by hand has no such record and is refused; with the chat server unreachable the command is refused after about five seconds with "chat unreachable, retry later".
+A card that is gone fails that check as not attested: the guard stays closed, but the session loses a ✅ it was given.
+So `/post delete` never takes a finished card younger than `EDGE_CARD_KEEP_MIN` minutes from its last edit, and the setting never goes under 15, the life of a confirmation: a deletion within that life could take a ✅ from a session that is about to spend it (see [admin relay](admin-relay.md#what-post-delete-takes-of-the-edges-own-posts)).
 
 A merge is stricter: `glab mr merge` and `gh pr merge` pass on `merges` only when the command is exactly one merge (optionally after `cd <dir> &&`) and the confirmation names that merge request in its `merges` field.
 A merge string inside a chain or a comment does not count, and a confirmation with no `merges` covers no merge; such a command is compared with `commands` like any other.

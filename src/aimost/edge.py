@@ -31,6 +31,11 @@ Environment:
     EDGE_LOOP            ``off`` — no loop arbiter; EDGE_LOOP_EVERY_S (20), EDGE_LOOP_LIMIT (6), EDGE_LOOP_RENEW_S (6 h),
                          EDGE_LOOP_FREE_CHANNELS, EDGE_CHANNEL_OWNERS (``<channel>:<bot login>``) — see ``looparb``
     EDGE_OFFLINE_EVERY_S  period of the offline watcher (60; 0 — off; see ``offline``)
+    The admin plugin's sweep (``aimost_admin.executor``) also reads: EDGE_STATUS_TTL_H (24) — hours after its outcome the
+                         status line of a relayed request is deleted, 0 keeps it; EDGE_CARD_KEEP_MIN (15, never less) —
+                         minutes a finished card stays refused to ``/post delete``; EDGE_AGENTS_CHANNEL (empty — none) —
+                         the channel id where the edge keeps the agent directory; EDGE_AGENTS_EVERY_H (6; 0 — only after
+                         bot actions); EDGE_AGENTS_SHARED, EDGE_AGENTS_SERVICE — logins read as shared, service bots
     AIMOST_PROPS_PREFIX  prefix of the names in post props (``aimost``) — the same as the bridges of this server use
                          (``names``); ``GET /version`` reports it
 """

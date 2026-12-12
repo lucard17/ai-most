@@ -1296,3 +1296,41 @@ class PostDelete(test_admin.World):
         self.c.members[self.dm] |= {self.carol}
         out = self.say(self.carol, f'delete {dm_post} "spam"')
         self.assertIn("Cannot delete", out)
+
+    def bot_dm_request(self):
+        """bob's bot left a served card request, an hour old, in its direct message with the edge account."""
+        from aimost import edgecards
+        bob_ops = self.c.user("bob-ops", bot=True, owner=self.bob)
+        dm = self.edge_dm(bob_ops)
+        pid = self.c.post(dm, bob_ops, "request", props={P("card_request"): {"kind": "confirm", "id": "0badc0de"}},
+                          at=int(time.time() * 1000) - 3_600_000)
+        edgecards.serve_once(self.e, pid)
+        self.env.update(EDGE_ADMIN_ORIGINS="posts-delete=carol|bob")
+        self.make_edge()
+        return pid
+
+    def test_a_request_post_in_a_bot_dm(self):
+        pid = self.bot_dm_request()
+        out = self.say(self.bob, f'delete {pid} "left by a failed delete"')
+        self.assertIn("Recorded", out)
+        card = [p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin_confirm"))]
+        self.assertEqual(len(card), 1)
+        self.press(card[0])
+        self.assertNotIn(pid, self.c.posts)
+
+    def test_a_request_post_of_another_owners_bot(self):
+        pid = self.bot_dm_request()
+        out = self.say(self.carol, f'delete {pid} "spam"')
+        self.assertEqual(out, "Cannot delete — post 1 is not found or not visible to you.")
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.journal(), [], "nothing recorded")
+
+    def test_a_live_card_is_refused(self):
+        live = self.c.post(self.ops, self.c.me, "confirm?", props={
+            P("card"): {"kind": "confirm", "requester": self.req_bot, "id": "0badc0de"}, P("confirm_request"): "0badc0de"})
+        out = self.say(self.carol, f'delete {live} "tidy"')
+        self.assertIn("Cannot delete", out)
+        self.assertIn(f"post {live} is a confirmation card that still waits for a press", out)
+        self.assertFalse([p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin_confirm"))], "no request card")
+        last = self.journal()[-1]
+        self.assertEqual((last["result"], last.get("origin")), ("refused", "carol"))

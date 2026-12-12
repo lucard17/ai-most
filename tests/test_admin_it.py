@@ -24,7 +24,7 @@ import urllib.request
 from helpers import IsolatedTest
 from itenv import IT, requires_mattermost
 
-from aimost import cli_bot, connections, edge as edgemod, mattermost
+from aimost import agents, cli_bot, connections, edge as edgemod, mattermost
 from aimost_admin import executor, request
 
 
@@ -1239,3 +1239,107 @@ class PostDelete(IsolatedTest):
         self.assertIn("colleague", card["message"])
         self.assertEqual(self.call(owner, "POST", f"/posts/{card['id']}/actions/adminyes", {})[0], 200)
         wait("the posts gone", lambda: all(self.call(owner, "GET", f"/posts/{x}")[0] == 404 for x in (a, b)))
+
+    def test_edge_residue_on_a_real_server(self):
+        """tool-posts-hygiene: a finished status line of the edge goes with `/post delete`, a waiting one is refused with
+        its kind, and a request post the asking bot's bridge left in its direct message with the edge goes when its
+        bot owner asks — no member of that direct message is a person."""
+        col, owner, dep = IT["AIMOST_IT_TOKEN_COLLEAGUE"], self.admin, IT["AIMOST_IT_BOT_DEPLOYER"]
+        agents = IT["AIMOST_IT_CHANNEL_AGENTS"]
+        if not IT.get("AIMOST_IT_EDGE_BOT_ID"):
+            self.skipTest("no edge on the stand — re-run tests/integration/edge-up.sh")
+        was = ((self.call(owner, "GET", "/config")[1] or {}).get("ServiceSettings") or {}).get("EnableAPIPostDeletion")
+        self.call(owner, "PUT", "/config/patch", {"ServiceSettings": {"EnableAPIPostDeletion": True}})
+        self.addCleanup(self.call, owner, "PUT", "/config/patch", {"ServiceSettings": {"EnableAPIPostDeletion": bool(was)}})
+
+        def cmd(token, text):
+            return (self.call(token, "POST", "/commands/execute", {"channel_id": agents, "command": text})[1] or {}).get("text", "")
+
+        def wait(what, ok, timeout=25):
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                got = ok()
+                if got:
+                    return got
+                time.sleep(0.4)
+            raise AssertionError("never happened: " + what)
+
+        def relayed(target):
+            """deployer (owner's bot) asks the edge to delete ``target``; the status line goes into ~agents."""
+            dm = self.call(dep, "POST", "/channels/direct", [IT["AIMOST_IT_BOT_ID_DEPLOYER"], IT["AIMOST_IT_EDGE_BOT_ID"]])[1]["id"]
+            req = {"action": "posts-delete", "target": {"post_ids": [target]}, "why": f"residue {self.sfx}",
+                   "place": {"channel_id": agents}}
+            rid = self.call(dep, "POST", "/posts", {"channel_id": dm, "message": "request", "props": {executor.REQ: req}})[1]["id"]
+            code, body = self.call(dep, "POST", "/commands/execute", {"channel_id": dm, "team_id": self.team,
+                                                                       "command": f"/agent admin {rid}"})
+            out = (body or {}).get("text", "") if isinstance(body, dict) else str(body)
+            out = out or f"{code} {body}"
+            m = re.search(r"request card ([a-z0-9]{26}) waits for a press; status line ([a-z0-9]{26})", out)
+            self.assertTrue(m, out)
+            return rid, m.group(1), m.group(2)
+
+        x = self.call(owner, "POST", "/posts", {"channel_id": agents, "message": f"oops {self.sfx}"})[1]["id"]
+        rid, card, line = relayed(x)
+        self.assertIn("is a status line a session may still read", cmd(col, f'/post delete {line} "tidy"'))
+        self.assertEqual(self.call(owner, "POST", f"/posts/{card}/actions/adminyes", {})[0], 200)
+        wait("the line done", lambda: "done 1 of 1" in (self.call(owner, "GET", f"/posts/{line}")[1] or {}).get("message", ""))
+
+        out = cmd(col, f'/post delete {line} "the outcome is on the request card"')
+        m = re.search(r"request `([a-z0-9]{26})`", out)
+        self.assertTrue(m, out)
+        log = IT["AIMOST_IT_ADMIN_CHANNEL"]
+        conf = wait("the card", lambda: next(
+            (p for p in self.call(owner, "GET", f"/channels/{log}/posts?per_page=100")[1]["posts"].values()
+             if (p.get("props") or {}).get(executor.CONFIRM, {}).get("post") == m.group(1)), None))
+        self.call(owner, "POST", f"/posts/{conf['id']}/actions/adminyes", {})
+        wait("the status line gone", lambda: self.call(owner, "GET", f"/posts/{line}")[0] == 404)
+
+        # the request post the bridge never deleted (no bridge runs here): owner is deployer's bot owner
+        self.assertEqual(self.call(owner, "GET", f"/channels/{self.call(owner, 'GET', f'/posts/{rid}')[1]['channel_id']}"
+                                                 f"/members/{IT['AIMOST_IT_USER_ID_OWNER']}")[0], 404,
+                         "owner is no member of the bot's direct message with the edge")
+        self.assertIn("not found or not visible", cmd(col, f'/post delete {rid} "residue"'), "not colleague's bot")
+        out = cmd(owner, f'/post delete {rid} "left by a failed delete"')
+        m = re.search(r"request `([a-z0-9]{26})`", out)
+        self.assertTrue(m, out)
+        conf = wait("the card", lambda: next(
+            (p for p in self.call(owner, "GET", f"/channels/{log}/posts?per_page=100")[1]["posts"].values()
+             if (p.get("props") or {}).get(executor.CONFIRM, {}).get("post") == m.group(1)), None))
+        self.call(owner, "POST", f"/posts/{conf['id']}/actions/adminyes", {})
+        wait("the request post gone", lambda: self.call(owner, "GET", f"/posts/{rid}")[0] == 404)
+
+
+@requires_mattermost
+@unittest.skipUnless(IT.get("AIMOST_IT_CHANNEL_DIRECTORY"), "no directory channel — re-run tests/integration/edge-up.sh")
+class Directory(BotAddChat):
+    """The edge keeps the agent directory in EDGE_AGENTS_CHANNEL (status spec): one pinned post, edited in place after a
+    bot action; "Whose" is the bot owner the server records."""
+
+    def directories(self):
+        ch = IT["AIMOST_IT_CHANNEL_DIRECTORY"]
+        posts = (self.api(IT["AIMOST_IT_TOKEN_OWNER"], "GET", f"/channels/{ch}/pinned") or {}).get("posts") or {}
+        return [p for p in posts.values() if (p.get("props") or {}).get(agents.MARK)]
+
+    def test_the_edge_keeps_the_directory(self):
+        deadline = time.time() + 30
+        while time.time() < deadline and not self.directories():
+            time.sleep(0.5)                               # the sweep's first pass publishes it
+        before = self.directories()
+        self.assertEqual(len(before), 1, "one pinned directory")
+        self.assertEqual(before[0]["user_id"], IT["AIMOST_IT_EDGE_BOT_ID"])
+        col, adm = IT["AIMOST_IT_TOKEN_COLLEAGUE"], IT["AIMOST_IT_TOKEN_OWNER"]
+        role = "dir" + secrets.token_hex(3)
+        bot = "colleague-" + role
+        self.assertIn(f"Ordered `@{bot}`", self.cmd(col, f'/bot add {role} "directory e2e"').get("text") or "")
+        card = self.confirm_post(bot)
+        self.api(adm, "POST", f"/posts/{card['id']}/actions/adminyes", {})
+        deadline, now = time.time() + 30, []
+        while time.time() < deadline:
+            now = self.directories()
+            if now and f"@{bot}" in now[0]["message"]:
+                break
+            time.sleep(0.5)
+        self.assertEqual([p["id"] for p in now], [before[0]["id"]], "edited in place, no second post")
+        self.assertRegex(now[0]["message"], rf"\| @{bot} \| @colleague \|", "Whose from the server's owner_id")
+        uid = self.api(adm, "GET", f"/users/username/{bot}")["id"]
+        self.api(adm, "POST", f"/bots/{uid}/disable")

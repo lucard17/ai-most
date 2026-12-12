@@ -3003,3 +3003,316 @@ class FakeChatFacts(unittest.TestCase):
         self.assertFalse(self.c.alive(a), "the replacement ends all of them")
         self.assertIsNone(self.c.sign_in("bob", "pw-bob-new-1"))
         self.assertEqual(len(self.c("GET", f"/users/{uid}/audits")), 2, "the edge's own set is not the person's line")
+
+
+# ── tool-posts-hygiene: the audit is the log channel and the journal ─────────────────────────────────────────────────
+class EdgeResidue(World):
+    """Posts of the edge outside the log channel, as the edge writes them (admin spec)."""
+
+    MIN = 60_000
+
+    def setUp(self):
+        super().setUp()
+        self.now = time.time()
+        self.adm.clock = lambda: self.now
+
+    def ms(self, ago_min=0.0):
+        return int((self.now - ago_min * 60) * 1000)
+
+    def edge_post(self, channel, props, ago_min=0.0, edited_min=None, root=""):
+        pid = self.c.post(channel, self.c.me, "edge", root=root, props=props, at=self.ms(ago_min))
+        if edited_min is not None:
+            self.c.posts[pid]["edit_at"] = self.ms(edited_min)
+        return pid
+
+    def confirm_card(self, channel, answered=None, closed=False, root=""):
+        props = {P("card"): {"kind": "confirm", "requester": self.req_bot, "id": "0badc0de"},
+                 P("confirm_request"): "0badc0de", "attachments": [{"actions": [{"id": "yes"}]}]}
+        if answered is not None:
+            props[P("confirm")] = {"answer": "yes", "by": "ann", "id": "0badc0de"}
+        if closed:
+            props[P("closed")] = {"outcome": "expired"}
+        last = answered if answered is not None else (30 if closed else None)
+        return self.edge_post(channel, props, ago_min=60, edited_min=last, root=root)
+
+    def question_card(self, channel, answered_min=None, parts=1, given=None):
+        props = {P("card"): {"kind": "ask", "requester": self.req_bot, "q": "ask-1"}, P("question"): "ask-1",
+                 P("ask"): {"parts": [{"q": f"q{n}"} for n in range(parts)]}}
+        n = parts if given is None else given
+        if n:
+            props[P("answers")] = {str(k): {"option": "a", "by": "ann"} for k in range(1, n + 1)}
+        return self.edge_post(channel, props, ago_min=180, edited_min=answered_min)
+
+    def press_record(self, card):
+        return self.edge_post(self.c.posts[card]["channel_id"], {P("press"): {"post": card, "kind": "confirm"}},
+                              root=self.c.posts[card]["root_id"] or card)
+
+    def status(self, channel, result="done", until_min=-5.0, ago_min=60):
+        return self.edge_post(channel, {P("admin_status"): {"card": "c" * 26, "result": result,
+                                                            "until": self.ms(until_min)}}, ago_min=ago_min,
+                              edited_min=None if result == "waiting" else ago_min - 1)
+
+    def planned(self, ids):
+        out = self.ask("posts-delete", {"post_ids": ids})[1]
+        self.assertIn("dry run ready", out)
+        return out
+
+    def refused_with(self, ids, *words):
+        out = self.ask("posts-delete", {"post_ids": ids})[1]
+        self.assertIn("refused", out)
+        for w in words:
+            self.assertIn(w, out)
+        self.assertNotIn("dry run ready", out)
+        return out
+
+
+class EdgePosts(EdgeResidue):
+    def test_finished_edge_posts_are_deleted(self):
+        line = self.status(self.pub)
+        q = self.question_card(self.pub, answered_min=120)
+        q_rec = self.press_record(q)
+        answered = self.confirm_card(self.pub, answered=20)
+        a_rec = self.press_record(answered)
+        closed = self.confirm_card(self.pub, closed=True)
+        self.planned([line, q, answered, closed])
+        self.assertIn("Delete permanently 6 post(s)", self.confirm_post()["message"], "the press records come along")
+        r = self.press()
+        self.assertIn("✅ done 6 of 6", r["update"]["message"])
+        self.assertFalse({line, q, q_rec, answered, a_rec, closed} & set(self.c.posts))
+        self.assertEqual(self.journal()[-1]["result"], "done", "the journal still holds the outcome")
+        self.assertIn(P("admin_result"), self.c.posts[self.confirm_post()["id"]]["props"], "and the request card")
+
+    def test_a_live_card_is_refused(self):
+        live = self.confirm_card(self.pub)
+        self.refused_with([live], f"post {live} is a confirmation card that still waits for a press")
+        root = self.c.post(self.pub, self.bob, "please confirm")
+        inner = self.confirm_card(self.pub, root=root)
+        self.refused_with([root], f"post {inner} is a confirmation card that still waits for a press")
+        q = self.question_card(self.pub, parts=2, given=1)
+        self.refused_with([q], f"post {q} is a question card that still waits for an answer")
+        rec = self.press_record(live)
+        self.refused_with([rec], f"post {rec} is a press record of card {live}")
+        self.assertFalse([p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin_confirm"))])
+
+    def test_a_fresh_answer_is_kept(self):
+        card = self.confirm_card(self.pub, answered=5)
+        self.refused_with([card], "a confirmation card a session may still check", "15 min")
+        q = self.question_card(self.pub, answered_min=5)
+        self.refused_with([q], "a question card a session may still read")
+        for pid in (card, q):                            # the same request after EDGE_CARD_KEEP_MIN
+            self.c.posts[pid]["edit_at"] -= 15 * self.MIN
+        self.planned([card, q])
+
+    def test_a_waiting_status_line_is_kept(self):
+        line = self.status(self.pub, result="waiting", until_min=-10)
+        self.refused_with([line], f"post {line} is a status line a session may still read")
+        self.c.posts[line]["props"][P("admin_status")]["until"] = self.ms(1)     # the window has passed
+        self.planned([line])
+        for result in ("declined", "error", "expired", "partial"):
+            self.planned([self.status(self.pub, result=result, until_min=-30)])
+
+    def test_an_unknown_edge_post_is_refused(self):
+        for props in ({}, {P("admin_result"): {"result": "done"}}, {P("card"): {"kind": "later", "requester": self.req_bot}}):
+            pid = self.edge_post(self.pub, props, ago_min=600)
+            self.refused_with([pid], f"post {pid} is a post of the edge this release does not know to be finished")
+
+    def test_the_log_channel_stays_refused(self):
+        for who in (self.ann, self.bob, self.c.me):
+            pid = self.c.post(self.log, who, "audit")
+            self.refused_with([pid], f"post {pid} is in the admin log: the audit is not deleted")
+        line = self.edge_post(self.log, {P("admin_status"): {"card": "c" * 26, "result": "done"}}, ago_min=600)
+        self.refused_with([line], "in the admin log")
+
+    def test_the_kept_directory_is_refused(self):
+        self.make_edge(EDGE_AGENTS_CHANNEL=self.pub)
+        self.adm.clock = lambda: self.now
+        kept = self.edge_post(self.pub, {P("agents"): True}, ago_min=600)
+        self.refused_with([kept], f"post {kept} is the agent directory the edge keeps")
+        self.planned([self.edge_post(self.priv, {P("agents"): True}, ago_min=600)])
+
+    def test_keep_min_never_under_15(self):
+        self.make_edge(EDGE_CARD_KEEP_MIN="5")
+        self.adm.clock = lambda: self.now
+        card = self.confirm_card(self.pub, answered=10)
+        self.refused_with([card], "kept 15 min")
+        self.make_edge(EDGE_CARD_KEEP_MIN="30")
+        self.adm.clock = lambda: self.now
+        self.refused_with([self.confirm_card(self.pub, answered=20)], "kept 30 min")
+        self.make_edge(EDGE_CARD_KEEP_MIN="soon")
+        self.adm.clock = lambda: self.now
+        self.planned([self.confirm_card(self.pub, answered=16)])
+        self.assertTrue(any("EDGE_CARD_KEEP_MIN" in x and "15 is used" in x for x in self.lines), self.lines)
+
+    def test_the_press_checks_again(self):
+        """The check runs again at the press: a card that came alive meanwhile is refused there."""
+        line = self.status(self.pub)
+        self.planned([line])
+        self.c.posts[line]["props"][P("admin_status")].update(result="waiting", until=self.ms(-10))
+        r = self.press()
+        self.assertIn("still read", r["ephemeral_text"])
+        self.assertIn(line, self.c.posts)
+
+
+class RequestResidue(EdgeResidue):
+    def setUp(self):
+        super().setUp()
+        self.env.update(EDGE_ADMIN_ORIGINS="posts-delete=ann|bob|carol")
+        self.make_edge()
+        self.adm.clock = lambda: self.now
+        self.c.user("carol")
+        self.bob_ops = self.c.user("bob-ops", bot=True, owner=self.bob)
+        self.bob_dm = self.edge_dm(self.bob_ops)
+
+    def request_post(self, ago_s, kind="card"):
+        props = ({P("card_request"): {"kind": "confirm", "id": "0badc0de"}} if kind == "card" else
+                 {P("admin"): {"action": "bot-create", "target": {}, "why": "x"}})
+        return self.c.post(self.bob_dm, self.bob_ops, "request", props=props, at=int((self.now - ago_s) * 1000))
+
+    def test_a_finished_request_post_is_deleted(self):
+        old = self.request_post(3600)
+        out = self.ask("posts-delete", {"post_ids": [old]}, origin="bob")[1]
+        self.assertIn("dry run ready", out)
+        r = self.press()
+        self.assertIn("✅ done 1 of 1", r["update"]["message"])
+        self.assertNotIn(old, self.c.posts)
+        served = self.request_post(20)
+        from aimost import edgecards
+        edgecards.serve_once(self.e, served)
+        admin_req = self.request_post(120, kind="admin")
+        out = self.ask("posts-delete", {"post_ids": [served, admin_req]}, origin="ann")[1]
+        self.assertIn("dry run ready", out, "the edge owner asks too; a served request goes at once")
+
+    def test_a_fresh_request_is_kept(self):
+        fresh = self.request_post(20)
+        out = self.ask("posts-delete", {"post_ids": [fresh]}, origin="bob")[1]
+        self.assertIn(f"post {fresh} is a request the edge may still serve", out)
+
+    def test_someone_elses_bot(self):
+        old = self.request_post(3600)
+        out = self.ask("posts-delete", {"post_ids": [old]}, origin="carol")[1]
+        self.assertEqual(out, f"{executor.REFUSED_AS}no post {old}", "the words a post nobody may read gets")
+
+    def test_other_dm_posts_stay_refused(self):
+        ordinary = self.c.post(self.bob_dm, self.bob_ops, "hello", at=self.ms(60))
+        edge_there = self.edge_post(self.bob_dm, {P("card_request"): {"kind": "confirm"}}, ago_min=60)
+        person = self.c.post(self.dm, self.bob, "x", props={P("card_request"): {"kind": "confirm"}}, at=self.ms(60))
+        bob_edge = self.edge_dm(self.bob)
+        persons_own = self.c.post(bob_edge, self.bob, "x", props={P("admin"): {"action": "x"}}, at=self.ms(60))
+        for pid in (ordinary, edge_there, person, persons_own):
+            out = self.ask("posts-delete", {"post_ids": [pid]}, origin="bob")[1]
+            self.assertIn(f"post {pid} is in a DM or a group message: not allowed", out)
+
+
+class StatusExpiry(World):
+    H = 3600
+
+    def setUp(self):
+        super().setUp()
+        self.p = self.c.post(self.pub, self.bob, "spam")
+
+    def line_for(self, press="yes"):
+        self.ask("posts-delete", {"post_ids": [self.c.post(self.pub, self.bob, "spam")]})
+        line = self.status_line()["id"]
+        card = self.confirm_post()
+        if press:
+            self.press(answer=press)
+        return line, card
+
+    def records(self):
+        d = self.tmp / "state" / "status"
+        return sorted(os.listdir(d)) if d.exists() else []
+
+    def sweep(self, at):
+        return executor.sweep(self.e, clock=lambda: at)
+
+    def test_a_line_goes_a_day_after_its_outcome(self):
+        line, card = self.line_for()
+        rec = json.loads((self.tmp / "state" / "status" / self.records()[0]).read_text())
+        self.assertIsInstance(rec["ended"], int)
+        self.assertIsInstance(rec["until"], int)
+        ended = rec["ended"] / 1000
+        self.assertEqual(self.sweep(ended + 23 * self.H)["status_expired"], 0)
+        self.assertIn(line, self.c.posts)
+        out = self.sweep(ended + 24 * self.H + 300)
+        self.assertEqual(out["status_expired"], 1)
+        self.assertNotIn(line, self.c.posts)
+        self.assertEqual(self.records(), [])
+        self.assertIn(("DELETE", f"/posts/{line}"), self.c.calls, "an ordinary delete, not permanent")
+        self.assertIn("✅ done 1 of 1", self.c.posts[card["id"]]["message"], "the request card still says done")
+        self.assertEqual([j["result"] for j in self.journal()], ["asked", "started", "done"], "the journal gets no line")
+
+    def test_an_unpressed_line_counts_from_its_window(self):
+        line, _ = self.line_for(press=None)
+        until = self.c.posts[line]["props"][P("admin_status")]["until"] / 1000
+        self.sweep(until + 23 * self.H)
+        self.assertIn(line, self.c.posts)
+        self.sweep(until + 25 * self.H)
+        self.assertNotIn(line, self.c.posts)
+
+    def test_a_failed_delete_is_tried_again(self):
+        a, _ = self.line_for()
+        b, _ = self.line_for()
+        self.c.fail_always = [(r"DELETE /posts/.*", 500)]
+        later = time.time() + 25 * self.H
+        self.sweep(later)
+        self.assertIn(a, self.c.posts)
+        self.assertEqual(len(self.records()), 2)
+        said = [x for x in self.lines if "status lines" in x]
+        self.assertEqual(len(said), 1, self.lines)
+        self.assertIn("2 not deleted", said[0])
+        self.assertIn("500", said[0])
+        self.c.fail_always = []
+        self.assertEqual(self.sweep(later)["status_expired"], 2)
+        self.assertFalse({a, b} & set(self.c.posts))
+
+    def test_only_its_own_lines(self):
+        d = self.tmp / "state" / "status"
+        d.mkdir(parents=True)
+        bobs = self.c.post(self.pub, self.bob, "bob's", props={P("admin_status"): {"card": "c" * 26, "result": "done"}})
+        bare = self.c.post(self.pub, self.c.me, "the edge's, no status")
+        other = self.c.post(self.pub, self.c.me, "another card's",
+                            props={P("admin_status"): {"card": "d" * 26, "result": "done"}})
+        for n, pid in enumerate((bobs, bare, other)):
+            (d / f"{str(n) * 26}.json").write_text(json.dumps({"post": pid, "card": "c" * 26, "ended": 1}))
+        self.sweep(time.time())
+        self.assertTrue({bobs, bare, other} <= set(self.c.posts), "nothing deleted")
+        self.assertEqual(self.records(), [], "the records are dropped")
+        self.assertFalse([w for w in self.c.writes if w[0] == "DELETE"])
+
+    def test_an_older_record_reads_the_post(self):
+        d = self.tmp / "state" / "status"
+        d.mkdir(parents=True)
+        now = time.time()
+        old = self.c.post(self.pub, self.c.me, "done", props={P("admin_status"): {"card": "c" * 26, "result": "done"}})
+        self.c.posts[old]["edit_at"] = int((now - 25 * self.H) * 1000)
+        recent = self.c.post(self.pub, self.c.me, "done", props={P("admin_status"): {"card": "c" * 26, "result": "done"}})
+        self.c.posts[recent]["edit_at"] = int((now - self.H) * 1000)
+        for n, pid in enumerate((old, recent)):
+            (d / f"{str(n) * 26}.json").write_text(json.dumps({"post": pid, "card": "c" * 26, "action": "posts-delete"}))
+        self.sweep(now)
+        self.assertNotIn(old, self.c.posts)
+        self.assertIn(recent, self.c.posts)
+        rec = json.loads((d / f"{'1' * 26}.json").read_text())
+        self.assertEqual(rec["ended"], int((now - self.H) * 1000), "read once: the outcome is kept in the record")
+
+    def test_zero_keeps_the_lines(self):
+        line, _ = self.line_for()
+        self.make_edge(EDGE_STATUS_TTL_H="0")
+        self.sweep(time.time() + 1000 * self.H)
+        self.assertIn(line, self.c.posts)
+        self.assertEqual(len(self.records()), 1)
+
+    def test_a_bad_value_takes_the_default(self):
+        line, _ = self.line_for()
+        self.make_edge(EDGE_STATUS_TTL_H="-1")
+        self.sweep(time.time() + 23 * self.H)
+        self.assertIn(line, self.c.posts)
+        self.assertTrue(any("EDGE_STATUS_TTL_H" in x and "24 is used" in x for x in self.lines), self.lines)
+        self.sweep(time.time() + 25 * self.H)
+        self.assertNotIn(line, self.c.posts)
+
+    def test_the_paths(self):
+        pid = "a" * 26
+        self.assertTrue(executor.path_ok("DELETE", f"/posts/{pid}", "status-expire"))
+        self.assertFalse(executor.path_ok("DELETE", f"/posts/{pid}?permanent=true", "status-expire"), "never permanent")
+        self.assertFalse(executor.path_ok("DELETE", f"/posts/{pid}", None), "not outside the pass")
