@@ -1088,7 +1088,7 @@ def late_presses(conn: dict, role: str, call: Callable[..., object], post_id: st
 
 
 def expire_pending(conn: dict, role: str, call: Callable[..., object], put: Callable[..., None],
-                   now: Optional[float] = None) -> List[str]:
+                   now: Optional[float] = None, log: Optional[Callable[[str], None]] = None) -> List[str]:
     """The bridge's pass over the role's confirmations of this connection past their life (15 minutes from the post)
     with no outcome, within the record's week (authority spec): a press on the card is read first and told as before;
     otherwise the card is closed as expired and the close written into the record. With the edge not answering the
@@ -1117,7 +1117,9 @@ def expire_pending(conn: dict, role: str, call: Callable[..., object], put: Call
             continue
         try:
             cardreq.change(call, conn, card, {"kind": "close", "outcome": "expired", "why": ""}, props={"agent": role})
-        except cardreq.EdgeDown:
+        except cardreq.EdgeDown as e:
+            if e.refused and log:            # a refusal does not pass by itself: said each pass, so it is seen
+                log(f"confirmation {cid}: the card is not closed — {e}")
             continue                         # the next pass tries again
         got = look(call, want)
         if got and got[0] != "closed":      # pressed just before the close: told as a press

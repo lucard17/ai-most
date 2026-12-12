@@ -357,6 +357,18 @@ class EdgeCards(ChatWorld, IsolatedTest):
         self.assertTrue(self.chat.posts[card["id"]]["message"].endswith("⌛ expired without an answer"))
         self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["closed"], "expired")
 
+    def test_a_refused_close_is_logged(self):
+        """An edge refusal of the close (a props prefix mismatch) does not pass by itself: each pass says it."""
+        from aimost import confirm
+        card, cid, x, events = self.expired_world()
+        why = "props prefix mismatch — the request carries x, this edge reads y"
+        self.chat.commands_hook = lambda caller, body: {"text": "refused: " + why}
+        lines = []
+        with mock.patch.object(link, "log", lines.append):
+            x.expire_confirmations()
+        self.assertNotIn("outcome", confirm.pending_record("deployer", cid))
+        self.assertIn(f"[{x.name}] deployer: confirmation {cid}: the card is not closed — the edge refused: {why}", lines)
+
     def test_a_card_closed_to_the_bot_is_tried_again(self):
         """A 403 on the card is not "gone": the record keeps no outcome, and a later pass closes the card."""
         import fakechat

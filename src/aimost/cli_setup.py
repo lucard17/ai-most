@@ -148,6 +148,7 @@ def check_prefix(name: str, c: dict, token: str, edge: str, out=print) -> int:
     warning: older than this bridge, or not answering."""
     from . import cardreq, names
     api = lambda m, p, b=None: mattermost.api(c, m, p, b, token=token)
+    why = ""
     try:
         text = cardreq.edge_info(api, c, api("GET", "/users/me")["id"], edge)
     except Exception as e:

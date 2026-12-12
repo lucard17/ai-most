@@ -407,6 +407,13 @@ class EdgeAccount(ChatWorld, IsolatedTest):
             self.assertIn("  ! t: the edge's props prefix not read (the edge answered: Unknown subcommand `edge`.) — an "
                           "edge older than this bridge, or not answering", out)
 
+            for empty in ({}, {"text": ""}):
+                self.chat.commands_hook = lambda caller, body, r=empty: r
+                bad, out = self.lines()
+                self.assertEqual(bad, 0, "an empty answer is a warning")
+                self.assertIn("  ! t: the edge's props prefix not read (no answer) — an edge older than this bridge, or "
+                              "not answering", out)
+
             self.chat.commands_hook = None
             bad, out = self.lines()
             self.assertEqual(bad, 0, "an edge that does not answer is a warning")
