@@ -231,6 +231,21 @@ class Flow(World):
         self.assertEqual((self.c.bots[old]["delete_at"], self.c.tokens[t1]["is_active"], self.c.tokens[t2]["is_active"]),
                          (0, False, False), "tokens revoked before enabling")
 
+    def test_the_directory_is_published_off_the_press(self):
+        """A bot action's republication runs after the press answered, on an Admin of its own (review of #250)."""
+        self.make_edge(EDGE_AGENTS_CHANNEL=self.pub)
+        jobs, calls = [], []
+        real = executor.Admin.publish_directory
+        with mock.patch.object(executor.Admin, "spawn", staticmethod(jobs.append)), \
+                mock.patch.object(executor.Admin, "publish_directory",
+                                  lambda a: calls.append(a) or real(a)):
+            self.ask("bot-create", {"team": "t", "username": "ann-new", "owner": "ann"})
+            self.press()
+            self.assertEqual((len(jobs), calls), (1, []), "the press does not publish itself")
+            jobs[0]()
+        self.assertEqual(len(calls), 1)
+        self.assertIsNot(calls[0], self.adm, "an Admin of its own")
+
     def test_failure_midway_keeps_the_rollback_data(self):
         self.ask("bot-create", {"team": "t", "username": "ann-x", "owner": "ann"})
         real = self.c.__call__

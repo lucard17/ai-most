@@ -61,6 +61,7 @@ import os
 import re
 import secrets
 import string
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -110,6 +111,7 @@ CARD_KEEP_MIN = 15                      # EDGE_CARD_KEEP_MIN: a finished card is
 STATUS_TTL_H = 24                       # EDGE_STATUS_TTL_H: a status line goes this long after its outcome; 0 keeps it
 AGENTS_EVERY_H = 6                      # EDGE_AGENTS_EVERY_H: the sweep republishes the directory this often; 0 — only after bot actions
 # the bot actions after whose result the edge publishes the agent directory again (the edge keeps it, status spec)
+_DIRECTORY_LOCK = threading.Lock()
 DIRECTORY_ACTIONS = ("bot-create", "bot-enable", "bot-delete", "bot-rename", "bot-prefix-rename", "rollback:bot-create")
 # The answers a requester's CLI tells apart (``request.refusal``): the one success of a request; the refusal of a check
 # starts with ``REFUSED_AS``.
@@ -1972,6 +1974,16 @@ class Admin:
             return False
         return self.publish_directory()
 
+    def republish(self) -> None:
+        """The directory after a bot action, in a thread with an Admin of its own: reading every user and bot of a large
+        server must not hold the press past the chat's integration timeout."""
+        edge = self.edge
+        self.spawn(lambda: Admin(edge).publish_directory())
+
+    @staticmethod
+    def spawn(job) -> None:
+        threading.Thread(target=job, name="aimost-agents-directory", daemon=True).start()
+
     def publish_directory(self) -> bool:
         """Publish the agent directory into ``EDGE_AGENTS_CHANNEL`` (nothing when it is empty): one pinned post of the
         edge account, edited in place; a failure is a log line, and the next sweep tries again. → published."""
@@ -1979,6 +1991,11 @@ class Admin:
         cid = (self.env.get("EDGE_AGENTS_CHANNEL") or "").strip()
         if not cid:
             return False
+        with _DIRECTORY_LOCK:                     # the sweep and a press never publish at once: no doubled pin
+            return self._publish_directory(cid)
+
+    def _publish_directory(self, cid: str) -> bool:
+        from aimost import agents
         old, self.action = self.action, "agents-publish"
         ok, rec = False, {"at": self.clock()}
         try:
@@ -2900,13 +2917,13 @@ class Admin:
                 self.announce_owner(plan, target)
             if action == "bot-prefix-claim" and (req or {}).get("via") == "command" and result == "done":
                 self.announce_claim(plan, target)
-            if action in DIRECTORY_ACTIONS and result in ("done", "partial"):
-                self.publish_directory()          # never changes the result: a failure is a log line
             if not ctx.get("rb"):
                 self.status_end(ctx["post"], result, done, total)
                 if action in RENAMES:
                     self.announce_rename(ctx["post"], result, done, total, by=by,
                                          pairs=batch.get("pairs") if action == "bot-prefix-rename" else None)
+            if action in DIRECTORY_ACTIONS and result in ("done", "partial"):
+                self.republish()                  # off the press: never changes the result, a failure is a log line
             answer = {"update": {"message": msg, "props": props}}
             if delivery:
                 answer["ephemeral_text"] = delivery          # the chat shows it to the presser only and stores no post
