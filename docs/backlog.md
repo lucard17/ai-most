@@ -44,3 +44,6 @@ An idea becomes a change only through its own proposal; rejected ideas are not k
 - 2026-12-09 — the Codex probe with an MCP tool and a web search call (whether `.*` reaches them, which names they carry, which never write and belong in the codex adapter's `READ_TOOLS`) and inside Codex's own sandbox (whether a hook writes under the state directory there).
 - 2026-12-11 — a CLI rename form that takes logins (`aimost bot rename --login <old> <new> --local --apply`): a *bot* renamed from the chat to a name outside the owner's prefix has no local command today, and its token file and `BOT_SERVICE` entry are moved by hand.
 - 2026-12-11 — a GitHub plugin for confirmation cards and merge state through `gh` (state, title, CI, `repo#N` links), so that `/merge` and confirmation cards check a pull request's state on GitHub.
+- 2026-12-12 — bot posts: a merge request announcement could expire "N days after the merge", which needs the bridge or the edge to learn the merge.
+- 2026-12-12 — bot posts: `aimost post --kind` and `--expire` with `--ask`, `--pin` and `--edit` (a question keeps its own `--ttl`).
+- 2026-12-12 — bot posts: the bridge could tell the edge which posts carry a term, so the expiry pass would not read every bot channel each night.

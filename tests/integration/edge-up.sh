@@ -53,6 +53,8 @@ EDGE_INVITE_SWEEP_S=2
 EDGE_INVITE_OPEN_MAX=20     # a stand is reused: cards of a failed run stay open for 15 minutes
 EDGE_INVITE_DAILY_MAX=100
 EDGE_AGENTS_CHANNEL=$dir_ch
+EDGE_POST_EXPIRE=on
+EDGE_POST_EXPIRE_EVERY_H=0  # the stand's pass runs only on `/post expire --now`: it reads every bot's channels
 EOT
 # it.env is read by every test run: rewrite it in place (it may be a symlink), edge lines replaced, nothing else changed
 python3 - "$here/it.env" "$bid" "$master" "$secret" "$slash" "${AIMOST_IT_EDGE_PORT:-8068}" "$btok" "$dir_ch" <<'PY'

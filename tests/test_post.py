@@ -127,6 +127,16 @@ class Basics(World):
         r = self.get(rid)
         self.assertEqual((r["root_id"], r["channel_id"]), (pid, self.dm_id(user="COLLEAGUE")))
 
+    def test_kind_and_expire_go_into_the_props(self):
+        """``--kind`` and ``--expire`` (text spec): the edge's pass reads them from the post's props."""
+        import time
+        before = int(time.time() * 1000)
+        pid = self.post_id(self.ok("--kind", "mr", "--expire", "2h", "MR is ready"))
+        props = self.get(pid)["props"]
+        self.assertEqual(props["aimost_post_kind"], "mr")
+        self.assertGreaterEqual(props["aimost_expires_at"], before + 2 * 3600_000)
+        self.assertLess(props["aimost_expires_at"], before + 2 * 3600_000 + 120_000)
+
     def test_not_admitted_and_no_bot(self):
         self.refused(3, "x", role="stranger")
         rc, out, err = self.run_post("--channel", "general", "x", role="other")    # admitted, no bot → relay → refuse

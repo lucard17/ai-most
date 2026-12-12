@@ -20,6 +20,9 @@
   ``/user invite claim <request post id>`` — a colleague asks for a person, a confirmer approves, the edge creates the
   account (admin spec, ``user-invite``). The asker and the team come from the callback; the one-time password is only ever
   the ephemeral answer of the claim (and of the press).
+- ``/post expire …`` — a channel's rules by post kind and its switch, the bot-post pass on demand and its dry run;
+  ``/post purge`` — a system admin or the edge owner deletes a channel's posts marked 🗑️ behind their own ✅ (admin spec,
+  ``aimost_admin.postexpire`` and ``postpurge``).
 - ``/merge <repo>!<N>|<repo>#<N> [<role>]`` (bridge) — the owner, a co-owner or a confirmer allows one merge to a role;
   with the role, a bot of it the caller may confirm for; without, the bot that asked where it is typed (``thread_bot``).
 """
@@ -899,6 +902,123 @@ def post_delete(call: Call) -> str:
             "minutes to press; until then nothing is deleted.")
 
 
+# ── /post expire — bot posts that go by themselves: a channel's rules, the pass on demand, its dry run (admin spec)
+POST_EXPIRE_USAGE = ("Usage: `/post expire rule <kind> <3d|12h|30m|off>` — in this channel a bot post of that kind goes "
+                     "after that long (kinds: status, mr, report, discussion) · `/post expire channel off|on` — no bot "
+                     "post of this channel goes by itself, or again · `/post expire rules` — the rules of this channel "
+                     "(rules and the switch: the channel admins and the edge owner) · `/post expire --dry-run` — what "
+                     "the pass would delete and why the rest stay; nothing is deleted · `/post expire --now` — run the "
+                     "pass (the edge owner and the admin confirmers)")
+
+
+def _rules_text(a, cid: str) -> str:
+    from aimost_admin import postexpire as pe
+    r = pe.rules_for(a, cid)
+    lines = ["**Post expiry rules of this channel**"]
+    if not pe.enabled(a):
+        lines.append("_Post expiry is off on this edge (`EDGE_POST_EXPIRE`): the rules are kept but nothing goes and "
+                     "no ⏳ is put until the edge's admin switches it on._")
+    if pe.channel_off(a, cid):
+        lines.append("_This channel is switched off: no bot post here goes by itself (`/post expire channel on`)._")
+    for k in pe.KINDS:
+        v, src = r.get(k, ("", ""))
+        lines.append(f"- `{k}` — " + (("stays" if v == "off" else f"goes after {v}") +
+                                       (" · edge default" if src == "default" else "") if v else "stays (no rule)"))
+    lines.append("A post's own `--expire` is stronger than a rule; ♾️ by its bot's owner keeps it for good.")
+    return "\n".join(lines)
+
+
+def _channel_admin(call: Call, is_owner: bool) -> bool:
+    if is_owner:
+        return True
+    try:
+        m = call.edge.api("GET", f"/channels/{call.channel_id}/members/{call.user_id}") or {}
+    except Exception:
+        return False
+    return bool(m.get("scheme_admin"))
+
+
+def post_expire(call: Call) -> str:
+    edge, args = call.edge, [a.lower() for a in call.args]
+    if not args or args[0] == "help":
+        return POST_EXPIRE_USAGE
+    from .connections import _split
+    if "admin" not in _split(os.environ.get("AIMOST_PLUGINS", "")):
+        return "Post expiry is not set up on this server — ask the chat admin to enable the admin plugin."
+    if call.caller.get("is_bot"):
+        return "Post expiry is set by people, not by bots."
+    from aimost_admin import executor, postexpire as pe
+    a = executor.Admin(edge)
+    try:
+        is_owner = call.user_id == edge.edge_owner_id()
+    except Exception:
+        is_owner = False
+    if args == ["rules"]:
+        return _rules_text(a, call.channel_id)
+    if args[0] in ("rule", "channel"):
+        if args[0] == "rule" and (len(args) != 3 or args[1] not in pe.KINDS
+                                  or (args[2] != "off" and pe.duration_ms(args[2]) is None)):
+            return POST_EXPIRE_USAGE
+        if args[0] == "channel" and (len(args) != 2 or args[1] not in ("on", "off")):
+            return POST_EXPIRE_USAGE
+        if not _channel_admin(call, is_owner):
+            return "Rules of a channel are set by its channel admins and the edge owner — ask one of them."
+        if args[0] == "rule":
+            pe.set_rule(a, call.channel_id, args[1], args[2])
+            a.journal(action="post-expire-rule", by=call.user_name, channel=call.channel_id, kind=args[1], rule=args[2],
+                      result="set")
+            said = (f"Rule set: `{args[1]}` posts of bots here " +
+                    ("stay." if args[2] == "off" else f"go after {args[2]}; the edge puts ⏳ and the days left on "
+                     "them at its next pass."))
+        else:
+            pe.set_channel(a, call.channel_id, args[1] == "on")
+            a.journal(action="post-expire-channel", by=call.user_name, channel=call.channel_id, switch=args[1],
+                      result="set")
+            said = ("This channel is switched on again: its rules apply at the next pass." if args[1] == "on" else
+                    "This channel is switched off: no bot post here goes by itself, and the next pass takes the "
+                    "edge's ⏳ off. The rules are kept.")
+        return said + "\n\n" + _rules_text(a, call.channel_id)
+    if args not in (["--dry-run"], ["--now"]):
+        return POST_EXPIRE_USAGE
+    if not (is_owner or call.user_id in a.confirmers()):
+        return "The post pass is run by the edge owner and the admin confirmers."
+    if args == ["--now"] and not pe.enabled(a):
+        return ("Post expiry is off on this edge (`EDGE_POST_EXPIRE`) — no pass runs; `/post expire --dry-run` shows "
+                "what it would do.")
+    try:
+        return pe.run(a, call.user_name or call.user_id, dry=args == ["--dry-run"])
+    except Exception as e:
+        edge.log(f"admin: post-expire by {call.user_name}: {type(e).__name__}: {e}")
+        return f"The pass did not finish ({type(e).__name__}) — see the edge log."
+
+
+# ── /post purge — a system admin or the edge owner deletes the posts of a channel marked 🗑️, behind their own ✅
+POST_PURGE_HELP = ("`/post purge` — in a channel: the edge lists the posts here that carry a 🗑️ (anyone's) on a card; "
+                   "your ✅ within 15 minutes deletes exactly those, their text kept in the edge's journal. A system "
+                   "admin or the edge owner. Never: a pinned post, a root whose thread has another person's reply, the "
+                   "admin log channel.")
+
+
+def post_purge(call: Call) -> str:
+    edge, args = call.edge, call.args
+    if args and args[0].lower() == "help":
+        return POST_PURGE_HELP
+    if args:
+        return "Usage: `/post purge` — no arguments; type it in the channel to purge."
+    from .connections import _split
+    if "admin" not in _split(os.environ.get("AIMOST_PLUGINS", "")):
+        return "Purging is not set up on this server — ask the chat admin to enable the admin plugin."
+    from aimost_admin import executor, postpurge
+    a = executor.Admin(edge)
+    if not postpurge.may_purge(a, call.caller):
+        return "A purge is for a system admin and the edge owner."
+    try:
+        return postpurge.ask(a, call)
+    except Exception as e:
+        edge.log(f"admin: posts-purge by {call.user_name}: {type(e).__name__}: {e}")
+        return f"The purge did not start ({type(e).__name__}) — see the edge log."
+
+
 # ── /merge
 MERGE_ARGS = "<repo>!<N>|<repo>#<N> [<role>]"
 MERGE_USAGE = f"Usage: `/merge {MERGE_ARGS}`"
@@ -1030,6 +1150,11 @@ register(Command("user", "invite", "edge", "ask for a person; an admin confirms,
                  who=("owner", "person"), handler=user_invite))
 register(Command("post", "delete", "edge", "ask to delete posts (people named for `posts-delete`); an admin confirms, then they are deleted for good",
                  '<link or post id>… "<why>"', who=("owner", "person"), handler=post_delete))
+register(Command("post", "expire", "edge", "bot posts that go by themselves: a channel's rules and switch, the pass",
+                 "rule <kind> <duration|off> | channel off|on | rules | --dry-run | --now", who=("owner", "person"),
+                 handler=post_expire))
+register(Command("post", "purge", "edge", "delete the posts of this channel marked 🗑️ (system admins, the edge owner)",
+                 who=("owner", "person"), handler=post_purge))
 register(Command("merge", "", "bridge", "allow one merge request to be merged by a role's session (owner, co-owners, "
                  "confirmers)", MERGE_ARGS, who=("owner", "person"), role_arg=lambda a: 1 if len(a) > 1 else None,
                  min_args=1, target=merge_target, stale="run"))

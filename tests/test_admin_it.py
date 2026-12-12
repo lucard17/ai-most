@@ -1343,3 +1343,72 @@ class Directory(BotAddChat):
         self.assertRegex(now[0]["message"], rf"\| @{bot} \| @colleague \|", "Whose from the server's owner_id")
         uid = self.api(adm, "GET", f"/users/username/{bot}")["id"]
         self.api(adm, "POST", f"/bots/{uid}/disable")
+
+
+@requires_mattermost
+@unittest.skipUnless(IT.get("AIMOST_IT_EDGE_BOT_ID"), "no edge on the stand — re-run tests/integration/edge-up.sh")
+class PostExpiry(IsolatedTest):
+    """bot-post-ttl over the stand (admin spec "Bot posts expire", "An admin purges the posts marked 🗑️"): the pass on
+    demand deletes a bot post past its term and puts ⏳ and the days left on another, with the edge's rights, through
+    the server's own reactions; `/post purge` lists the posts marked 🗑️, the asker's ✅ deletes them and the card."""
+
+    call = UserInvite.call
+
+    def setUp(self):
+        super().setUp()
+        self.owner, self.dep = IT["AIMOST_IT_TOKEN_OWNER"], IT["AIMOST_IT_BOT_DEPLOYER"]
+        self.sfx = secrets.token_hex(3)
+        _, ch = self.call(self.owner, "POST", "/channels", {"team_id": IT["AIMOST_IT_TEAM_ID"], "name": f"ttl{self.sfx}",
+                                                            "display_name": f"ttl{self.sfx}", "type": "O"})
+        self.ch = ch["id"]
+        self.addCleanup(self.call, self.owner, "DELETE", f"/channels/{self.ch}")
+        for uid in (IT["AIMOST_IT_BOT_ID_DEPLOYER"], IT["AIMOST_IT_EDGE_BOT_ID"], IT["AIMOST_IT_USER_ID_COLLEAGUE"]):
+            self.call(self.owner, "POST", f"/channels/{self.ch}/members", {"user_id": uid})
+
+    def cmd(self, token, text):
+        return (self.call(token, "POST", "/commands/execute", {"channel_id": self.ch, "command": text})[1] or {}).get("text", "")
+
+    def edge_marks(self, pid):
+        rs = self.call(self.owner, "GET", f"/posts/{pid}/reactions")[1] or []
+        return {r["emoji_name"] for r in rs if r["user_id"] == IT["AIMOST_IT_EDGE_BOT_ID"]}
+
+    def test_the_pass_on_a_real_server(self):
+        now = int(time.time() * 1000)
+        gone = self.call(self.dep, "POST", "/posts", {"channel_id": self.ch, "message": f"old status {self.sfx}",
+                                                     "props": {"aimost_expires_at": now - 60_000}})[1]["id"]
+        later = self.call(self.dep, "POST", "/posts", {"channel_id": self.ch, "message": f"mr {self.sfx}",
+                                                      "props": {"aimost_post_kind": "mr"}})[1]["id"]
+        person = self.call(self.owner, "POST", "/posts", {"channel_id": self.ch, "message": "a person's"})[1]["id"]
+        self.call(self.owner, "POST", "/reactions", {"user_id": IT["AIMOST_IT_USER_ID_OWNER"], "post_id": person,
+                                                    "emoji_name": "wastebasket"})
+        self.assertIn("Rule set", self.cmd(self.owner, "/post expire rule mr 3d"))
+        out = self.cmd(self.owner, "/post expire --now")
+        self.assertIn("**Post expiry — pass**", out)
+        self.assertEqual(self.call(self.owner, "GET", f"/posts/{gone}")[0], 404)
+        self.assertEqual(self.edge_marks(later), {"hourglass_flowing_sand", "two"})
+        self.assertEqual(self.call(self.owner, "GET", f"/posts/{person}")[0], 200, "a person's post never goes")
+        self.call(self.owner, "POST", "/reactions", {"user_id": IT["AIMOST_IT_USER_ID_OWNER"], "post_id": later,
+                                                    "emoji_name": "infinity"})
+        self.cmd(self.owner, "/post expire --now")
+        self.assertEqual(self.edge_marks(later), set(), "♾️ by the bot's owner: the countdown is taken off")
+        self.assertIn("edge owner and the admin confirmers", self.cmd(IT["AIMOST_IT_TOKEN_COLLEAGUE"], "/post expire --now"))
+
+    def test_purge_on_a_real_server(self):
+        col = IT["AIMOST_IT_TOKEN_COLLEAGUE"]
+        a = self.call(col, "POST", "/posts", {"channel_id": self.ch, "message": f"a person's {self.sfx}"})[1]["id"]
+        b = self.call(self.dep, "POST", "/posts", {"channel_id": self.ch, "message": f"a bot's {self.sfx}"})[1]["id"]
+        keep = self.call(col, "POST", "/posts", {"channel_id": self.ch, "message": f"unmarked {self.sfx}"})[1]["id"]
+        for pid in (a, b):
+            self.call(col, "POST", "/reactions", {"user_id": IT["AIMOST_IT_USER_ID_COLLEAGUE"], "post_id": pid,
+                                                 "emoji_name": "wastebasket"})
+        self.assertIn("system admin and the edge owner", self.cmd(col, "/post purge"))
+        self.assertIn("2 post(s)", self.cmd(self.owner, "/post purge"))
+        posts = self.call(self.owner, "GET", f"/channels/{self.ch}/posts?per_page=50")[1]["posts"].values()
+        card = next(p for p in posts if (p.get("props") or {}).get("aimost_purge"))
+        self.assertIn("🗑️ by @colleague", card["message"])
+        self.assertEqual(self.call(self.owner, "POST", f"/posts/{card['id']}/actions/purgeyes", {})[0], 200)
+        for pid in (a, b, card["id"]):
+            self.assertEqual(self.call(self.owner, "GET", f"/posts/{pid}")[0], 404, pid)
+        self.assertEqual(self.call(self.owner, "GET", f"/posts/{keep}")[0], 200)
+        log = self.call(self.owner, "GET", f"/channels/{IT['AIMOST_IT_ADMIN_CHANNEL']}/posts?per_page=50")[1]["posts"]
+        self.assertTrue(any(f"purged 2 post(s) in ~ttl{self.sfx}" in p["message"] for p in log.values()))

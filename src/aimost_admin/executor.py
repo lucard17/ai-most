@@ -42,7 +42,9 @@ of the log channel, takes a post of the edge account elsewhere only when it is a
 (``edge_post_kept``, ``EDGE_CARD_KEEP_MIN``), and takes a post of a direct message only when it is a finished request post
 a bot left in its direct message with the edge account, asked for by its bot owner or the edge owner. The sweep deletes the
 edge's own status lines ``EDGE_STATUS_TTL_H`` after their outcome (``expire_status``) and keeps the agent directory in
-``EDGE_AGENTS_CHANNEL`` (``publish_directory``), which a bot action's result publishes again too. The bot actions ``bot-enable``, ``bot-delete``, ``bot-rename`` and
+``EDGE_AGENTS_CHANNEL`` (``publish_directory``), which a bot action's result publishes again too. It also runs the pass
+that deletes bots' posts past their term or marked 🗑️ (``postexpire``, off until ``EDGE_POST_EXPIRE=on``) and deletes
+the purge cards nobody pressed (``postpurge``, ``/post purge``). The bot actions ``bot-enable``, ``bot-delete``, ``bot-rename`` and
 ``bot-prefix-rename`` have no rollback either: each is undone by the reverse action, which its result post names, pressed
 by a confirmer like any other. Everything else rolls back for 24 h, once; never into a private channel.
 
@@ -378,7 +380,12 @@ PATHS = [
     ("POST", r"/users/tokens/revoke", (), _ENA + ("bot-delete", "bot-claim")),
     ("POST", rf"/users/{_I}/tokens", (), ("bot-create",)),
     # the edge's own posts outside an action: an expired status line, the agent directory (never permanent)
-    ("DELETE", rf"/posts/{_I}", (), ("status-expire", "agents-publish")),
+    ("DELETE", rf"/posts/{_I}", (), ("status-expire", "agents-publish", "post-expire", "posts-purge")),
+    # the bot-post pass and the purge read the bots' channels and a post's reactions; the pass sets its own countdown
+    ("GET", rf"/users/{_I}/channels", (), ("post-expire",)),
+    ("GET", rf"/posts/{_I}/reactions", (), ("post-expire", "posts-purge")),
+    ("POST", r"/reactions", (), ("post-expire",)),
+    ("DELETE", rf"/users/{_I}/posts/{_I}/reactions/[a-z0-9_]{{1,40}}", (), ("post-expire",)),
     ("GET", rf"/channels/{_I}/pinned", (), ("agents-publish",)),
     ("POST", rf"/posts/{_I}/(pin|unpin)", (), ("agents-publish",)),
     ("GET", r"/users", ("in_team", "active", "page", "per_page"), ("agents-publish",)),
@@ -774,6 +781,11 @@ class Admin:
                 return f"is a press record of post {target}, which is not a card of the edge: it is kept"
             why = self.edge_post_kept(named, me, now_ms, depth + 1)
             return f"is a press record of card {target}, kept with it — the card {why}" if why else None
+        purge = props.get(P("purge"))
+        if isinstance(purge, dict) and not depth and not card:
+            if type(purge.get("until")) is not int or now_ms < purge["until"]:
+                return "is a purge card that still waits for a press"
+            return None
         if props.get(P("agents")) and not depth and not card:
             if p.get("channel_id") == (self.env.get("EDGE_AGENTS_CHANNEL") or "").strip():
                 return "is the agent directory the edge keeps in this channel (EDGE_AGENTS_CHANNEL)"
@@ -1912,6 +1924,16 @@ class Admin:
         except Exception as e:
             self._log(f"admin: sweep: status lines: {type(e).__name__}")
         try:
+            from . import postexpire
+            out["posts_expired"] = postexpire.due(self)
+        except Exception as e:
+            self._log(f"admin: sweep: post-expire: {type(e).__name__}")
+        try:
+            from . import postpurge
+            out["purge_cards_expired"] = postpurge.expire_cards(self)
+        except Exception as e:
+            self._log(f"admin: sweep: purge cards: {type(e).__name__}")
+        try:
             out["directory"] = 1 if self.directory_due() else 0
         except Exception as e:
             self._log(f"admin: sweep: agent directory: {type(e).__name__}")
@@ -2770,6 +2792,9 @@ class Admin:
     def press(self, body: dict) -> dict:
         ctx = body.get("context") or {}
         self._begin()
+        if ctx.get("kind") == "purge":          # `/post purge`: its own card, pressed by the one who asked
+            from . import postpurge
+            return postpurge.press(self, body)
         spent = False                       # the card is over: a refusal after this point ends the request
         try:
             if ctx.get("kind") != "admin" or not hmac.compare_digest(str(ctx.get("sig") or "").encode(),

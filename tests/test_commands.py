@@ -73,7 +73,8 @@ class Registry(Base):
                                ("agent", "ask"): "session", ("agent", "card"): "edge", ("agent", "edge"): "edge",
                                ("agent", "remind"): "bridge", ("agent", "reminders"): "bridge", ("bot", "add"): "edge", ("bot", "prefix"): "edge",
                                ("bot", "rename"): "edge",
-                               ("user", "invite"): "edge", ("post", "delete"): "edge", ("merge", ""): "bridge"})
+                               ("user", "invite"): "edge", ("post", "delete"): "edge", ("post", "expire"): "edge",
+                               ("post", "purge"): "edge", ("merge", ""): "bridge"})
 
     def test_help_lists_only_what_the_caller_may_use(self):
         self.mm.user("UH", "nobots")

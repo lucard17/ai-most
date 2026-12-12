@@ -181,6 +181,7 @@ People ask from the chat too, with no machine: `/bot add`, `/bot prefix`, `/bot 
 The edge forms the request itself, with the caller the server names as its origin, and the confirmer presses ✅ on the same request card.
 Who may ask for what is `EDGE_ADMIN_ORIGINS` in the edge's config, for example `posts-delete=alice|bob;user-invite=alice` (by default only `EDGE_OWNER` asks).
 `/post delete` asks to delete posts — anyone's, at most 100, deleted for good with a copy in the edge's state; the asker must be a member of the channel of every post, and a post they cannot read is answered as missing.
+Routine clutter of *bots* goes without a request: see [Bot posts that go by themselves](#bot-posts-that-go-by-themselves).
 
 ### What /post delete takes of the edge's own posts
 
@@ -284,6 +285,39 @@ The sweep acts only on the lines it recorded in `EDGE_ADMIN_STATE/status/`, read
 The outcome stays on the request card and in the journal.
 A failure mid-execution journals a copy (`backup/…json`) — `/agent admin rollback <id of the result post>`, sent by the bot of the person who asked, undoes reversible steps within 24 h; irreversible actions say so on the card.
 The bot actions `bot-enable`, `bot-delete`, `bot-rename` and `bot-prefix-rename` have no rollback: their result post names the reverse request instead.
+
+## Bot posts that go by themselves
+
+The *[expiry pass](glossary.md#expiry-pass)* deletes the posts of *bots* owned by people once their term ends, so status lines, announcements and one-off reports do not bury a channel.
+It is off until the *edge*'s config says `EDGE_POST_EXPIRE=on`; with it off the sweep reads nothing and puts no reaction.
+
+**Where a term comes from.** A *bot* names its *[post kind](glossary.md#post-kind)* with `aimost post --kind status|mr|report|discussion` (none is a discussion) and may give the post its own term with `--expire 3d`, which is stronger than any rule.
+A channel admin, or the *[edge owner](glossary.md#edge-owner)*, sets how long each kind lives in a channel with `/post expire rule <kind> <3d|12h|30m|off>` there; `/post expire rules` shows them to anyone.
+`EDGE_POST_RULES_DEFAULT` (for example `status=1d,mr=3d`; empty by default) applies where a channel has no rule of a kind; a post with no term stays.
+`/post expire channel off` switches a channel off as a whole and keeps its rules; `on` brings them back.
+
+**What people see.** On each post with a term the *edge* keeps ⏳ and a keycap digit of the whole days left, renewed on every pass: 0️⃣ in the last day, ⏳ alone at ten days or more.
+The *edge account* must be a member of the channel to put them; the dry run names the channels where it is not.
+♾️ by the *bot*'s *bot owner*, the *edge owner* or a login in `EDGE_POST_TRASHERS` keeps a post for good, and the countdown comes off.
+🗑️ by the same people deletes a post once the reaction has stood `EDGE_POST_TRASH_GRACE_MIN` minutes (720 by default); taking it off before keeps the post.
+Anyone else's ♾️ or 🗑️ is ignored, and the dry run says whose.
+
+**What it never deletes:** a person's post, a plugin's post, the *edge account*'s own post, a pinned post, anything in the admin log channel, and a root whose thread has a reply by anyone but its own *bot* and the *edge account* — the server would take that reply with the root.
+
+**When it runs.** The sweep runs the pass every `EDGE_POST_EXPIRE_EVERY_H` hours (24 by default; 0 — only on demand), counted from the last pass on disk, so a restart does not run it again; the first pass comes one period after the start.
+It reads the channels of every *bot* a person owns, `EDGE_POST_SCAN_DAYS` days back (30 by default), and the thread of each root it may delete.
+`/post expire --dry-run` shows each post with the source of its term and the days left and writes nothing; `/post expire --now` runs the pass; both are for the *edge owner* and the *confirmers*.
+Turning `EDGE_POST_EXPIRE` off again makes the next sweep take the countdowns off, once.
+
+**The trace.** Each deletion is an ordinary delete with the *edge account*'s rights and a *[journal](glossary.md#journal)* line (`post-expire`) with the post's whole text and the source of its term; each pass is one journal line (`post-expire-pass`) and one *edge* log line with its counts.
+
+### `/post purge`
+
+A system admin or the *edge owner* types `/post purge` in a channel to clear the posts there that carry a 🗑️ — anyone's 🗑️ on anyone's post, people's included, with no grace and whatever `EDGE_POST_EXPIRE` says.
+The *edge* posts a *card* in that channel listing each post with its author, first line and who put the 🗑️, and the posts it will not take: a pinned post, a root whose thread has a reply by a person other than its author, a post of the *edge account*.
+Only the asker's ✅ within 15 minutes counts, once; the *edge* reads the channel again at the press and refuses when the list changed, so ✅ deletes exactly what the *card* showed.
+Each deleted post's text goes into the journal (`posts-purge`), one line "@<asker> purged N post(s) in ~<channel>" into the admin log channel, and the *card* is deleted; a *card* nobody pressed is deleted by the sweep after its window.
+The admin log channel and direct messages are never purged; at most 100 posts are listed at a time, and the posts read are those of the last `EDGE_POST_SCAN_DAYS` days.
 
 ## The agent directory
 
