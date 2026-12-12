@@ -8,7 +8,8 @@ server resolves for ``EDGE_ACCOUNT``), its ``request`` is the request post just 
 
 ``ask`` — a new card (kinds ``confirm`` and ``ask``); ``change`` — an existing card of this bot closed or redrawn by the edge
 (kinds ``close`` and ``redraw``). With the edge not answering, or answering without the card, ``EdgeDown`` is raised, the
-request post is deleted and nothing is left for the owner to press. ``ASK_BUTTON=on`` in the connection asks for the "❓"
+request post is deleted and nothing is left for the owner to press; when the edge refused, its reason is the message,
+whole (``the edge refused: <reason>``, no "retry later"). ``ASK_BUTTON=on`` in the connection asks for the "❓"
 button on the cards (``ask_button``).
 """
 
@@ -22,11 +23,16 @@ from . import attest
 
 REQUEST_TEXT = "🗂 card request — the edge draws it"
 DOWN = "the edge did not answer — nothing to press; retry later"
+REFUSED = "the edge refused: "
 Api = Callable[..., object]
 
 
 class EdgeDown(Exception):
-    """The edge gave no card: the command failed, the edge refused, or the card is not the edge's."""
+    """The edge gave no card: the command failed, the edge refused (``refused``), or the card is not the edge's."""
+
+    def __init__(self, text: str, refused: bool = False):
+        super().__init__(text)
+        self.refused = refused
 
 
 def ask_button(conn: dict) -> bool:
@@ -56,20 +62,32 @@ def _member(api: Api, channel_id: str, me: str) -> None:
         raise
 
 
-def _execute(api: Api, conn: dict, channel_id: str, root_id: str, request_id: str) -> str:
+def command(api: Api, conn: dict, channel_id: str, text: str, root_id: str = "") -> str:
+    """The text of the ephemeral answer to the slash command ``text`` called through the chat server's command API."""
     team = api("GET", f"/teams/name/{conn.get('TEAM', '')}")["id"]
-    body = {"channel_id": channel_id, "team_id": team, "command": f"/agent card {request_id}"}
+    body = {"channel_id": channel_id, "team_id": team, "command": text}
     if root_id:
         body["root_id"] = root_id
     return str((api("POST", "/commands/execute", body) or {}).get("text") or "").strip()
+
+
+def _execute(api: Api, conn: dict, channel_id: str, root_id: str, request_id: str) -> str:
+    return command(api, conn, channel_id, f"/agent card {request_id}", root_id)
 
 
 def _answer(text: str) -> str:
     m = re.fullmatch(r"card (\S+)", text)
     if m:
         return m.group(1)
-    why = text[:200] if text.startswith("refused") else ""
-    raise EdgeDown(DOWN + (f" ({why})" if why else ""))
+    if text.startswith("refused: "):            # the edge's word, whole: a retry changes nothing, the reason names the fix
+        raise EdgeDown(REFUSED + text[len("refused: "):].strip(), refused=True)
+    raise EdgeDown(DOWN)
+
+
+def edge_info(api: Api, conn: dict, me: str, edge: str) -> str:
+    """The answer of ``/agent edge`` to this bot, called in its direct message with the edge account — the edge's version
+    and props prefix (``edge <version> prefix <prefix>``) from an edge that knows the command."""
+    return command(api, conn, _edge_dm(api, me, edge), "/agent edge")
 
 
 def ask(api: Api, conn: dict, edge: str, me: str, channel_id: str, payload: dict, root_id: str = "",

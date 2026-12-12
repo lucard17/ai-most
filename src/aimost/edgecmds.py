@@ -42,6 +42,13 @@ from .names import P
 if TYPE_CHECKING:  # pragma: no cover
     from .edge import Edge
 
+# ── /agent edge — what a bridge reads to compare its props prefix with the edge's (commands spec)
+def edge_info() -> str:
+    """``edge <version> prefix <props prefix>`` — the values ``GET /version`` reports, from the running process."""
+    from . import __version__, names
+    return f"edge {__version__} prefix {names.PREFIX}"
+
+
 # ── /unfollow
 UNF_CAT, UNF_LOG, UNF_USERS = P("unfollow"), P("unfollow_log"), P("unfollow_users")
 UNF_DEFAULT_H, UNF_MIN_H, UNF_MAX_H, UNF_KEEP_S = 2.0, 0.5, 24.0 * 7, 14 * 86400
@@ -824,7 +831,8 @@ _POST_ID = re.compile(r"[a-z0-9]{26}")
 
 def _post_delete_help(edge: "Edge") -> str:
     return (POST_DELETE_USAGE + " · a confirmer approves, then the posts are deleted for good, a copy kept by the edge · "
-            "you must be a member of the channel of every post · who may ask: the people named for `posts-delete` "
+            "you must be a member of the channel of every post (a request post a bot left in its direct message with the "
+            "edge: its bot owner) · who may ask: the people named for `posts-delete` "
             "in the edge's `EDGE_ADMIN_ORIGINS`, by default the edge owner")
 
 
@@ -872,7 +880,14 @@ def post_delete(call: Call) -> str:
     for n, pid in enumerate(ids, 1):                       # what the asker cannot read is not described, nor told apart
         try:
             post = edge.api("GET", f"/posts/{pid}") or {}
-            edge.api("GET", f"/channels/{post['channel_id']}/members/{call.user_id}")
+            try:
+                edge.api("GET", f"/channels/{post['channel_id']}/members/{call.user_id}")
+            except Exception:
+                # a request post a bot's bridge left in its direct message with the edge: its bot owner or the edge
+                # owner asks for it in place of a member (admin spec)
+                bot = admin.request_residue(post)
+                if not bot or not admin.residue_asker(bot, login):
+                    raise
         except Exception:
             return f"Cannot delete — post {n} is not found or not visible to you."
     why = args[-1].strip()
@@ -990,6 +1005,8 @@ register(Command("agent", "status", "edge", "state of your roles (or one), from 
 register(Command("agent", "who", "edge", "your roles with state and unread count", handler=agent_who))
 register(Command("agent", "card", "edge", "a bot's request for the edge's own confirmation or question card",
                  "<request post id>", who=("peer",), handler=lambda call: edgecards.serve(call), min_args=1))
+register(Command("agent", "edge", "edge", "the edge's version and props prefix, for a bot's setup check", who=("peer",),
+                 handler=lambda call: edge_info()))
 register(Command("agent", "waiting", "bridge", "the “Waiting for you” list"))
 register(Command("agent", "mute", "bridge", "mute the role in this thread", "<role>", role_arg=0))
 register(Command("agent", "follow", "bridge", "the role follows this thread again", "<role>", role_arg=0))

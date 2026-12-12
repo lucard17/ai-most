@@ -37,7 +37,12 @@ password (replaced by one nobody sees; ``burned``). The address is masked outsid
 No rollback exists.
 
 Posts are deleted permanently: the copy goes into the journal before the first DELETE, attachments' files are not copied
-(said in the post), there is no rollback. The bot actions ``bot-enable``, ``bot-delete``, ``bot-rename`` and
+(said in the post), there is no rollback. The audit is the log channel and the journal: ``posts-delete`` never takes a post
+of the log channel, takes a post of the edge account elsewhere only when it is a known kind and finished
+(``edge_post_kept``, ``EDGE_CARD_KEEP_MIN``), and takes a post of a direct message only when it is a finished request post
+a bot left in its direct message with the edge account, asked for by its bot owner or the edge owner. The sweep deletes the
+edge's own status lines ``EDGE_STATUS_TTL_H`` after their outcome (``expire_status``) and keeps the agent directory in
+``EDGE_AGENTS_CHANNEL`` (``publish_directory``), which a bot action's result publishes again too. The bot actions ``bot-enable``, ``bot-delete``, ``bot-rename`` and
 ``bot-prefix-rename`` have no rollback either: each is undone by the reverse action, which its result post names, pressed
 by a confirmer like any other. Everything else rolls back for 24 h, once; never into a private channel.
 
@@ -56,6 +61,7 @@ import os
 import re
 import secrets
 import string
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -63,7 +69,7 @@ import urllib.parse
 from collections import Counter
 from typing import Dict, List, Optional, Tuple
 
-from aimost.names import P
+from aimost.names import P, mismatch
 
 TTL_S = 900
 ROLLBACK_TTL_S = 24 * 3600
@@ -101,6 +107,12 @@ ANY = "*"  # in EDGE_ADMIN_ORIGINS: any person; a bot is then created, enabled o
 CLOSED_HINT = "a private channel: people are added to private channels by their members — ask a member of that channel"
 REQ, CONFIRM, RESULT, STATUS = P("admin"), P("admin_confirm"), P("admin_result"), P("admin_status")
 REQUEST_MAX_AGE_MS = 60_000             # a request post older than this is not served (as a card request)
+CARD_KEEP_MIN = 15                      # EDGE_CARD_KEEP_MIN: a finished card is kept at least the life of a ✅ (confirm.TTL_S)
+STATUS_TTL_H = 24                       # EDGE_STATUS_TTL_H: a status line goes this long after its outcome; 0 keeps it
+AGENTS_EVERY_H = 6                      # EDGE_AGENTS_EVERY_H: the sweep republishes the directory this often; 0 — only after bot actions
+# the bot actions after whose result the edge publishes the agent directory again (the edge keeps it, status spec)
+_DIRECTORY_LOCK = threading.Lock()
+DIRECTORY_ACTIONS = ("bot-create", "bot-enable", "bot-delete", "bot-rename", "bot-prefix-rename", "rollback:bot-create")
 # The answers a requester's CLI tells apart (``request.refusal``): the one success of a request; the refusal of a check
 # starts with ``REFUSED_AS``.
 DRY_RUN_READY = "admin: dry run ready"
@@ -341,7 +353,7 @@ PATHS = [
     ("GET", rf"/channels/{_I}", (), None), ("GET", rf"/channels/{_I}/posts", ("page", "per_page"), None),
     ("GET", rf"/channels/{_I}/members", ("page", "per_page"), None), ("GET", rf"/channels/{_I}/members/{_I}", (), None),
     ("GET", rf"/posts/{_I}", (), None), ("GET", rf"/posts/{_I}/thread", (), None),
-    ("POST", r"/posts", (), (None,)),
+    ("POST", r"/posts", (), (None, "agents-publish")),
     ("POST", rf"/channels/{_I}/members", (), _MEM + _INV), ("DELETE", rf"/channels/{_I}/members/{_I}", (), _MEM),
     ("DELETE", rf"/posts/{_I}", ("permanent",), IRREVERSIBLE),
     ("GET", rf"/users/{_I}/teams/{_I}/channels/categories", (), None),
@@ -365,7 +377,16 @@ PATHS = [
     ("GET", rf"/users/{_I}/tokens", ("page", "per_page"), _ENA + ("bot-delete",)),
     ("POST", r"/users/tokens/revoke", (), _ENA + ("bot-delete", "bot-claim")),
     ("POST", rf"/users/{_I}/tokens", (), ("bot-create",)),
+    # the edge's own posts outside an action: an expired status line, the agent directory (never permanent)
+    ("DELETE", rf"/posts/{_I}", (), ("status-expire", "agents-publish")),
+    ("GET", rf"/channels/{_I}/pinned", (), ("agents-publish",)),
+    ("POST", rf"/posts/{_I}/(pin|unpin)", (), ("agents-publish",)),
+    ("GET", r"/users", ("in_team", "active", "page", "per_page"), ("agents-publish",)),
 ]
+
+
+def _csv(v) -> Tuple[str, ...]:
+    return tuple(x.strip().lstrip("@") for x in str(v or "").split(",") if x.strip())
 
 
 def path_ok(method: str, path: str, act: Optional[str]) -> bool:
@@ -681,6 +702,128 @@ class Admin:
         """The asker is named in EDGE_ADMIN_ORIGINS for the action (not only through ``*``)."""
         return self.origin in self.origins().get(action, ())
 
+    # ── posts-delete: which posts of the edge outside the log are finished (admin spec) ─────────────────────────────
+    def setting(self, name: str, default: float, floor: float = 0.0) -> float:
+        """A non-negative number of the edge's environment: blank is the default, and so is anything else (text, a
+        negative, ``inf``, ``nan``) with a line in the edge log naming the setting; a value under ``floor`` reads as it."""
+        raw = str(self.env.get(name, "") or "").strip()
+        if not raw:
+            return max(default, floor)
+        try:
+            v = float(raw)
+        except ValueError:
+            v = float("nan")
+        if not (v == v and 0 <= v < float("inf")):
+            self.edge.log(f"admin: {name}={code(raw, 20)} is not a non-negative number — {default:g} is used")
+            return max(default, floor)
+        return max(v, floor)
+
+    def card_keep_ms(self) -> int:
+        """``EDGE_CARD_KEEP_MIN`` in ms: never under the 15 minutes a bridge checks a ✅ against its card."""
+        return int(self.setting("EDGE_CARD_KEEP_MIN", CARD_KEEP_MIN, CARD_KEEP_MIN) * 60_000)
+
+    def edge_post_kept(self, p: dict, me: str, now_ms: int, depth: int = 0) -> Optional[str]:
+        """Why a post of the edge account outside the log channel is kept — the words after "post <id>" — or None when
+        it is one of the known kinds and finished. A kind this release does not know is kept."""
+        from aimost import attest, edgecards
+        from aimost import confirm as confirm_mod
+        props = p.get("props") or {}
+        keep = self.card_keep_ms()
+        last = int(p.get("edit_at") or p.get("create_at") or 0)
+        fresh = now_ms - last < keep
+        mins = keep // 60_000
+        st = props.get(STATUS)
+        if isinstance(st, dict) and not depth:
+            until = st.get("until")
+            if st.get("result") == "waiting" and (type(until) is not int or now_ms < until):
+                return "is a status line a session may still read: its request waits for ✅ within its window"
+            return None
+        card = attest.card_of(p, me)
+        if card and card.get("kind") == "confirm":
+            if not (props.get(P("confirm")) or props.get(confirm_mod.CLOSED)):
+                return "is a confirmation card that still waits for a press"
+            if fresh:
+                return (f"is a confirmation card a session may still check: it is kept {mins} min after its last edit "
+                        "(EDGE_CARD_KEEP_MIN)")
+            return None
+        if card and card.get("kind") == "ask":
+            parts = (props.get(P("ask")) or {}).get("parts") or []
+            given = edgecards._given(props)
+            over = props.get(P("cancelled")) or props.get(P("declined")) or (
+                parts and all(str(n) in given for n in range(1, len(parts) + 1)))
+            if not over:
+                return "is a question card that still waits for an answer"
+            if fresh:
+                return (f"is a question card a session may still read: it is kept {mins} min after its last edit "
+                        "(EDGE_CARD_KEEP_MIN)")
+            return None
+        rec = props.get(attest.PRESS)
+        if isinstance(rec, dict) and not depth and not card:
+            target = str(rec.get("post") or "")
+            if not ID.fullmatch(target):
+                return "is a press record that names no post: this release does not know it to be finished"
+            try:
+                named = self.api("GET", f"/posts/{target}")
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+                return None                                   # the card is gone: nothing checks the record any more
+            if named.get("delete_at"):
+                return None
+            if not attest.card_of(named, me):
+                return f"is a press record of post {target}, which is not a card of the edge: it is kept"
+            why = self.edge_post_kept(named, me, now_ms, depth + 1)
+            return f"is a press record of card {target}, kept with it — the card {why}" if why else None
+        if props.get(P("agents")) and not depth and not card:
+            if p.get("channel_id") == (self.env.get("EDGE_AGENTS_CHANNEL") or "").strip():
+                return "is the agent directory the edge keeps in this channel (EDGE_AGENTS_CHANNEL)"
+            return None
+        return "is a post of the edge this release does not know to be finished"
+
+    def request_residue(self, p: dict, c: Optional[dict] = None) -> Optional[str]:
+        """The bot whose request post ``p`` is, when ``p`` lies in that bot's direct message with the edge account, is
+        written by that bot and carries a card request or an admin request; else None."""
+        from aimost import attest
+        props = p.get("props") or {}
+        if not (isinstance(props.get(REQ), dict) or isinstance(props.get(attest.CARD_REQUEST), dict)):
+            return None
+        old, self.action = self.action, None
+        try:
+            c = c or self.api("GET", f"/channels/{p['channel_id']}")
+            me, bot = self.edge.me(), str(p.get("user_id") or "")
+            if c.get("type") != "D" or not bot or bot == me:
+                return None
+            if set(self._members(c["id"])) != {me, bot}:
+                return None
+            u = self.api("GET", f"/users/{bot}") or {}
+            return bot if u.get("is_bot") and not u.get("delete_at") else None
+        except urllib.error.HTTPError:
+            return None
+        finally:
+            self.action = old
+
+    def residue_asker(self, bot: str, origin: str) -> bool:
+        """Who may ask to delete a bot's request post in its direct message with the edge: its bot owner, or the edge
+        owner."""
+        if origin and origin == self.edge.owner_login:
+            return True
+        old, self.action = self.action, None
+        try:
+            owner = (self.api("GET", f"/bots/{bot}") or {}).get("owner_id") or ""
+            who = self.api("GET", f"/users/{owner}") if ID.fullmatch(owner) else {}
+        except urllib.error.HTTPError:
+            return False
+        finally:
+            self.action = old
+        return bool(origin) and not who.get("is_bot") and who.get("username") == origin
+
+    def _residue_finished(self, p: dict, now_ms: int) -> bool:
+        """Served by the edge, or past the minute within which the edge serves a request."""
+        from aimost import edgecards
+        if now_ms - int(p.get("create_at") or 0) > REQUEST_MAX_AGE_MS:
+            return True
+        return p.get("id") in edgecards._load(self.edge)["served"]
+
     def plan(self, action: str, t: dict, origin: str = "") -> dict:
         """Read only → {lines, resolved, data}; Refused when it cannot be done."""
         self.action, self.origin = action, origin
@@ -699,13 +842,25 @@ class Admin:
                     th = self.api("GET", f"/posts/{pid}/thread") or {}
                     for rid, r in (th.get("posts") or {}).items():
                         posts.setdefault(rid, r)
+            now_ms = int(self.clock() * 1000)
             for p in posts.values():
-                if p.get("channel_id") == log_ch or p.get("user_id") == me:
-                    raise Refused(f"post {p['id']} is in the admin log or by the edge: the audit is not deleted")
+                if p.get("channel_id") == log_ch:
+                    raise Refused(f"post {p['id']} is in the admin log: the audit is not deleted")
                 c = chans.get(p["channel_id"]) or self.api("GET", f"/channels/{p['channel_id']}")
                 chans[c["id"]] = c
                 if c.get("type") not in ("O", "P"):
-                    raise Refused(f"post {p['id']} is in a DM or a group message: not allowed")
+                    bot = self.request_residue(p, c)
+                    if not bot:
+                        raise Refused(f"post {p['id']} is in a DM or a group message: not allowed")
+                    if not self.residue_asker(bot, origin):
+                        raise Refused(f"no post {p['id']}")       # the words a post nobody may read gets
+                    if not self._residue_finished(p, now_ms):
+                        raise Refused(f"post {p['id']} is a request the edge may still serve")
+                    continue
+                if p.get("user_id") == me:
+                    why = self.edge_post_kept(p, me, now_ms)
+                    if why:
+                        raise Refused(f"post {p['id']} {why}")
             per = Counter(chans[p["channel_id"]]["name"] for p in posts.values())
             authors = Counter(self._uname(p["user_id"], names) for p in posts.values())
             ids = sorted(posts)
@@ -1753,6 +1908,14 @@ class Admin:
         except Exception as e:
             self._log(f"admin: sweep: renames: {type(e).__name__}")
         try:
+            out["status_expired"] = self.expire_status()
+        except Exception as e:
+            self._log(f"admin: sweep: status lines: {type(e).__name__}")
+        try:
+            out["directory"] = 1 if self.directory_due() else 0
+        except Exception as e:
+            self._log(f"admin: sweep: agent directory: {type(e).__name__}")
+        try:
             names = sorted(os.listdir(os.path.join(self.state, "invited")))
         except OSError:
             return out
@@ -1790,6 +1953,72 @@ class Admin:
             finally:
                 self.action = None
         return out
+
+    # ── the agent directory the edge keeps (status spec) ────────────────────────────────────────────────────────────
+    def _directory_file(self) -> str:
+        return os.path.join(self.state, "agents.json")
+
+    def directory_due(self) -> bool:
+        """The sweep's publication: when ``EDGE_AGENTS_CHANNEL`` is set and the last publication is
+        ``EDGE_AGENTS_EVERY_H`` hours old, never made, or failed. → published now."""
+        if not (self.env.get("EDGE_AGENTS_CHANNEL") or "").strip():
+            return False
+        try:
+            with open(self._directory_file(), encoding="utf-8") as f:
+                last = json.load(f)
+        except (OSError, ValueError):
+            last = {}
+        every = self.setting("EDGE_AGENTS_EVERY_H", AGENTS_EVERY_H)
+        at = last.get("at") if isinstance(last, dict) and type(last.get("at")) in (int, float) else None
+        if at is not None and not last.get("failed") and (every <= 0 or self.clock() - at < every * 3600):
+            return False
+        return self.publish_directory()
+
+    def republish(self) -> None:
+        """The directory after a bot action, in a thread with an Admin of its own: reading every user and bot of a large
+        server must not hold the press past the chat's integration timeout."""
+        edge = self.edge
+        self.spawn(lambda: Admin(edge).publish_directory())
+
+    @staticmethod
+    def spawn(job) -> None:
+        threading.Thread(target=job, name="aimost-agents-directory", daemon=True).start()
+
+    def publish_directory(self) -> bool:
+        """Publish the agent directory into ``EDGE_AGENTS_CHANNEL`` (nothing when it is empty): one pinned post of the
+        edge account, edited in place; a failure is a log line, and the next sweep tries again. → published."""
+        from aimost import agents
+        cid = (self.env.get("EDGE_AGENTS_CHANNEL") or "").strip()
+        if not cid:
+            return False
+        with _DIRECTORY_LOCK:                     # the sweep and a press never publish at once: no doubled pin
+            return self._publish_directory(cid)
+
+    def _publish_directory(self, cid: str) -> bool:
+        from aimost import agents
+        old, self.action = self.action, "agents-publish"
+        ok, rec = False, {"at": self.clock()}
+        try:
+            me = self.edge.me()
+            outcome, pid = agents.edge_publish(
+                self.api, me, cid, shared=_csv(self.env.get("EDGE_AGENTS_SHARED")),
+                service=_csv(self.env.get("EDGE_AGENTS_SERVICE")),
+                journal=lambda **r: self.journal(action="agents-directory", **r))
+            rec.update(post=pid, outcome=outcome)
+            ok = True
+        except Exception as e:
+            why = self.api_error(e) if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+            self._log(f"admin: agent directory not published ({why}) — the next sweep tries again")
+            rec["failed"] = why
+        finally:
+            self.action = old
+        try:
+            os.makedirs(self.state, exist_ok=True)
+            with open(self._directory_file(), "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+        except OSError as e:
+            self.edge.log(f"admin: agent directory: the state not written ({type(e).__name__})")
+        return ok
 
     def _changed_now(self, uid: str, rec: dict, who: dict) -> None:
         self._mark(uid, "changed")
@@ -2047,6 +2276,9 @@ class Admin:
         if int(self.clock() * 1000) - int(post.get("create_at") or 0) > REQUEST_MAX_AGE_MS:
             raise Refused("the request is older than 60 seconds")
         body = (post.get("props") or {}).get(REQ)
+        foreign = mismatch(post.get("props"), "admin")    # the key under another prefix only
+        if foreign:
+            raise Refused(foreign)                # before serve_once: not marked served
         if not isinstance(body, dict):
             raise Refused("the post is not an admin request")
         if isinstance(body.get("action"), str):
@@ -2125,7 +2357,7 @@ class Admin:
                                             "props": {STATUS: {"card": card, "result": "waiting", "until": until}}})
             os.makedirs(os.path.dirname(self._status_file(request_id)), exist_ok=True)
             with open(self._status_file(request_id), "w", encoding="utf-8") as f:
-                json.dump({"post": p["id"], "action": action, "card": card, "link": link}, f)
+                json.dump({"post": p["id"], "action": action, "card": card, "link": link, "until": until}, f)
             return p["id"]
         except Exception as e:
             self.edge.log(f"admin: the status line of {request_id} not posted ({type(e).__name__})")
@@ -2150,6 +2382,104 @@ class Admin:
                      {"message": f"🛠 {st.get('action')} — {words}: {st.get('link')}", "props": props})
         except Exception as e:
             self.edge.log(f"admin: the status line of {request_id} not edited ({type(e).__name__})")
+            return
+        # the outcome's time: the sweep deletes the line EDGE_STATUS_TTL_H after it (admin spec)
+        until = props[STATUS].get("until")
+        self._status_save(request_id, dict(st, ended=int(self.clock() * 1000),
+                                           **({"until": until} if type(until) is int else {})))
+
+    def _status_save(self, request_id: str, rec: dict) -> None:
+        try:
+            tmp = self._status_file(request_id) + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+            os.replace(tmp, self._status_file(request_id))
+        except OSError as e:
+            self.edge.log(f"admin: the status record of {request_id} not written ({type(e).__name__})")
+
+    def _status_drop(self, request_id: str) -> None:
+        try:
+            os.remove(self._status_file(request_id))
+        except OSError:
+            pass
+
+    def expire_status(self) -> int:
+        """Delete the edge's own status lines ``EDGE_STATUS_TTL_H`` hours after their outcome (``ended``; for a line
+        still waiting, the end of its window). Only the lines recorded in ``status/``, never a channel listed; each post
+        is read first and must be the edge's status line of the record's request card. A failed delete keeps the record
+        for the next pass; one log line per pass. → the number deleted."""
+        ttl_h = self.setting("EDGE_STATUS_TTL_H", STATUS_TTL_H)
+        if ttl_h <= 0:
+            return 0
+        try:
+            names = sorted(os.listdir(os.path.join(self.state, "status")))
+        except OSError:
+            return 0
+        now, ttl, me = int(self.clock() * 1000), int(ttl_h * 3_600_000), None
+        gone, failed, first = 0, 0, None
+        for name in names:
+            rid = name[:-5]
+            if not name.endswith(".json") or not ID.fullmatch(rid):
+                continue
+            try:
+                with open(self._status_file(rid), encoding="utf-8") as f:
+                    rec = json.load(f)
+            except (OSError, ValueError):
+                continue
+            pid = str((rec or {}).get("post") or "") if isinstance(rec, dict) else ""
+            if not ID.fullmatch(pid):
+                self._status_drop(rid)
+                continue
+            self.action = None
+            try:
+                at, post = rec.get("ended") if type(rec.get("ended")) is int else rec.get("until"), None
+                if type(at) is not int:                  # a record of an older release: the post says it, once
+                    post = self._status_read(pid)
+                    if post is None:
+                        self._status_drop(rid)
+                        continue
+                    st = (post.get("props") or {}).get(STATUS) or {}
+                    if st.get("result") != "waiting":
+                        at = int(post.get("edit_at") or post.get("create_at") or 0)
+                        rec = dict(rec, ended=at)
+                    else:
+                        at = st.get("until") if type(st.get("until")) is int else 0
+                        rec = dict(rec, until=at)
+                    self._status_save(rid, rec)
+                if now < at + ttl:
+                    continue
+                post = post or self._status_read(pid)
+                me = me or self.edge.me()
+                st = ((post or {}).get("props") or {}).get(STATUS)
+                if (post is None or post.get("delete_at") or post.get("user_id") != me or not isinstance(st, dict)
+                        or st.get("card") != rec.get("card")):
+                    self._status_drop(rid)               # not the edge's line of this request: never deleted
+                    continue
+                self.action = "status-expire"
+                try:
+                    self.api("DELETE", f"/posts/{pid}")
+                except urllib.error.HTTPError as e:
+                    if e.code != 404:
+                        raise
+                self._status_drop(rid)
+                gone += 1
+            except Exception as e:
+                failed += 1
+                first = first or (self.api_error(e) if isinstance(e, urllib.error.HTTPError) else type(e).__name__)
+            finally:
+                self.action = None
+        if failed:
+            self._log(f"admin: sweep: status lines: {failed} not deleted, kept for the next pass — first error: {first}")
+        return gone
+
+    def _status_read(self, pid: str) -> Optional[dict]:
+        """The status line's post, or None when the server says it is gone."""
+        try:
+            return self.api("GET", f"/posts/{pid}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
 
     def command_request(self, req: dict, by: str, notify: Optional[str] = None) -> Tuple[str, str]:
         """A request the edge forms itself from a slash command (``/bot add``): the asker is the person the callback
@@ -2598,6 +2928,8 @@ class Admin:
                 if action in RENAMES:
                     self.announce_rename(ctx["post"], result, done, total, by=by,
                                          pairs=batch.get("pairs") if action == "bot-prefix-rename" else None)
+            if action in DIRECTORY_ACTIONS and result in ("done", "partial"):
+                self.republish()                  # off the press: never changes the result, a failure is a log line
             answer = {"update": {"message": msg, "props": props}}
             if delivery:
                 answer["ephemeral_text"] = delivery          # the chat shows it to the presser only and stores no post

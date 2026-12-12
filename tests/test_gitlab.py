@@ -172,6 +172,25 @@ class Watch(Glab):
         self.assertEqual(texts[1], "🏁 [backend!12](https://gl.example/grp/backend/-/merge_requests/12) «T» — merged (@ann)")
         self.assertEqual(watch.links(), {}, "merged — unlinked")
 
+    def test_an_approval_says_it_is_not_a_merge_order(self):
+        """An approval is a colleague's word, not the owner's: the event names the next step (gitlab-mr spec)."""
+        watch.add("https://gl.example/grp/backend/-/merge_requests/12", self.ROLE)
+        self.db[MR + "/approvals"] = {"approved_by": [{"user": {"username": "ann"}}]}
+        self.flush()
+        watch.once()
+        (text,) = [t for _, t, _, _ in self.box()]
+        self.assertIn("\n", text, "the approval carries a second line")
+        first, nxt = text.split("\n", 1)
+        self.assertTrue(first.startswith("✅ @ann approved [backend!12]"))
+        self.assertEqual(nxt, watch.APPROVAL_NEXT)
+        self.assertTrue(nxt.startswith("an approval is not an order to merge: ask the owner what next"))
+        inbox.Inbox(self.ROLE).unread(ack=True)
+        self.db[MR + "/approvals"] = {"approved_by": []}
+        self.flush()
+        watch.once()
+        (text,) = [t for _, t, _, _ in self.box()]
+        self.assertNotIn("not an order to merge", text, "only the approval carries it")
+
     def test_ref_needs_group(self):
         with self.assertRaises(watch.WatchError):
             watch.add("backend!12", self.ROLE)

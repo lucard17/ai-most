@@ -70,7 +70,7 @@ class Registry(Base):
         self.assertEqual(got, {("unfollow", ""): "edge", ("bot-token", ""): "edge", ("agent", "status"): "edge",
                                ("agent", "who"): "edge", ("agent", "waiting"): "bridge", ("agent", "mute"): "bridge",
                                ("agent", "follow"): "bridge", ("agent", "mode"): "bridge", ("agent", "hours"): "bridge",
-                               ("agent", "ask"): "session", ("agent", "card"): "edge",
+                               ("agent", "ask"): "session", ("agent", "card"): "edge", ("agent", "edge"): "edge",
                                ("agent", "remind"): "bridge", ("agent", "reminders"): "bridge", ("bot", "add"): "edge", ("bot", "prefix"): "edge",
                                ("bot", "rename"): "edge",
                                ("user", "invite"): "edge", ("post", "delete"): "edge", ("merge", ""): "bridge"})
@@ -93,6 +93,17 @@ class Registry(Base):
             self.assertNotIn("/agent card", self.run_cmd("agent", uid, "help"), "a person's help does not list it")
         self.assertIn("is not open to you", self.run_cmd("agent", "UO", "card SOMEPOST"))
         self.assertEqual(self.mm.requests("POST", r"^/posts$"), [], "no card")
+
+    def test_agent_edge_is_for_bots_only(self):
+        """(commands: "/agent edge tells a bot the edge's version and props prefix")"""
+        from aimost import __version__, names
+        self.mm.user("UH", "nobots")
+        self.assertEqual(commands.subcommands("agent")["edge"].who, ("peer",))
+        for uid in ("UH", "UO"):
+            self.assertNotIn("/agent edge", self.run_cmd("agent", uid, "help"), "a person's help does not list it")
+            self.assertIn("is not open to you", self.run_cmd("agent", uid, "edge"))
+        self.assertEqual(self.run_cmd("agent", "BD", "edge"), f"edge {__version__} prefix {names.PREFIX}")
+        self.assertEqual(self.mm.requests("POST", r"^/posts"), [], "no post is written")
 
     def test_registration_urls_are_keyed(self):
         regs = {r["trigger"]: r for r in commands.registration("edge:1", "sl4sh", "T")}
@@ -1285,3 +1296,41 @@ class PostDelete(test_admin.World):
         self.c.members[self.dm] |= {self.carol}
         out = self.say(self.carol, f'delete {dm_post} "spam"')
         self.assertIn("Cannot delete", out)
+
+    def bot_dm_request(self):
+        """bob's bot left a served card request, an hour old, in its direct message with the edge account."""
+        from aimost import edgecards
+        bob_ops = self.c.user("bob-ops", bot=True, owner=self.bob)
+        dm = self.edge_dm(bob_ops)
+        pid = self.c.post(dm, bob_ops, "request", props={P("card_request"): {"kind": "confirm", "id": "0badc0de"}},
+                          at=int(time.time() * 1000) - 3_600_000)
+        edgecards.serve_once(self.e, pid)
+        self.env.update(EDGE_ADMIN_ORIGINS="posts-delete=carol|bob")
+        self.make_edge()
+        return pid
+
+    def test_a_request_post_in_a_bot_dm(self):
+        pid = self.bot_dm_request()
+        out = self.say(self.bob, f'delete {pid} "left by a failed delete"')
+        self.assertIn("Recorded", out)
+        card = [p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin_confirm"))]
+        self.assertEqual(len(card), 1)
+        self.press(card[0])
+        self.assertNotIn(pid, self.c.posts)
+
+    def test_a_request_post_of_another_owners_bot(self):
+        pid = self.bot_dm_request()
+        out = self.say(self.carol, f'delete {pid} "spam"')
+        self.assertEqual(out, "Cannot delete — post 1 is not found or not visible to you.")
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.journal(), [], "nothing recorded")
+
+    def test_a_live_card_is_refused(self):
+        live = self.c.post(self.ops, self.c.me, "confirm?", props={
+            P("card"): {"kind": "confirm", "requester": self.req_bot, "id": "0badc0de"}, P("confirm_request"): "0badc0de"})
+        out = self.say(self.carol, f'delete {live} "tidy"')
+        self.assertIn("Cannot delete", out)
+        self.assertIn(f"post {live} is a confirmation card that still waits for a press", out)
+        self.assertFalse([p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin_confirm"))], "no request card")
+        last = self.journal()[-1]
+        self.assertEqual((last["result"], last.get("origin")), ("refused", "carol"))

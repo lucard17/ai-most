@@ -133,11 +133,13 @@ Restart=always
 
 ```bash
 docker compose up -d chat-edge            # or systemctl enable --now aimost-edge
-curl -s http://chat-edge:8767/version     # → {"version": "0.1.x", "prefix": "aimost", …}
+curl -s http://chat-edge:8767/version     # → {"version": "0.2.x", "props_prefix": "aimost"}
 ```
 
 The edge checks its rights on startup: an admin line `no rights to manage the system` in its log means step 2's roles did not apply — fix before going on.
-A bridge and an edge from different code lines speak different prop prefixes and questions simply never answer — the `prefix` above must match the bridges (`AIMOST_PROPS_PREFIX`).
+The `props_prefix` above must match every bridge of this server (`AIMOST_PROPS_PREFIX`, or the word in `<config>/props-prefix` where the bridge runs).
+A mismatch is named on both sides: the edge refuses a card or admin request written under another prefix with `the edge refused: props prefix mismatch — the request carries aimost_card_request, this edge reads chat_card_request: set AIMOST_PROPS_PREFIX=chat for the bridge …`, and `aimost setup --check` on the bridge's machine — inside its container, if it runs in one — asks the edge with `/agent edge` and prints ✗ with the same fix.
+An edge older than this check answers `Unknown subcommand`, which the check reports as a warning.
 
 ## Step 7 — the connection on your machine
 
@@ -179,6 +181,30 @@ People ask from the chat too, with no machine: `/bot add`, `/bot prefix`, `/bot 
 The edge forms the request itself, with the caller the server names as its origin, and the confirmer presses ✅ on the same request card.
 Who may ask for what is `EDGE_ADMIN_ORIGINS` in the edge's config, for example `posts-delete=alice|bob;user-invite=alice` (by default only `EDGE_OWNER` asks).
 `/post delete` asks to delete posts — anyone's, at most 100, deleted for good with a copy in the edge's state; the asker must be a member of the channel of every post, and a post they cannot read is answered as missing.
+
+### What /post delete takes of the edge's own posts
+
+The audit is the admin log channel and the *edge*'s *[journal](glossary.md#journal)*, nothing else.
+No post of the log channel is ever deleted, whoever wrote it; the *[request card](glossary.md#request-card)* and the result post there keep every request's outcome.
+Outside the log, a post of the *[edge account](glossary.md#edge-account)* is deleted when it is one of the kinds below and finished:
+
+| Post | Taken when | Refused while |
+|---|---|---|
+| status line of a request | its result is not "waiting", or its window has passed | it waits for ✅ within its window: `aimost bot add --wait` reads it |
+| confirmation *[card](glossary.md#card)* | it is answered or closed and its last edit is `EDGE_CARD_KEEP_MIN` minutes old | its buttons wait, or a session may still check its ✅ |
+| question *card* | every part is answered, or it is cancelled or declined, and its last edit is `EDGE_CARD_KEEP_MIN` minutes old | its buttons wait, or the *bridge* may still read an answer |
+| press record ("🔒 press recorded") | the *card* it names is finished or gone | its *card* is kept |
+| agent directory | `EDGE_AGENTS_CHANNEL` names another channel | the *edge* keeps it in this channel |
+
+Any other post of the *edge account* is refused, so a kind a later release adds is protected until that release names it.
+A root takes its thread replies, so a person's post whose thread holds a live *card* is refused too.
+A refusal names the post and its kind, for example "post <id> is a confirmation card that still waits for a press"; the asker gets it at once, and the *journal* gets a `refused` line.
+`EDGE_CARD_KEEP_MIN` is 15 by default and never less: a *[bridge](glossary.md#bridge)* checks a ✅ against its *card* for 15 minutes (see [authority](authority.md)).
+
+**A request post left behind.** A role's *bot* asks with a post in its direct message with the *edge account*, and its *bridge* deletes the post once the *edge* answered.
+When that delete failed, the post stays; `/post delete` takes it when it is that *bot*'s card request or admin request and finished — served, or older than the 60 seconds within which the *edge* serves a request.
+Nobody but the two accounts is a member of that direct message, so the asker is the *bot*'s *[bot owner](glossary.md#bot-owner)* or the *[edge owner](glossary.md#edge-owner)* instead of a member; anyone else is answered as for a post they cannot read.
+Any other post of that direct message, and every direct or group message with a person in it, stays refused: "a DM or a group message: not allowed".
 
 ### Renaming bots from the chat
 
@@ -252,9 +278,26 @@ sequenceDiagram
 ```
 
 The request card is single-use (nonce + fingerprint in `EDGE_ADMIN_STATE`), expires in 15 minutes, and a press executes exactly that dry run; the hold of a new bot's token lives `EDGE_ADMIN_HOLD_S` (default 900 s) and after that the token is revoked — `/bot-token` remains.
-The status line is edited to `done N of M`, `partial N of M`, `declined` or `error` when the action ends and to `expired` on a press after the window; the edge runs no timer, so a line still waiting after its time reads as expired.
+The status line is edited to `done N of M`, `partial N of M`, `declined` or `error` when the action ends and to `expired` on a press after the window; a line still waiting after its window reads as expired.
+The *edge* deletes its own status line `EDGE_STATUS_TTL_H` hours after the outcome (24 by default; 0 keeps every line), on its sweep (`EDGE_INVITE_SWEEP_S`); for a line nobody pressed, the outcome is the end of its window.
+The sweep acts only on the lines it recorded in `EDGE_ADMIN_STATE/status/`, reads each post first and deletes it only when it is still the *edge*'s status line of that request; a delete the server refuses is tried again on the next pass, with one log line per pass.
+The outcome stays on the request card and in the journal.
 A failure mid-execution journals a copy (`backup/…json`) — `/agent admin rollback <id of the result post>`, sent by the bot of the person who asked, undoes reversible steps within 24 h; irreversible actions say so on the card.
 The bot actions `bot-enable`, `bot-delete`, `bot-rename` and `bot-prefix-rename` have no rollback: their result post names the reverse request instead.
+
+## The agent directory
+
+The *edge* keeps the agent directory when `EDGE_AGENTS_CHANNEL` names a channel by its id; empty, the default, it publishes none.
+The directory lists the active *bots* of that channel's team with their profile descriptions, as one pinned post of the *edge account* edited in place.
+"Whose" is the *bot owner* the server records (`owner_id`), so the *bots* of every person read right, whatever any machine's `BOT_OWNERS` says; a *bot* the *edge account* owns, or one listed in `EDGE_AGENTS_SHARED`, reads "shared", and the *bots* in `EDGE_AGENTS_SERVICE` are named apart as service *bots*.
+
+The *edge* publishes after every executed `bot-create`, `bot-enable`, `bot-delete`, `bot-rename` and `bot-prefix-rename` that ends done or partial, and on its sweep every `EDGE_AGENTS_EVERY_H` hours (6 by default; 0 — only after *bot* actions), which catches a description changed in a profile.
+An unchanged text writes nothing; a failed publication is a log line, tried again on the next sweep, and never changes the action's result.
+On a publication it deletes its own older copies and unpins the directories *bots* pinned in that channel — never deleting them; a *journal* line names each post, its author and what was done, and `/post delete` takes an unpinned copy.
+A person's own post with the mark is not a directory and is left alone.
+
+A client publishes by hand only where no one else does: `aimost agents publish` takes the channel from `--channel` or the connection's `AGENTS_CHANNEL`, with no default, and refuses with exit code 2 when the *edge* keeps the directory in that channel or another *bot*'s directory is pinned there.
+A directory a client pinned earlier stays where it is until the *edge* keeps that channel, or its *bot* deletes it.
 
 ## Updating from the admin bot
 
@@ -274,8 +317,8 @@ Update the edge and the bridges together, run one `aimost bot add <probe> --desc
   Every ✅ by a person not in `EDGE_ADMIN_CONFIRMERS` says «only a confirmer presses this».
 * The *origin* — the bot owner of the asking bot — must be allowed for the action (by default only `EDGE_OWNER`; `EDGE_ADMIN_ORIGINS` widens it); a bot that belongs to another bot or to nobody is refused.
 * A request written anywhere but the bot's direct message with the edge account is refused: where people read, it would notify them of a post deleted a second later.
-* A bridge and an edge from different code lines → different prop prefixes; questions never answer.
-  Compare `GET /version` with the bridge.
+* A bridge and an edge with different prop prefixes → every card is refused as `props prefix mismatch`.
+  `aimost setup --check`, run where the bridge runs, names the value to set.
 * Disabling `EnableUserAccessTokens` revokes the edge's PAT (bot tokens survive) — the edge dies with `401`.
 * The request card lives 15 minutes; after that press nothing — make a fresh request.
 * A retire executed on the chat server host revokes the tokens there but leaves the role's token file and `SESSIONS` line on every machine that copied it — the owner's bridge then carries a dead token.

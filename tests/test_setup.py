@@ -341,7 +341,7 @@ class EdgeAccount(ChatWorld, IsolatedTest):
         self.chat_world("deployer", remember_edge=False)
         with mock.patch.object(cli_setup, "container_access", lambda: ""):
             bad, out = self.lines()
-        self.assertEqual((bad, out), (0, [f"  ✓ t: EDGE_ACCOUNT @edge → {self.edge}"]))
+        self.assertEqual((bad, [l for l in out if "props prefix" not in l]), (0, [f"  ✓ t: EDGE_ACCOUNT @edge → {self.edge}"]))
 
     def test_check_names_a_missing_or_unknown_account(self):
         self.chat_world("deployer", env="")
@@ -376,6 +376,49 @@ class EdgeAccount(ChatWorld, IsolatedTest):
         self.assertEqual(bad, 1)
         self.assertIn("is the bot of role deployer", out[-1])
 
+    def test_the_props_prefix_is_compared(self):
+        """(edge: "The setup check compares the props prefixes") the edge's prefix, read with ``/agent edge`` through the
+        chat server, against the prefix of the process that runs the check."""
+        from aimost import names, paths
+        mine = names.PREFIX
+        other = "chat" if mine != "chat" else "aimost"
+        self.chat_world("deployer")
+        self.start_edge()
+        with mock.patch.object(cli_setup, "container_access", lambda: ""):
+            bad, out = self.lines()
+            self.assertEqual(bad, 0, out)
+            self.assertEqual(out[1], f"  ✓ t: props prefix {mine} — the edge's and this machine's agree",
+                             "the line after the edge account line")
+            self.assertEqual(self.commands_seen[-1]["command"], "/agent edge")
+            self.assertEqual(self.commands_seen[-1]["caller"], self.bot, "called with the first answering bot")
+            dm = self.commands_seen[-1]["channel_id"]
+            self.assertEqual(self.chat.members[dm], {self.bot, self.edge}, "in its direct message with the edge account")
+
+            self.chat.commands_hook = lambda caller, body: {"text": f"edge 0.2.12 prefix {other}"}
+            bad, out = self.lines()
+            self.assertEqual(bad, 1, out)
+            self.assertIn(f"  ✗ t: props prefix — this machine writes {mine}_*, the edge reads {other}_*: set "
+                          f"AIMOST_PROPS_PREFIX={other} where the bridge runs (or {other} in "
+                          f"{paths.config_dir() / 'props-prefix'}), then restart the bridge services", out)
+
+            self.chat.commands_hook = lambda caller, body: {"text": "Unknown subcommand `edge`.\n`/agent card` — …"}
+            bad, out = self.lines()
+            self.assertEqual(bad, 0, out)
+            self.assertIn("  ! t: the edge's props prefix not read (the edge answered: Unknown subcommand `edge`.) — an "
+                          "edge older than this bridge, or not answering", out)
+
+            for empty in ({}, {"text": ""}):
+                self.chat.commands_hook = lambda caller, body, r=empty: r
+                bad, out = self.lines()
+                self.assertEqual(bad, 0, "an empty answer is a warning")
+                self.assertIn("  ! t: the edge's props prefix not read (no answer) — an edge older than this bridge, or "
+                              "not answering", out)
+
+            self.chat.commands_hook = None
+            bad, out = self.lines()
+            self.assertEqual(bad, 0, "an edge that does not answer is a warning")
+            self.assertTrue(any(l.startswith("  ! t: the edge's props prefix not read (") for l in out), out)
+
     def serve_edge(self):
         import http.server
         import threading
@@ -407,7 +450,7 @@ class EdgeAccount(ChatWorld, IsolatedTest):
         self.chat_world("deployer", env=f"EDGE_ACCOUNT=edge\nEDGE_PUBLIC=edge-host-that-does-not-exist.invalid:{port}\n")
         with mock.patch.object(cli_setup, "container_access", lambda: ""):
             bad, out = self.lines()
-        self.assertEqual(out, [f"  ✓ t: EDGE_ACCOUNT @edge → {self.edge}"])
+        self.assertEqual([l for l in out if "props prefix" not in l], [f"  ✓ t: EDGE_ACCOUNT @edge → {self.edge}"])
 
 
 class CardRights(ChatWorld, IsolatedTest):
