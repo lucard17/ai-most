@@ -857,7 +857,9 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
                            f"AIMOST_CONFIRM={cid} passes; at the end of the 15 minutes the bridge closes the card", 2)
     try:
         cardreq.change(api, conn, card, {"kind": "close", "outcome": "expired", "why": ""}, props={"agent": role})
-    except cardreq.EdgeDown:
+    except cardreq.EdgeDown as e:
+        if e.refused:
+            raise ConfirmError(f"⌛ not pressed within the life of the confirmation (15 minutes) — {e}", 2)
         raise ConfirmError("⌛ not pressed within the life of the confirmation (15 minutes) — the edge did not answer the "
                            "close, so the bridge closes the card later; ask again if the action is still needed", 2)
     got = look(api, want)                    # a press just before the close: the edge kept the card as pressed

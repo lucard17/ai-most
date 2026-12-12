@@ -63,7 +63,7 @@ import urllib.parse
 from collections import Counter
 from typing import Dict, List, Optional, Tuple
 
-from aimost.names import P
+from aimost.names import P, mismatch
 
 TTL_S = 900
 ROLLBACK_TTL_S = 24 * 3600
@@ -2047,6 +2047,9 @@ class Admin:
         if int(self.clock() * 1000) - int(post.get("create_at") or 0) > REQUEST_MAX_AGE_MS:
             raise Refused("the request is older than 60 seconds")
         body = (post.get("props") or {}).get(REQ)
+        foreign = mismatch(post.get("props"), "admin")    # the key under another prefix only
+        if foreign:
+            raise Refused(foreign)                # before serve_once: not marked served
         if not isinstance(body, dict):
             raise Refused("the post is not an admin request")
         if isinstance(body.get("action"), str):

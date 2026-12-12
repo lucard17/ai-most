@@ -58,6 +58,8 @@ Needs Python ≥ 3.8 (no dependencies), a Mattermost server, and a bot per agent
 
 2. **Connect.** Copy `src/aimost/data/config/connection.env.example` to `~/.config/aimost/connections/<name>.env` (mode 0600) and fill it in.
    Put each role's bot token into `~/.config/aimost/bots/<name>/<role>` (0600) — take it with `/bot-token <bot>` in the chat, or let a chat admin run `aimost bot add <role> --desc "…"`.
+   Next to the token, the bridge needs the props prefix the server's edge uses — `aimost` unless the edge sets `AIMOST_PROPS_PREFIX`; set the same value where the bridge runs: `AIMOST_PROPS_PREFIX` in a container's environment, or the one word in `~/.config/aimost/props-prefix`.
+   With a different prefix every card is refused; `aimost setup --check`, run in the same place as the bridge (inside its container), compares the two before the first question.
    Where the admin relay is set up (`docs/admin-relay.md`), a session that has a bot asks for another one itself — `/new-bot <role> — <what it does>` sends the request as the session's own bot, the edge posts the *[request card](docs/glossary.md#request-card)* to the admins and a status line into the session's thread, and once one presses ✅ the same command claims the token and admits the role itself; the token never appears in a post.
    No separate admin bot is made by hand: who asks is the person who owns the asking bot, as the server says.
    A machine's first bot — or a person's with no machine — starts earlier, and needs no credential to start: `/bot add <role> "<purpose>"` orders a bot named `@<login>-<role>` (the server vouches for who asks), and once a confirmer presses ✅ the bot is theirs — the edge says so in a DM, and `/bot-token <bot>` gives the key.

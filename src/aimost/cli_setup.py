@@ -37,6 +37,7 @@ hooks for Claude Code, ``--codex`` writes them for Codex; this command installs 
 from __future__ import annotations
 
 import os
+import re
 import socket
 import sys
 import time
@@ -127,6 +128,7 @@ def check_edge(name: str, c: dict, token: str, out=print) -> int:
             out(f"  ✗ {name}: EDGE_ACCOUNT @{login} is the bot of role {role} — the edge's account must not be a role's bot")
             return 1
     out(f"  ✓ {name}: EDGE_ACCOUNT @{login} → {uid}")
+    bad = check_prefix(name, c, token, uid, out)
     base = edge_answers(c)
     if base:
         out(f"  ! {name}: the edge answers at {base} from this machine — a press is trusted by the button key and the "
@@ -137,7 +139,34 @@ def check_edge(name: str, c: dict, token: str, out=print) -> int:
         out(f"  ! {name}: the chat server is on this machine and {why} — a session of this user can reach the edge's "
             "token, so the owner's word is protected against injected text only, not against a session that sets out "
             "to forge it; run agents in a sandbox or a container (docs/authority.md §7)")
-    return 0
+    return bad
+
+
+def check_prefix(name: str, c: dict, token: str, edge: str, out=print) -> int:
+    """The edge's props prefix, read with ``/agent edge`` by the bot of ``token`` through the chat server, against the
+    prefix of this process (edge spec, "The setup check compares the props prefixes"). An edge that does not say is a
+    warning: older than this bridge, or not answering."""
+    from . import cardreq, names
+    api = lambda m, p, b=None: mattermost.api(c, m, p, b, token=token)
+    try:
+        text = cardreq.edge_info(api, c, api("GET", "/users/me")["id"], edge)
+    except Exception as e:
+        text, why = "", f"{type(e).__name__}: {e}"[:120]
+    m = re.fullmatch(r"edge \S+ prefix ([a-z][a-z0-9]{0,15})", text)
+    if not m:
+        if text:
+            why = "the edge answered: " + text.splitlines()[0][:120]
+        out(f"  ! {name}: the edge's props prefix not read ({why or 'no answer'}) — an edge older than this bridge, or "
+            "not answering")
+        return 0
+    theirs = m.group(1)
+    if theirs == names.PREFIX:
+        out(f"  ✓ {name}: props prefix {theirs} — the edge's and this machine's agree")
+        return 0
+    out(f"  ✗ {name}: props prefix — this machine writes {names.PREFIX}_*, the edge reads {theirs}_*: set "
+        f"AIMOST_PROPS_PREFIX={theirs} where the bridge runs (or {theirs} in {paths.config_dir() / 'props-prefix'}), "
+        "then restart the bridge services")
+    return 1
 
 
 CARD_PERMS = ("edit_others_posts", "delete_others_posts")

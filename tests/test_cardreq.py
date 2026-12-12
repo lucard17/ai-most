@@ -82,5 +82,39 @@ class CardRequest(unittest.TestCase):
         self.assertEqual(api.posts, {})
 
 
+    def test_a_refusal_is_the_edges_word(self):
+        """(authority: "A confirmation is asked through the edge's card") a refusal is the edge's own line, whole."""
+        why = ("props prefix mismatch — the request carries aimost0123456789_card_request, this edge reads "
+               "chat0123456789ab_card_request: set AIMOST_PROPS_PREFIX=chat0123456789ab for the bridge (or "
+               "chat0123456789ab in <config>/props-prefix)")
+        self.assertGreater(len("refused: " + why), 200)
+        api = FakeApi()
+        orig = FakeApi.__call__
+        api_answer = {"text": "refused: " + why}
+
+        def refusing(method, path, body=None):
+            if (method, path) == ("POST", "/commands/execute"):
+                api.calls.append((method, path, body))
+                return api_answer
+            return orig(api, method, path, body)
+        with self.assertRaises(cardreq.EdgeDown) as c:
+            cardreq.ask(refusing, {"TEAM": "t"}, EDGE, ME, PLACE, {"kind": "confirm", "id": "c1"}, ROOT)
+        self.assertEqual(str(c.exception), "the edge refused: " + why)
+        self.assertNotIn("retry later", str(c.exception))
+        self.assertEqual(api.posts, {}, "the request is deleted")
+        card = {"id": "card1", "user_id": EDGE, "channel_id": PLACE, "root_id": ROOT}
+        with self.assertRaises(cardreq.EdgeDown) as c:
+            cardreq.change(refusing, {"TEAM": "t"}, card, {"kind": "close", "outcome": "cancelled", "why": ""})
+        self.assertEqual(str(c.exception), "the edge refused: " + why, "a close is refused in the same words")
+
+        def failing(method, path, body=None):
+            if (method, path) == ("POST", "/commands/execute"):
+                raise urllib.error.HTTPError(path, 500, "down", {}, None)
+            return orig(api, method, path, body)
+        with self.assertRaises(cardreq.EdgeDown) as c:
+            cardreq.ask(failing, {"TEAM": "t"}, EDGE, ME, PLACE, {"kind": "confirm", "id": "c1"}, ROOT)
+        self.assertIn("did not answer", str(c.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

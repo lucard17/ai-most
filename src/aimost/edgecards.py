@@ -35,7 +35,7 @@ import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
-from . import attest, confirm, confirm_spec, questions
+from . import attest, confirm, confirm_spec, names, questions
 from .names import P
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -288,6 +288,9 @@ def _serve(edge: "Edge", call: "Call") -> str:
     if int(time.time() * 1000) - int(req.get("create_at") or 0) > REQUEST_MAX_AGE_MS:
         raise Refused("the request is older than 60 seconds")
     body = (req.get("props") or {}).get(attest.CARD_REQUEST)
+    foreign = names.mismatch(req.get("props"), "card_request")    # the key under another prefix only
+    if foreign:
+        raise Refused(foreign)                # before serve_once: not marked served
     if not isinstance(body, dict) or body.get("kind") not in KINDS:
         raise Refused("the post is not a card request")
     if _edge_dm(edge, call.channel_id, call.user_id):
