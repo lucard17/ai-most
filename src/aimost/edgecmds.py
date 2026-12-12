@@ -902,32 +902,68 @@ def post_delete(call: Call) -> str:
             "minutes to press; until then nothing is deleted.")
 
 
-# ── PROTOTYPE (proto/bot-post-ttl): /post expire — the bot-post pass on demand, or its dry run
-POST_EXPIRE_USAGE = ("Usage: `/post expire --dry-run` — list the bot posts the pass would delete now (expired, or marked "
-                     "🗑️ by who may), and why the rest stay; nothing is deleted · `/post expire --now` — run the pass "
-                     "now · the edge owner and the admin confirmers")
+# ── PROTOTYPE (proto/bot-post-ttl): /post expire — rules of a channel, the pass on demand, its dry run
+POST_EXPIRE_USAGE = ("Usage: `/post expire rule <kind> <3d|12h|30m|off>` — in this channel a bot post of that kind "
+                     "goes after that long (kinds: status, mr, report, discussion; the channel admins and the edge "
+                     "owner) · `/post expire rules` — the rules of this channel · `/post expire --dry-run` — what the "
+                     "pass would delete and why the rest stay; nothing is deleted · `/post expire --now` — run the pass "
+                     "(the edge owner and the admin confirmers)")
+
+
+def _rules_text(a, cid: str) -> str:
+    from aimost_admin import postexpire as pe
+    r = pe.rules_for(a, cid)
+    day = pe.day_ms(a) // 1000
+    lines = ["**Post expiry rules of this channel**" + (f" _(a day on this edge is {day} s)_" if day != 86400 else "")]
+    for k in pe.KINDS:
+        v, src = r.get(k, ("", ""))
+        lines.append(f"- `{k}` — " + (("stays" if v == "off" else f"goes after {v}") +
+                                       (" · edge default" if src == "default" else "") if v else "stays (no rule)"))
+    lines.append("A post's own `--expire` is stronger than a rule; ♾️ by its bot's owner keeps it for good.")
+    return "\n".join(lines)
 
 
 def post_expire(call: Call) -> str:
     edge, args = call.edge, [a.lower() for a in call.args]
-    if args not in (["--dry-run"], ["--now"]):
+    if not args or args[0] == "help":
         return POST_EXPIRE_USAGE
     from .connections import _split
     if "admin" not in _split(os.environ.get("AIMOST_PLUGINS", "")):
         return "Post expiry is not set up on this server — ask the chat admin to enable the admin plugin."
-    from aimost_admin import executor, postexpire
+    from aimost_admin import executor, postexpire as pe
     a = executor.Admin(edge)
+    if call.caller.get("is_bot"):
+        return "Post expiry is set by people, not by bots."
     try:
-        allowed = call.user_id == edge.edge_owner_id() or call.user_id in a.confirmers()
+        is_owner = call.user_id == edge.edge_owner_id()
     except Exception:
-        allowed = False
-    if call.caller.get("is_bot") or not allowed:
+        is_owner = False
+    if args == ["rules"]:
+        return _rules_text(a, call.channel_id)
+    if args[0] == "rule":
+        if len(args) != 3 or args[1] not in pe.KINDS or (args[2] != "off" and pe.rule_ms(a, args[2]) is None):
+            return POST_EXPIRE_USAGE
+        try:
+            m = edge.api("GET", f"/channels/{call.channel_id}/members/{call.user_id}") or {}
+        except Exception:
+            m = {}
+        if not (is_owner or m.get("scheme_admin")):
+            return "Rules of a channel are set by its channel admins and the edge owner — ask one of them."
+        pe.set_rule(a, call.channel_id, args[1], args[2])
+        a.journal(action="post-expire-rule", by=call.user_name, channel=call.channel_id, kind=args[1], rule=args[2],
+                  result="set")
+        return (f"Rule set: `{args[1]}` posts of bots here " +
+                ("stay." if args[2] == "off" else f"go after {args[2]}; the edge puts ⏳ and the days left on them "
+                 "at its next pass.") + "\n\n" + _rules_text(a, call.channel_id))
+    if args not in (["--dry-run"], ["--now"]):
+        return POST_EXPIRE_USAGE
+    if not (is_owner or call.user_id in a.confirmers()):
         return "The post pass is run by the edge owner and the admin confirmers."
     try:
-        return postexpire.run(a, call.user_name or call.user_id, dry=args == ["--dry-run"])
+        return pe.run(a, call.user_name or call.user_id, dry=args == ["--dry-run"])
     except Exception as e:
         edge.log(f"admin: post-expire by {call.user_name}: {type(e).__name__}: {e}")
-        return f"The pass did not finish ({type(e).__name__}) — see the edge log; nothing more was deleted."
+        return f"The pass did not finish ({type(e).__name__}) — see the edge log."
 
 
 # ── /merge
@@ -1061,8 +1097,8 @@ register(Command("user", "invite", "edge", "ask for a person; an admin confirms,
                  who=("owner", "person"), handler=user_invite))
 register(Command("post", "delete", "edge", "ask to delete posts (people named for `posts-delete`); an admin confirms, then they are deleted for good",
                  '<link or post id>… "<why>"', who=("owner", "person"), handler=post_delete))
-register(Command("post", "expire", "edge", "the bot-post pass: dry run or now (edge owner, confirmers)",
-                 "--dry-run | --now", who=("owner", "person"), handler=post_expire))
+register(Command("post", "expire", "edge", "bot posts that go by themselves: rules of a channel, the pass",
+                 "rule <kind> <duration|off> | rules | --dry-run | --now", who=("owner", "person"), handler=post_expire))
 register(Command("merge", "", "bridge", "allow one merge request to be merged by a role's session (owner, co-owners, "
                  "confirmers)", MERGE_ARGS, who=("owner", "person"), role_arg=lambda a: 1 if len(a) > 1 else None,
                  min_args=1, target=merge_target, stale="run"))

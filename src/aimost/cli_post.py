@@ -1,9 +1,11 @@
 """``aimost post`` — post as the role's bot (specs: text, questions).
 
   aimost post [--via <conn>] [--channel <name>|dm|dm:<login>] [--thread <root_id>|--new-thread] [--file <path>]…
-             [--attach] [--invite] [--plain] [--expire <30m|36h|1d>] ["<text>"|-]
-      --expire (PROTOTYPE, proto/bot-post-ttl): the edge's daily pass deletes the post after that long
-      (props ``<prefix>_expires_at``, ms); not for --ask, --pin or --edit
+             [--attach] [--invite] [--plain] [--kind status|mr|report|discussion]
+             [--expire <30m|36h|1d>] ["<text>"|-]
+      PROTOTYPE (proto/bot-post-ttl): --kind names the post's kind (props ``<prefix>_post_kind``; none is discussion)
+      — the channel's rule for that kind (`/post expire rule`) decides when the edge's pass deletes it; --expire is the
+      post's own term (props ``<prefix>_expires_at``, ms), stronger than a rule. Not for --ask, --pin or --edit
   aimost post [--via …] [--channel …|--thread …] --ask "<question>" "<option>"… [--rec N]
       an option is "<label> :: <meaning>" (or a bare label): the label, at most 40 characters, is the button, and the card
       shows one line per button above them — the label in bold, then its meaning (markdown); --rec N marks one with ⭐.
@@ -46,7 +48,8 @@ from typing import List
 from . import plugins, post, questions
 
 VALUED = ("--via", "--channel", "--thread", "--file", "--edit", "--to", "--pin", "--cancel", "--ttl", "--conclude", "--sink",
-          "--ref", "--expire")
+          "--ref", "--expire", "--kind")
+KINDS = ("status", "mr", "report", "discussion")
 
 
 def duration_ms(v: str):
@@ -142,6 +145,11 @@ def main(argv: List[str]) -> int:
             expire = duration_ms(opts["expire"])
             if expire is None:
                 return die(f"--expire {opts['expire']!r}: a duration like 30m, 36h, 1d")
+        if "kind" in opts:
+            if is_ask or opts.get("edit") or opts.get("pin") or "cancel" in opts or "conclude" in opts:
+                return die("--kind — only for a plain post (not --ask, --pin, --edit, --cancel, --conclude)")
+            if opts["kind"] not in KINDS:
+                return die(f"--kind {opts['kind']!r}: one of {', '.join(KINDS)}")
         if not is_ask and len(a) > 1:
             return die("one text argument (quote it); see --help")
         if not is_ask and a == ["-"]:
@@ -178,7 +186,8 @@ def main(argv: List[str]) -> int:
                             blocking="blocking" in flags, sink=opts.get("sink", ""), ref=opts.get("ref", ""), **where)
             else:
                 out = p.send(a[0] if a else "", files=files, attach="attach" in flags, invite="invite" in flags,
-                             plain="plain" in flags, pin=opts.get("pin", ""), expire_ms=expire, **where)
+                             plain="plain" in flags, pin=opts.get("pin", ""), expire_ms=expire, kind=opts.get("kind", ""),
+                             **where)
     except (post.PostError, questions.AskError) as e:
         return die(str(e), e.code)
     except urllib.error.HTTPError as e:

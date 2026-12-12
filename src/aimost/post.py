@@ -263,7 +263,7 @@ class Poster:
     # ── a post ─────────────────────────────────────────────────────────────────────────────────────────────────────
     def send(self, text: str = "", *, files: List[str] = (), channel: str = "dm", thread: str = "",
              new_thread: bool = False, attach: bool = False, invite: bool = False, plain: bool = False,
-             pin: str = "", expire_ms: Optional[int] = None) -> List[str]:
+             pin: str = "", expire_ms: Optional[int] = None, kind: str = "") -> List[str]:
         """A text post (and/or files). ``.md`` without text — the post's text, in parts into the thread when long. → lines
         of output."""
         files = list(files)
@@ -289,6 +289,8 @@ class Poster:
         props = self._props()
         if expire_ms:                       # PROTOTYPE (proto/bot-post-ttl): the edge's pass deletes it after this
             props[P("expires_at")] = int(time.time() * 1000) + expire_ms
+        if kind:                            # PROTOTYPE (proto/bot-post-ttl): the channel's rule for this kind applies
+            props[P("post_kind")] = kind
         post = {"channel_id": cid, "props": props,
                 "message": chunks[0] + (f"\n\n_(part 1 of {len(chunks)}, the rest — in the thread)_"
                                         if len(chunks) > 1 else "")}

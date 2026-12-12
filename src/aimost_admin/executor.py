@@ -382,6 +382,8 @@ PATHS = [
     # PROTOTYPE (proto/bot-post-ttl): the bot-post pass reads the bots' channels and a post's reactions
     ("GET", rf"/users/{_I}/channels", (), ("post-expire",)),
     ("GET", rf"/posts/{_I}/reactions", (), ("post-expire",)),
+    ("POST", r"/reactions", (), ("post-expire",)),                                       # the edge's own ⏳ and digit
+    ("DELETE", rf"/users/{_I}/posts/{_I}/reactions/[a-z_]{{1,40}}", (), ("post-expire",)),
     ("GET", rf"/channels/{_I}/pinned", (), ("agents-publish",)),
     ("POST", rf"/posts/{_I}/(pin|unpin)", (), ("agents-publish",)),
     ("GET", r"/users", ("in_team", "active", "page", "per_page"), ("agents-publish",)),
