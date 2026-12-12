@@ -2345,6 +2345,12 @@ class Admin:
         no bot, so no session can relay this. The DM carries no secret — the key is taken with `/bot-token`. A failed
         DM is a log and journal line, it does not undo the creation."""
         name = target.get("username") or "?"
+        try:                                    # PROTOTYPE: a paired machine takes the token, the owner gets the card
+            from aimost import pairing
+            if pairing.on_bot_created(self.edge, plan["data"]["owner"], name, target.get("team") or ""):
+                return
+        except Exception as e:
+            self.edge.log(f"admin: pairing delivery for @{name}: {type(e).__name__}: {str(e)[:120]}")
         try:
             dm = self.edge.api("POST", "/channels/direct", [plan["data"]["owner"], self.edge.me()])["id"]
             self.edge.api("POST", "/posts", {"channel_id": dm, "message": (

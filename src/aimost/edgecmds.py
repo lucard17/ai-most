@@ -442,8 +442,11 @@ def bot_add(call: Call) -> str:
         return f"Cannot order: {e}"
     if out.startswith("admin: refused — "):
         return f"Cannot order — {out[len('admin: refused — '):]}"
+    _pairing.remember_order(edge, name, role)
+    landing = (" After the press it lands on your paired machine by itself." if _pairing.bound(edge, call.user_id)
+               else " Pair your machine first (`aimost pair`) and the bot will land there by itself.")
     return (f"Ordered `@{name}` — request `{pid}` recorded. A confirmer has 15 minutes to press; "
-            f"until then nothing exists. Your requests — `/bot add status`.")
+            f"until then nothing exists.{landing} Your requests — `/bot add status`.")
 
 
 def bot_add_status(call: Call) -> str:
@@ -1016,3 +1019,7 @@ register(Command("post", "delete", "edge", "ask to delete posts (people named fo
 register(Command("merge", "", "bridge", "allow one merge request to be merged by a role's session (owner, co-owners, "
                  "confirmers)", MERGE_ARGS, who=("owner", "person"), role_arg=lambda a: 1 if len(a) > 1 else None,
                  min_args=1, target=merge_target, stale="run"))
+
+# PROTOTYPE (proto/bot-onboarding): `/agent pair`, `/bot setup` and the pairing routes
+from . import pairing as _pairing  # noqa: E402
+_pairing.register()
