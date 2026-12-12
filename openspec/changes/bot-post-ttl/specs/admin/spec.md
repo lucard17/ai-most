@@ -20,7 +20,7 @@ A term by a rule SHALL count from the later of the post's creation and that time
 
 **The countdown.** On every post with a term the pass SHALL keep two reactions of the *edge account*: ⏳ (`hourglass_flowing_sand`) and a keycap digit of the whole days left (`zero` … `nine`), taking an old digit off and putting the new one.
 In the last day, and past the term, the digit SHALL be `zero`; at ten days or more only ⏳ SHALL stand.
-A term SHALL delete a post only when the post already carries the *edge account*'s ⏳ from an earlier pass: a post the pass sees past its term for the first time SHALL get ⏳ 0️⃣ and go at the next pass.
+A term SHALL delete a post only when the post already carries the *edge account*'s ⏳ and 0️⃣ from an earlier pass: a post the pass sees past its term without them — for the first time, or under a shortened rule — SHALL get ⏳ 0️⃣ and go at the next pass.
 
 **♾️ and 🗑️.** A reaction counts only from the *bot*'s *[bot owner](../../../../../docs/glossary.md#bot-owner)*, the *[edge owner](../../../../../docs/glossary.md#edge-owner)* or a user id listed in `EDGE_POST_TRASHERS` (comma-separated, as `EDGE_ADMIN_CONFIRMERS`); any other SHALL be ignored and named in the report.
 - ♾️ (`infinity`) SHALL keep the post for good: the pass SHALL take its countdown off and never delete it.
@@ -54,10 +54,10 @@ Test: `tests/test_post_expiry.py` (Rules.test_own_expiry_is_stronger_than_a_rule
 - **THEN** the next pass shows ⏳ 2️⃣ on it and deletes nothing; the post goes three days after the rule was set
 Test: `tests/test_post_expiry.py` (Rules.test_a_rule_never_reaches_back) — NEW
 
-#### Scenario: at least one pass with ⏳
-- **WHEN** the pass first sees a post whose own term ended a day ago
+#### Scenario: at least one pass with ⏳ 0️⃣
+- **WHEN** the pass first sees a post whose own term ended a day ago, or a post with ⏳ alone or ⏳ 7️⃣ whose rule was shortened from `mr 10d` to `mr 1h` two hours ago
 - **THEN** it puts ⏳ 0️⃣ and deletes nothing; the next pass deletes it
-Test: `tests/test_post_expiry.py` (Rules.test_a_term_deletes_only_after_a_pass_with_the_hourglass) — NEW, `tests/test_admin_it.py` (PostExpiry.test_the_pass_on_a_real_server) — NEW
+Test: `tests/test_post_expiry.py` (Rules.test_a_term_deletes_only_after_a_pass_with_the_hourglass, Rules.test_a_shortened_rule_shows_zero_for_one_pass_first) — NEW, `tests/test_admin_it.py` (PostExpiry.test_the_pass_on_a_real_server) — NEW
 
 #### Scenario: ♾️ keeps a post
 - **WHEN** the *bot owner* puts ♾️ on a post with ⏳ 1️⃣, and on another post that also carries a 🗑️ past its grace
@@ -101,7 +101,8 @@ A *bot* in no channel SHALL be read as having none, although the server answers 
 Each number SHALL be a non-negative number of the setting, blank taking the default and anything else the default with a log line naming the setting.
 
 **A channel that fails.** An error of the server on one channel SHALL be a ⚠️ line of the report naming the channel, and the pass SHALL go on with the others.
-The pass SHALL record its time, with the channels it could not read, even when some failed, so the sweep waits a full period before the next.
+A pass that cannot start, because the server's list of *bots* or the *edge owner* cannot be read, SHALL do nothing and be reported with a ⚠️ line.
+In both cases the pass SHALL record its time, with what it could not read, so the sweep waits a full period before the next.
 
 #### Scenario: a server that never switched it on
 - **WHEN** `EDGE_POST_EXPIRE` is not set and a *bot*'s post carries a term that ended
@@ -126,7 +127,7 @@ Test: `tests/test_post_expiry.py` (Schedule.test_once_every_period_counted_on_di
 #### Scenario: one channel fails, a long channel, two passes at once
 - **WHEN** reading one channel's posts answers 500, another channel has more posts than `EDGE_POST_SCAN_PAGES` pages, and a sweep comes while `--now` runs
 - **THEN** the report names the first as not read and the second as cut short, the posts of the other channels go as usual and the pass's time is recorded with the failed channel; the sweep runs no second pass
-Test: `tests/test_post_expiry.py` (Never.test_a_channel_that_fails_is_a_line_and_the_pass_goes_on, Never.test_the_page_limit_is_a_setting_and_said, Recheck.test_one_pass_at_a_time) — NEW
+Test: `tests/test_post_expiry.py` (Never.test_a_channel_that_fails_is_a_line_and_the_pass_goes_on, Never.test_the_page_limit_is_a_setting_and_said, Recheck.test_one_pass_at_a_time, Rules.test_a_pass_that_cannot_start_is_recorded) — NEW
 
 ### Requirement: An admin purges the posts marked 🗑️ in a channel
 `/post purge` SHALL list on a *[card](../../../../../docs/glossary.md#card)* the posts of the channel where it was typed that carry a 🗑️ by anyone, people's posts included, with no grace; the asker's ✅ SHALL delete exactly the posts listed.

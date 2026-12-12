@@ -102,6 +102,27 @@ class Rules(Expiry):
         self.run_pass(after_s=60)
         self.assertNotIn(pid, self.c.posts)
 
+    def test_a_shortened_rule_shows_zero_for_one_pass_first(self):
+        for before in (set(), {"seven"}):
+            pe.set_rule(self.admin(), self.news, "mr", "10d")
+            pid = self.put(kind="mr")
+            self.c.react(pid, self.c.me, pe.COUNT)              # ⏳ alone (10 days and more), or ⏳ 7️⃣
+            for d in before:
+                self.c.react(pid, self.c.me, d)
+            pe.set_rule(self.admin(), self.news, "mr", "1h")
+            self.run_pass(after_s=2 * 3600)
+            self.assertIn(pid, self.c.posts, f"{before}: not deleted without a pass with 0️⃣")
+            self.assertEqual(self.marks(pid), {pe.COUNT, "zero"})
+            self.run_pass(after_s=2 * 3600 + 60)
+            self.assertNotIn(pid, self.c.posts)
+
+    def test_a_pass_that_cannot_start_is_recorded(self):
+        self.c.fail_always = [(r"GET /bots", 500)]
+        out = self.run_pass()
+        self.assertIn("⚠️ could not start (500)", out)
+        last = json.loads((self.tmp / "state" / "post-expire.json").read_text())
+        self.assertEqual(last["failed_channels"], ["(start: 500)"], "the sweep waits a full period, as after a pass")
+
     def test_a_rule_never_reaches_back(self):
         old = self.put(kind="mr", at=int((self.now - 10 * DAY) * 1000))
         pe.set_rule(self.admin(), self.news, "mr", "3d")
@@ -111,6 +132,8 @@ class Rules(Expiry):
         self.run_pass(after_s=2 * DAY)
         self.assertIn(old, self.c.posts)
         self.run_pass(after_s=3 * DAY + 60)
+        self.assertEqual(self.marks(old), {pe.COUNT, "zero"}, "past its term: 0️⃣ for one pass first")
+        self.run_pass(after_s=3 * DAY + 120)
         self.assertNotIn(old, self.c.posts)
         rules = json.loads((self.tmp / "state" / "post-rules.json").read_text())
         self.assertEqual(rules[self.news]["rules"]["mr"], {"d": "3d", "at": int(self.now * 1000)})
@@ -134,13 +157,15 @@ class Rules(Expiry):
         self.run_pass(after_s=60)
         self.assertIn(pid, self.c.posts, "a default does not reach back either: it counts from when the edge saw it")
         self.run_pass(after_s=DAY + 120)
+        self.run_pass(after_s=DAY + 180)
         self.assertNotIn(pid, self.c.posts, "the default applies where the channel has no rule")
         self.assertIn(kept, self.c.posts, "off in the channel overrides the default")
 
     def test_the_dry_run_deletes_and_marks_nothing(self):
         pe.set_rule(self.admin(), self.news, "mr", "5d")
         due = self.put(kind="mr", text="old announcement", expire_s=-60)
-        self.c.react(due, self.c.me, pe.COUNT)                   # marked by an earlier pass
+        self.c.react(due, self.c.me, pe.COUNT)                   # marked ⏳ 0️⃣ by an earlier pass
+        self.c.react(due, self.c.me, "zero")
         later = self.put(kind="mr", text="fresh announcement")
         writes = len(self.c.writes)
         out = self.run_pass(after_s=60, dry=True)
@@ -299,6 +324,7 @@ class Recheck(Expiry):
     def stale(self, change):
         pid = self.put(expire_s=-60)
         self.c.react(pid, self.c.me, pe.COUNT)
+        self.c.react(pid, self.c.me, "zero")
         a = self.admin(60)
         plan = pe.scan(a)
         change(pid)

@@ -44,7 +44,7 @@ The server deletes a root with its replies, so the *journal* line of a root keep
 
 ### D8. A rule never reaches back, and a term needs one pass with ⏳
 A rule keeps the time it was set, a default the time the *edge* first saw it, and a term by a rule counts from the later of that and the post's creation: a new rule never sweeps away a channel's history at once.
-A term deletes a post only when it already carries the *edge*'s ⏳, so everyone has seen the countdown for at least one pass; where the *edge account* is not a member, no ⏳ can stand, and nothing goes there.
+A term deletes a post only when it already carries the *edge*'s ⏳ 0️⃣, so everyone has seen the last day of the countdown for at least one pass, a shortened rule included; where the *edge account* is not a member, no ⏳ can stand, and nothing goes there.
 
 ### D9. A pass on demand runs apart from the request
 The *edge* serves one request at a time, and a pass reads every *bot* channel; `/post expire --now` and `--dry-run` start the pass in a thread of its own, answer "Started" and post the report into the caller's direct message with the *edge account*, as the *edge* already tells a person of a confirmed *bot*.

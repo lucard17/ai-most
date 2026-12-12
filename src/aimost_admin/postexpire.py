@@ -11,7 +11,7 @@ A post of a bot owned by a person gets a term from one of two sources, the stron
 
 No term — the post stays. A post with a term carries the edge's countdown: ⏳ and a keycap digit of the whole days left
 (``one`` … ``nine``; in the last day ``zero``; ten days or more — ⏳ alone), renewed on every pass. A term deletes a post
-only when the post already carries the edge's ⏳ from an earlier pass, so where the edge account is not a member of the
+only when the post already carries the edge's ⏳ 0️⃣ from an earlier pass, so where the edge account is not a member of the
 channel nothing goes. A person who may (the bot's owner, the edge owner, a user id in ``EDGE_POST_TRASHERS``) puts ♾️
 (``infinity``): the post leaves the term for good and the edge takes its countdown off; ♾️ wins over 🗑️. The same
 people mark a post with 🗑️ (``wastebasket``): it goes once the reaction has stood ``EDGE_POST_TRASH_GRACE_MIN`` minutes
@@ -431,7 +431,7 @@ def _scan_channel(a, cid, cname, out, now, grace, since, me, by, edge_owner, log
         left = max(0, due - now)
         days = left // DAY_MS
         want = {COUNT} | ({DIGITS[days]} if days < 10 else set())
-        if now >= due and COUNT in have:
+        if now >= due and COUNT in have and DIGITS[0] in have:      # it stood one pass with ⏳ 0️⃣
             out["go"].append(dict(item, why=f"term ended {human(now - due)} ago"))
             continue
         if not ok_trash:
@@ -539,12 +539,21 @@ def run(a, by: str, dry: bool) -> str:
 def _run(a, by: str, dry: bool, unmark_only: bool = False):
     """Scan, read each post again and delete what still goes, renew the countdowns — each deletion a journal line,
     the pass one journal and one log line."""
-    plan = scan(a, unmark_only, record=not dry)
-    plan["skipped"] = []
     done = {"deleted": 0, "failed": 0, "skipped": 0, "marked": 0}
+    try:
+        plan = scan(a, unmark_only, record=not dry)
+        me, edge_owner, allowed = a.edge.me(), a.edge.edge_owner_id(), trashers(a)
+    except Exception as e:                      # the bots or the edge owner not read: nothing read, nothing done
+        why = a.api_error(e) if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+        text = f"**Post expiry — {'dry run' if dry else 'pass'}**: ⚠️ could not start ({why}) — the next pass tries again"
+        if not dry:
+            a.journal(action=ACTION + "-pass", by=by, result="failed", why=why, **done)
+            a._log(f"admin: post-expire pass by {by}: could not start: {why}")
+            _save_last(a, on=not unmark_only, failed=[f"(start: {why})"])
+        return text, done
+    plan["skipped"] = []
     if dry:
         return report(a, plan), done
-    me, edge_owner, allowed = a.edge.me(), a.edge.edge_owner_id(), trashers(a)
     grace = int(a.setting("EDGE_POST_TRASH_GRACE_MIN", GRACE_MIN) * 60_000)
     for x in plan["go"]:
         a.action = ACTION

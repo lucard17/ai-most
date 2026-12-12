@@ -23,7 +23,7 @@
 - [x] `edgecmds.py`: `/post purge`.
 - Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests --top-level-directory tests -k Purge` — green.
 
-## 4a. After the review (13.12)
+## 4a. After the review (12.12)
 - [x] `tests/test_post_expiry.py` (Rules, Never, Recheck, Reactions, ExpireCommand, PurgeChecks): red on the first version — a rule that reaches back, a term that deletes without an earlier ⏳, a channel the edge is not in, direct and group messages, a change after the scan, the replies in the journal, a failing channel, the page limit, one pass at a time, the report by DM, ♾️ over 🗑️, `EDGE_POST_TRASHERS` as ids, the purge's fingerprint with the threads, its read-again and its settings.
 - [x] `postexpire.py`, `postpurge.py`, `edgecmds.py`: those changes.
 - Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests --top-level-directory tests -p test_post_expiry.py` — green.

@@ -298,7 +298,7 @@ A rule never reaches back: its term counts from the later of the post's creation
 `/post expire channel off` switches a channel off as a whole and keeps its rules; `on` brings them back.
 
 **What people see.** On each post with a term the *edge* keeps ⏳ and a keycap digit of the whole days left, renewed on every pass: 0️⃣ in the last day, ⏳ alone at ten days or more.
-A term deletes a post only when it already carries the *edge*'s ⏳ from an earlier pass, so a post seen past its term for the first time gets ⏳ 0️⃣ and goes at the next pass.
+A term deletes a post only when it already carries the *edge*'s ⏳ 0️⃣ from an earlier pass, so a post seen past its term without it — for the first time, or under a shortened rule — gets ⏳ 0️⃣ and goes at the next pass.
 The *edge account* must be a member of the channel: where it is not, nothing is counted down or deleted, and the report names the channel with a ⚠️.
 ♾️ by the *bot*'s *bot owner*, the *edge owner* or a user id in `EDGE_POST_TRASHERS` (comma-separated ids, as `EDGE_ADMIN_CONFIRMERS`) keeps a post for good, and the countdown comes off; ♾️ wins over 🗑️.
 🗑️ by the same people deletes a post once the reaction has stood `EDGE_POST_TRASH_GRACE_MIN` minutes (720 by default); taking it off before keeps the post.
