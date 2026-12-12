@@ -828,7 +828,8 @@ _POST_ID = re.compile(r"[a-z0-9]{26}")
 
 def _post_delete_help(edge: "Edge") -> str:
     return (POST_DELETE_USAGE + " · a confirmer approves, then the posts are deleted for good, a copy kept by the edge · "
-            "you must be a member of the channel of every post · who may ask: the people named for `posts-delete` "
+            "you must be a member of the channel of every post (a request post a bot left in its direct message with the "
+            "edge: its bot owner) · who may ask: the people named for `posts-delete` "
             "in the edge's `EDGE_ADMIN_ORIGINS`, by default the edge owner")
 
 
@@ -876,7 +877,14 @@ def post_delete(call: Call) -> str:
     for n, pid in enumerate(ids, 1):                       # what the asker cannot read is not described, nor told apart
         try:
             post = edge.api("GET", f"/posts/{pid}") or {}
-            edge.api("GET", f"/channels/{post['channel_id']}/members/{call.user_id}")
+            try:
+                edge.api("GET", f"/channels/{post['channel_id']}/members/{call.user_id}")
+            except Exception:
+                # a request post a bot's bridge left in its direct message with the edge: its bot owner or the edge
+                # owner asks for it in place of a member (admin spec)
+                bot = admin.request_residue(post)
+                if not bot or not admin.residue_asker(bot, login):
+                    raise
         except Exception:
             return f"Cannot delete — post {n} is not found or not visible to you."
     why = args[-1].strip()

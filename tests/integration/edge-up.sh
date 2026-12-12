@@ -26,6 +26,11 @@ master=$(rnd); secret=$(rnd); slash=$(rnd); admin_secret=$(rnd)
 [ -n "$(env_get AIMOST_IT_ADMIN_CHANNEL)" ] && \
   rest -X POST "$(env_get AIMOST_IT_URL)/api/v4/channels/$(env_get AIMOST_IT_ADMIN_CHANNEL)/members" \
        -d "{\"user_id\":\"$bid\"}" >/dev/null 2>&1 || true
+# the channel where the edge keeps the agent directory (EDGE_AGENTS_CHANNEL): public, the edge a member
+team_id=$(rest "$url/teams/name/it" | py 'd["id"]')
+dir_ch=$(rest -X POST "$url/channels" -d "{\"team_id\":\"$team_id\",\"name\":\"directory\",\"display_name\":\"directory\",\"type\":\"O\"}" 2>/dev/null \
+         | py 'd["id"]' 2>/dev/null || rest "$url/teams/$team_id/channels/name/directory" | py 'd["id"]')
+rest -X POST "$url/channels/$dir_ch/members" -d "{\"user_id\":\"$bid\"}" >/dev/null 2>&1 || true
 # register the slash commands the way the docs tell an operator to (the URL key is the only credential of a command)
 (cd "$here/../.." && PYTHONPATH=src AIMOST_PLUGINS=admin AIMOST_MM_TOKEN=$admin \
   AIMOST_MM_URL="$(env_get AIMOST_IT_URL)" EDGE_SLASH_SECRET=$slash EDGE_PUBLIC=edge:8767 \
@@ -47,12 +52,15 @@ EDGE_INVITE_TTL_H=0.01
 EDGE_INVITE_SWEEP_S=2
 EDGE_INVITE_OPEN_MAX=20     # a stand is reused: cards of a failed run stay open for 15 minutes
 EDGE_INVITE_DAILY_MAX=100
+EDGE_AGENTS_CHANNEL=$dir_ch
 EOT
 # it.env is read by every test run: rewrite it in place (it may be a symlink), edge lines replaced, nothing else changed
-python3 - "$here/it.env" "$bid" "$master" "$secret" "$slash" "${AIMOST_IT_EDGE_PORT:-8068}" "$btok" <<'PY'
+python3 - "$here/it.env" "$bid" "$master" "$secret" "$slash" "${AIMOST_IT_EDGE_PORT:-8068}" "$btok" "$dir_ch" <<'PY'
 import sys
-path, bid, master, secret, slash, port, btok = sys.argv[1:]
-keep = [ln for ln in open(path).read().splitlines() if not ln.startswith("AIMOST_IT_EDGE_")]
+path, bid, master, secret, slash, port, btok, dir_ch = sys.argv[1:]
+keep = [ln for ln in open(path).read().splitlines()
+        if not ln.startswith("AIMOST_IT_EDGE_") and not ln.startswith("AIMOST_IT_CHANNEL_DIRECTORY=")]
+keep += [f"AIMOST_IT_CHANNEL_DIRECTORY={dir_ch}"]
 keep += [f"AIMOST_IT_EDGE_URL=http://127.0.0.1:{port}", "AIMOST_IT_EDGE_PUBLIC=edge:8767", f"AIMOST_IT_EDGE_BOT_ID={bid}",
          f"AIMOST_IT_EDGE_TOKEN={btok}", f"AIMOST_IT_EDGE_LOGIN=edge", f"AIMOST_IT_EDGE_MASTER={master}", f"AIMOST_IT_EDGE_SECRET={secret}", f"AIMOST_IT_EDGE_SLASH_SECRET={slash}"]
 with open(path, "r+") as f:

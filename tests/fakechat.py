@@ -380,6 +380,28 @@ class Chat:
                 raise err(path, 404)
             self.tokens[tid]["is_active"] = False
             return {}
+        if method == "GET" and p == "/users" and "in_team" in qs:      # the active members of a team, page by page
+            tid = qs["in_team"][0]
+            page, per = int((qs.get("page") or ["0"])[0]), int((qs.get("per_page") or ["60"])[0])
+            out = []
+            for uid in sorted(self.team_members.get(tid, set())):
+                u = self.users.get(uid)
+                if not u or ((qs.get("active") or [""])[0] == "true" and (u.get("delete_at") or
+                                                                          (self.bots.get(uid) or {}).get("delete_at"))):
+                    continue
+                b = self.bots.get(uid)
+                out.append(dict(u, **({"bot_description": b.get("description", "")} if b else {})))
+            return out[page * per:(page + 1) * per]
+        if method == "GET" and m(rf"/channels/{I}/pinned"):
+            cid = m(rf"/channels/{I}/pinned").group(1)
+            ps = {k: v for k, v in self.posts.items() if v["channel_id"] == cid and v.get("is_pinned")}
+            return {"order": sorted(ps, key=lambda k: -ps[k]["create_at"]), "posts": json.loads(json.dumps(ps))}
+        if method == "POST" and m(rf"/posts/{I}/(pin|unpin)"):
+            r = m(rf"/posts/{I}/(pin|unpin)")
+            if r.group(1) not in self.posts:
+                raise err(path, 404)
+            self.posts[r.group(1)]["is_pinned"] = r.group(2) == "pin"
+            return {"status": "OK"}
         raise err(path, 501)
 
     @staticmethod
