@@ -70,7 +70,7 @@ class Registry(Base):
         self.assertEqual(got, {("unfollow", ""): "edge", ("bot-token", ""): "edge", ("agent", "status"): "edge",
                                ("agent", "who"): "edge", ("agent", "waiting"): "bridge", ("agent", "mute"): "bridge",
                                ("agent", "follow"): "bridge", ("agent", "mode"): "bridge", ("agent", "hours"): "bridge",
-                               ("agent", "ask"): "session", ("agent", "card"): "edge",
+                               ("agent", "ask"): "session", ("agent", "card"): "edge", ("agent", "edge"): "edge",
                                ("agent", "remind"): "bridge", ("agent", "reminders"): "bridge", ("bot", "add"): "edge", ("bot", "prefix"): "edge",
                                ("bot", "rename"): "edge",
                                ("user", "invite"): "edge", ("post", "delete"): "edge", ("merge", ""): "bridge"})
@@ -93,6 +93,17 @@ class Registry(Base):
             self.assertNotIn("/agent card", self.run_cmd("agent", uid, "help"), "a person's help does not list it")
         self.assertIn("is not open to you", self.run_cmd("agent", "UO", "card SOMEPOST"))
         self.assertEqual(self.mm.requests("POST", r"^/posts$"), [], "no card")
+
+    def test_agent_edge_is_for_bots_only(self):
+        """(commands: "/agent edge tells a bot the edge's version and props prefix")"""
+        from aimost import __version__, names
+        self.mm.user("UH", "nobots")
+        self.assertEqual(commands.subcommands("agent")["edge"].who, ("peer",))
+        for uid in ("UH", "UO"):
+            self.assertNotIn("/agent edge", self.run_cmd("agent", uid, "help"), "a person's help does not list it")
+            self.assertIn("is not open to you", self.run_cmd("agent", uid, "edge"))
+        self.assertEqual(self.run_cmd("agent", "BD", "edge"), f"edge {__version__} prefix {names.PREFIX}")
+        self.assertEqual(self.mm.requests("POST", r"^/posts"), [], "no post is written")
 
     def test_registration_urls_are_keyed(self):
         regs = {r["trigger"]: r for r in commands.registration("edge:1", "sl4sh", "T")}

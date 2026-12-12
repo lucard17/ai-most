@@ -9,6 +9,7 @@ The behaviour is specified in [openspec/specs/commands/spec.md](../openspec/spec
 | `/agent status [role]` | edge | owner | state of your roles (or one), from the bridge heartbeat |
 | `/agent who` | edge | owner | your roles with state and unread count |
 | `/agent card <request post id>` | edge | a bot | a bot's request for the edge's own confirmation or question card |
+| `/agent edge` | edge | a bot | the *edge*'s version and props prefix (`edge <version> prefix <prefix>`), read by `aimost setup --check` |
 | `/agent waiting` | bridge | owner | the "Waiting for you" list |
 | `/agent mute <role>`, `/agent follow <role>` | bridge | owner | mute the role in this thread, or follow it again |
 | `/agent hours [<role> [on \| off [term]]]` | bridge | owner | the role's working hours |

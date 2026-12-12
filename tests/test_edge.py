@@ -577,6 +577,27 @@ class EdgeCards(World):
         card = self.card(e, self.confirm_payload(), root="ROOT")
         self.assertEqual(card["root_id"], "ROOT")
 
+    def test_a_request_under_another_prefix_is_named(self):
+        """(edge: "A props prefix mismatch is named") the edge names both keys and the setting, serves nothing, and the
+        same request under its own key is served after."""
+        from aimost import names
+        e = self.edge()
+        mine = names.PREFIX
+        other = "chat" if mine != "chat" else "aimost"
+        own, theirs = names.P("card_request"), other + "_card_request"
+        now = int(time.time() * 1000)
+        self.mm.post("RQ", "BA", {theirs: self.confirm_payload(), "agent": "deployer"}, "🗂 card request", create_at=now - 1000)
+        self.assertEqual(self.serve(e), f"refused: props prefix mismatch — the request carries {theirs}, this edge reads "
+                                        f"{own}: set AIMOST_PROPS_PREFIX={mine} for the bridge (or {mine} in "
+                                        "<config>/props-prefix)")
+        self.assertEqual(self.mm.requests("POST", r"^/posts$"), [], "no card")
+        self.mm.post("RQ", "BA", {own: self.confirm_payload(), "agent": "deployer"}, "🗂 card request", create_at=now - 500)
+        self.assertTrue(self.serve(e).startswith("card "), "not marked served: the same request under the edge's key")
+        self.mm.post("R2", "BA", {own: self.confirm_payload(id="c2c2c2c2"), theirs: {}}, create_at=now)
+        self.assertTrue(self.serve(e, "R2").startswith("card "), "the edge's own key is served, whatever else is there")
+        self.mm.post("R3", "BA", {"agent": "deployer", "card_request": {}, "Chat_card_request": {}, "a_b_card_request": {}}, create_at=now)
+        self.assertEqual(self.serve(e, "R3"), "refused: the post is not a card request")
+
     def test_a_request_of_another_author_is_refused(self):
         e = self.edge()
         self.request(self.confirm_payload())                                  # written by BA

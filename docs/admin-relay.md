@@ -133,11 +133,13 @@ Restart=always
 
 ```bash
 docker compose up -d chat-edge            # or systemctl enable --now aimost-edge
-curl -s http://chat-edge:8767/version     # → {"version": "0.1.x", "prefix": "aimost", …}
+curl -s http://chat-edge:8767/version     # → {"version": "0.2.x", "props_prefix": "aimost"}
 ```
 
 The edge checks its rights on startup: an admin line `no rights to manage the system` in its log means step 2's roles did not apply — fix before going on.
-A bridge and an edge from different code lines speak different prop prefixes and questions simply never answer — the `prefix` above must match the bridges (`AIMOST_PROPS_PREFIX`).
+The `props_prefix` above must match every bridge of this server (`AIMOST_PROPS_PREFIX`, or the word in `<config>/props-prefix` where the bridge runs).
+A mismatch is named on both sides: the edge refuses a card or admin request written under another prefix with `the edge refused: props prefix mismatch — the request carries aimost_card_request, this edge reads chat_card_request: set AIMOST_PROPS_PREFIX=chat for the bridge …`, and `aimost setup --check` on the bridge's machine — inside its container, if it runs in one — asks the edge with `/agent edge` and prints ✗ with the same fix.
+An edge older than this check answers `Unknown subcommand`, which the check reports as a warning.
 
 ## Step 7 — the connection on your machine
 
@@ -274,8 +276,8 @@ Update the edge and the bridges together, run one `aimost bot add <probe> --desc
   Every ✅ by a person not in `EDGE_ADMIN_CONFIRMERS` says «only a confirmer presses this».
 * The *origin* — the bot owner of the asking bot — must be allowed for the action (by default only `EDGE_OWNER`; `EDGE_ADMIN_ORIGINS` widens it); a bot that belongs to another bot or to nobody is refused.
 * A request written anywhere but the bot's direct message with the edge account is refused: where people read, it would notify them of a post deleted a second later.
-* A bridge and an edge from different code lines → different prop prefixes; questions never answer.
-  Compare `GET /version` with the bridge.
+* A bridge and an edge with different prop prefixes → every card is refused as `props prefix mismatch`.
+  `aimost setup --check`, run where the bridge runs, names the value to set.
 * Disabling `EnableUserAccessTokens` revokes the edge's PAT (bot tokens survive) — the edge dies with `401`.
 * The request card lives 15 minutes; after that press nothing — make a fresh request.
 * A retire executed on the chat server host revokes the tokens there but leaves the role's token file and `SESSIONS` line on every machine that copied it — the owner's bridge then carries a dead token.

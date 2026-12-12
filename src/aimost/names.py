@@ -38,3 +38,17 @@ _LEGACY = {("chat", "agents"): "chat_agents_catalog"}
 def P(name: str) -> str:
     """The full name of a prop or preference category: ``P("answers")`` → ``aimost_answers``."""
     return _LEGACY.get((PREFIX, name)) or f"{PREFIX}_{name}"
+
+
+def mismatch(props, name: str) -> str:
+    """The refusal of a request post whose props carry ``name`` under another prefix and not under this process's
+    (``aimost_card_request`` where ``chat_card_request`` is read), else "" — edge spec, "A props prefix mismatch is
+    named". The line names both keys and the setting that fixes the bridge."""
+    if not isinstance(props, dict) or P(name) in props:
+        return ""
+    for key in props:
+        m = re.fullmatch(r"([a-z][a-z0-9]{0,15})_" + re.escape(name), str(key))
+        if m and m.group(1) != PREFIX:
+            return (f"props prefix mismatch — the request carries {key}, this edge reads {P(name)}: set "
+                    f"AIMOST_PROPS_PREFIX={PREFIX} for the bridge (or {PREFIX} in <config>/props-prefix)")
+    return ""

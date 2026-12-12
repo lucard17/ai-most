@@ -42,6 +42,13 @@ from .names import P
 if TYPE_CHECKING:  # pragma: no cover
     from .edge import Edge
 
+# ── /agent edge — what a bridge reads to compare its props prefix with the edge's (commands spec)
+def edge_info() -> str:
+    """``edge <version> prefix <props prefix>`` — the values ``GET /version`` reports, from the running process."""
+    from . import __version__, names
+    return f"edge {__version__} prefix {names.PREFIX}"
+
+
 # ── /unfollow
 UNF_CAT, UNF_LOG, UNF_USERS = P("unfollow"), P("unfollow_log"), P("unfollow_users")
 UNF_DEFAULT_H, UNF_MIN_H, UNF_MAX_H, UNF_KEEP_S = 2.0, 0.5, 24.0 * 7, 14 * 86400
@@ -987,6 +994,8 @@ register(Command("agent", "status", "edge", "state of your roles (or one), from 
 register(Command("agent", "who", "edge", "your roles with state and unread count", handler=agent_who))
 register(Command("agent", "card", "edge", "a bot's request for the edge's own confirmation or question card",
                  "<request post id>", who=("peer",), handler=lambda call: edgecards.serve(call), min_args=1))
+register(Command("agent", "edge", "edge", "the edge's version and props prefix, for a bot's setup check", who=("peer",),
+                 handler=lambda call: edge_info()))
 register(Command("agent", "waiting", "bridge", "the “Waiting for you” list"))
 register(Command("agent", "mute", "bridge", "mute the role in this thread", "<role>", role_arg=0))
 register(Command("agent", "follow", "bridge", "the role follows this thread again", "<role>", role_arg=0))

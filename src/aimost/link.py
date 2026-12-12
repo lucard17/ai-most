@@ -813,7 +813,7 @@ class Link:
         for who in list(self.bots):
             try:
                 for cid in confirm.expire_pending(self.c, who, lambda m, path, b=None, w=who: self.api(m, path, b, who=w),
-                                                  waiting.put_event):
+                                                  waiting.put_event, log=lambda m, w=who: log(f"[{self.name}] {w}: {m}")):
                     log(f"[{self.name}] {who}: confirmation {cid} settled at the end of its life")
             except Exception as e:
                 log(f"[{self.name}] {who}: confirmations at the end of their life not read: {e}")

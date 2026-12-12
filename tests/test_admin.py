@@ -1353,6 +1353,23 @@ class Refusals(World):
         self.assertIn("dry run ready", out)
         self.assertIn("served before", self.agent([pid]), "a request post is served once")
 
+    def test_an_admin_request_under_another_prefix_is_named(self):
+        """(edge: "A props prefix mismatch is named") an admin request under another prefix is refused with both keys
+        and the setting; no card goes to the admins."""
+        from aimost import names
+        mine = names.PREFIX
+        other = "chat" if mine != "chat" else "aimost"
+        by = self.bot_of("ann")
+        dm = self.edge_dm(by)
+        body = {"action": "posts-delete", "target": {"post_ids": ["a" * 26]}, "why": "w", "place": {"channel_id": self.home}}
+        pid = self.c.post(dm, by, "request", props={other + "_admin": body})
+        out = self.agent([pid], by=by, channel=dm)
+        self.refused(out)
+        self.assertIn(f"props prefix mismatch — the request carries {other}_admin, this edge reads {P('admin')}: set "
+                      f"AIMOST_PROPS_PREFIX={mine} for the bridge (or {mine} in <config>/props-prefix)", out)
+        self.assertFalse([p for p in self.c.posts.values() if (p["props"] or {}).get(P("admin"))], "nothing logged")
+        self.assertEqual(request.refusal(out)[1].split(" — ")[0], "props prefix mismatch")
+
     def test_origin_is_the_bots_owner(self):
         self.make_edge(EDGE_ADMIN_ORIGINS="bot-delete=ann")
         self.c.user("ann-old", bot=True, owner=self.ann)
