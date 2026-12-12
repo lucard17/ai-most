@@ -3,6 +3,10 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.13 — 2026-12-12
+
+- Tool posts leave no clutter in the chat (#249, #250): `/post delete` takes a finished edge post of a known kind (status line, answered or closed card past `EDGE_CARD_KEEP_MIN` minutes, press record, a directory copy) and a finished request a bot left in its DM with the edge (its bot owner or the edge owner asks); the admin log stays refused. The edge deletes its own status lines `EDGE_STATUS_TTL_H` hours after they end (24 by default) and keeps the agent directory itself in `EDGE_AGENTS_CHANNEL` (republished after a bot action and every `EDGE_AGENTS_EVERY_H` hours, copies by other bots unpinned). `aimost agents publish` now needs `--channel` or `AGENTS_CHANNEL` and refuses where a directory is already kept. Update the edge; set `EDGE_AGENTS_CHANNEL` and add the edge to that channel for a directory.
+
 ## 0.2.12 — 2026-12-12
 
 - A bridge and an edge with different post-props prefixes (`AIMOST_PROPS_PREFIX`) no longer fail silently: the edge refuses such a request with one line naming both prefixes and the setting, the bridge prints every edge refusal whole as "the edge refused: <reason>" (no "retry later"), and `aimost setup --check` asks the edge its prefix through the new bot-only `/agent edge` and shows ✓ or ✗ with the fix (#247). Update the edge; no command registration needed.
