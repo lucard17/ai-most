@@ -67,6 +67,7 @@ The first sweep after a pass made while the switch was on SHALL only take the *e
 On the first start, and when the switch has just gone on, the first pass SHALL come one period later.
 
 **How far back.** The pass SHALL read the posts of each channel created in the last `EDGE_POST_SCAN_DAYS` days (30 by default).
+A *bot* in no channel SHALL be read as having none, although the server answers its channel list with a body that is not JSON.
 Each number SHALL be a non-negative number of the setting, blank taking the default and anything else the default with a log line naming the setting.
 
 #### Scenario: a server that never switched it on
@@ -87,7 +88,7 @@ Test: `tests/test_post_expiry.py` (Switches.test_a_channel_switched_off) — NEW
 #### Scenario: once a day, counted on disk
 - **WHEN** the sweep runs at the start, 23 hours later, after a restart 24 hours later and once more an hour after that
 - **THEN** only the pass 24 hours after the start runs; with `EDGE_POST_EXPIRE_EVERY_H=0` none runs; a post older than `EDGE_POST_SCAN_DAYS` is not read
-Test: `tests/test_post_expiry.py` (Schedule.test_once_every_period_counted_on_disk, Schedule.test_zero_runs_only_on_demand, Never.test_posts_older_than_the_scan_are_not_read) — NEW
+Test: `tests/test_post_expiry.py` (Schedule.test_once_every_period_counted_on_disk, Schedule.test_zero_runs_only_on_demand, Never.test_posts_older_than_the_scan_are_not_read, Never.test_a_bot_in_no_channel_does_not_stop_the_pass) — NEW
 
 ### Requirement: An admin purges the posts marked 🗑️ in a channel
 `/post purge` SHALL list on a *[card](../../../../../docs/glossary.md#card)* the posts of the channel where it was typed that carry a 🗑️ by anyone, people's posts included, with no grace; the asker's ✅ SHALL delete exactly the posts listed.

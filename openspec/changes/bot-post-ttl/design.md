@@ -7,6 +7,7 @@ The *[edge](../../../docs/glossary.md#edge)* already runs a sweep every `EDGE_IN
 The pass reads the channels of every *[bot](../../../docs/glossary.md#bot)* a person owns (`GET /users/{id}/channels`), `EDGE_POST_SCAN_DAYS` back, and the thread of each root it might delete.
 The *[bridge](../../../docs/glossary.md#bridge)* telling the *edge* which posts carry a term would spare the reading, but it needs a new channel between them and covers no post a *bot* wrote before.
 The first pass after a start comes one period later, so a fresh *edge* never deletes at once.
+Mattermost 12.1 answers the channel list of a *bot* in no channel with status 200 and a body that is not JSON (`[` followed by an error object); the pass reads that as no channel, so one such *bot* does not stop it.
 
 ### D2. The term comes from the post or from its channel's rule
 A post's own `--expire` is stronger than a rule, because the *bot* knows best how long its own notice matters.

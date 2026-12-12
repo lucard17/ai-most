@@ -106,7 +106,10 @@ class Chat:
             return self.users[self.me]
         if method == "GET" and m(rf"/users/{I}/channels"):          # every channel of the user, all teams
             uid = m(rf"/users/{I}/channels").group(1)
-            return [dict(c) for cid, c in self.channels.items() if uid in self.members[cid]]
+            got = [dict(c) for cid, c in self.channels.items() if uid in self.members[cid]]
+            if not got:     # the server's quirk (12.1): 200 with "[" and an error object — a body that is not JSON
+                raise json.JSONDecodeError("Expecting ',' delimiter", '[{"id":"app.channel.get_channels.not_found"}', 44)
+            return got
         if method == "GET" and m(rf"/posts/{I}/reactions"):
             pid = m(rf"/posts/{I}/reactions").group(1)
             return [dict(r) for r in self.reactions if r["post_id"] == pid]

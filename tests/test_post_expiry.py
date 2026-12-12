@@ -206,6 +206,12 @@ class Never(Expiry):
         self.assertNotIn(root, self.c.posts)
         self.assertNotIn(part, self.c.posts, "the server takes the replies with the root")
 
+    def test_a_bot_in_no_channel_does_not_stop_the_pass(self):
+        self.c.user("lonely-bot", bot=True, owner=self.bob)       # the server answers its channels with a broken body
+        pid = self.put(expire_s=-60)
+        self.assertIn("deleted 1", self.run_pass())
+        self.assertNotIn(pid, self.c.posts)
+
     def test_posts_older_than_the_scan_are_not_read(self):
         self.make_edge(EDGE_POST_EXPIRE="on", EDGE_POST_SCAN_DAYS="3")
         old = self.put(expire_s=-DAY, at=int((self.now - 4 * DAY) * 1000))

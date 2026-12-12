@@ -179,6 +179,8 @@ def _channels(a, by: Dict[str, dict]) -> Dict[str, dict]:
                     out[c["id"]] = c
         except urllib.error.HTTPError as e:
             a._log(f"admin: post-expire: channels of @{by[bid].get('username')}: {a.api_error(e)}")
+        except ValueError:
+            pass        # a bot in no channel: the server answers 200 with a body that is not JSON (probed on 12.1)
     return out
 
 
