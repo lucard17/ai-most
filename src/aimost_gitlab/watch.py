@@ -117,6 +117,12 @@ def inbox_put(session: str, sender: str, text: str) -> None:
     plugins.SourceInbox(NAME, session, connections.own_connection(session)).put(text, sender=sender, kind="gitlab")
 
 
+# An approval is a colleague's word: the event names the next step, so that it is not read as leave to merge.
+APPROVAL_NEXT = ("an approval is not an order to merge: ask the owner what next (merge, wait for the owner's review, "
+                 "other) in the merge request's thread, with buttons; do not merge before the answer, unless merging "
+                 "is within your own standing permissions")
+
+
 def poll(ref: str, e: dict, me_name: str, put: Put = inbox_put) -> bool:
     """One MR: events into the inbox; True — merged, closed or gone: unlink it."""
     seen = e.get("seen")
@@ -135,7 +141,7 @@ def poll(ref: str, e: dict, me_name: str, put: Put = inbox_put) -> bool:
     sess = e["session"]
     seen["title"], seen["url"] = cur["title"], cur["url"]
     for u in sorted(set(cur["approved"]) - set(seen["approved"])):
-        put(sess, u, f"✅ @{u} approved {head}")
+        put(sess, u, f"✅ @{u} approved {head}\n{APPROVAL_NEXT}")
         seen["approved"] = sorted(set(seen["approved"]) | {u})
     for u in sorted(set(seen["approved"]) - set(cur["approved"])):
         put(sess, u, f"↩️ @{u} removed the approval of {head}")
