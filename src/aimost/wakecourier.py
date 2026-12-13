@@ -419,6 +419,9 @@ def write_settings() -> Path:
 
 
 def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        from . import winexec
+        return winexec.pid_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

@@ -442,6 +442,7 @@ class Server(Wire):
         self.assertGreaterEqual(closed, wakecourier.MAX_CONNECTIONS, "the connections over the cap are closed at once")
         self.assertLessEqual(len(flood) - closed, wakecourier.MAX_CONNECTIONS + 2, "no more handlers than the cap")
 
+    @unittest.skipIf(not os.path.isdir("/proc/self/fd"), "descriptors are counted in /proc/self/fd (Linux)")
     def test_a_flood_cannot_take_more_descriptors_than_the_cap(self):
         fds = lambda: len(os.listdir("/proc/self/fd"))   # noqa: E731
         base = fds()
@@ -611,7 +612,7 @@ class Reach(IsolatedTest):
         src_dir = Path(wakecourier.__file__).resolve().parent
         pat = re.compile(r"^\s*(from\s+(\.+|aimost\.?)\s*import\s+[^\n]*\bwakecourier\b|from\s+(\.+|aimost\.)wakecourier\b"
                          r"|import\s+aimost\.wakecourier\b|import\s+wakecourier\b)", re.M)
-        found = sorted(str(f.relative_to(src_dir)) for f in src_dir.rglob("*.py")
+        found = sorted(f.relative_to(src_dir).as_posix() for f in src_dir.rglob("*.py")
                        if f.name != "wakecourier.py" and pat.search(f.read_text(encoding="utf-8")))
         self.assertEqual(found, ["adapters/claude.py"])
 

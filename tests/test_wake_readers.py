@@ -9,6 +9,7 @@ import helpers  # noqa: F401
 import hashlib
 import json
 import os
+import sys
 import unittest
 
 import test_dispatch as td
@@ -201,7 +202,7 @@ class DispatcherReadsTheRegistry(td.DispatchTest):
         (cfg / "bots" / "w" / "hub").write_text("tok")
 
     def put(self, text):
-        paths.wake_list().write_text(text)
+        paths.wake_list().write_bytes(text.encode())   # these bytes, no newline translation (the alert hashes them)
 
     def test_entries_keep_their_keys_from_a_toml_registry(self):
         self.put('version = 1\n\n[[entry]]\nname = "steward"\nmodel = "sonnet"\n\n[[entry]]\nname = "side"\n'
@@ -229,13 +230,14 @@ class DispatcherReadsTheRegistry(td.DispatchTest):
 
     def test_an_own_command_entry_in_toml_runs_through_sh_c(self):
         out = self.tmp / "out"
-        self.put(f'version = 1\n\n[[entry]]\nname = "steward"\ncmd = ["sh", "-c", "touch {out}"]\n')
+        self.put(f'version = 1\n\n[[entry]]\nname = "steward"\ncmd = ["sh", "-c", "touch {out.as_posix()}"]\n')
         self.once()
         self.assertTrue(out.exists())
 
     def test_an_argv_cmd_reaches_the_launch_as_one_element_each(self):
         out = self.tmp / "out"
-        self.put(f'version = 1\n\n[[entry]]\nname = "steward"\ncmd = ["touch", "{out}", "a;b"]\n')
+        touch = [sys.executable, "-c", "import sys; open(sys.argv[1], 'w')"]   # a program on every OS
+        self.put(f'version = 1\n\n[[entry]]\nname = "steward"\ncmd = {json.dumps(touch + [str(out), "a;b"])}\n')
         self.once()
         self.assertTrue(out.exists())
         self.assertFalse((self.tmp / "b").exists(), "the semicolon was no shell syntax")
