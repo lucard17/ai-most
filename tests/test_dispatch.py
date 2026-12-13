@@ -616,8 +616,8 @@ class Wake(DispatchTest):
         self.once(AIMOST_WAKE_ARGS="--dangerously-skip-permissions", AIMOST_WAKE_SETTINGS=f"{settings} settings")
         c = self.calls()
         self.assertIn('--bg --dangerously-skip-permissions -n steward --settings {"env":{"X":"1"}} --resume SID-1 '
-                      "--model sonnet /inbox @", c)
-        self.assertIn(f"--bg --dangerously-skip-permissions -n side --resume SID-2 /inbox @{proj}\n", c,
+                      "--model sonnet /ai-most:inbox @", c)
+        self.assertIn(f"--bg --dangerously-skip-permissions -n side --resume SID-2 /ai-most:inbox @{proj}\n", c,
                       "from the session's own directory; settings silent for this role — no --settings")
 
     def test_bad_model_not_passed(self):

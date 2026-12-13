@@ -6,9 +6,9 @@ notifications do not start a turn):
 
     human  input typed into the session (by the owner, or an automatic prompt typed into the pane) — except a wake-up;
            it only ever *clears* a peer mark set before the turn, it grants nothing;
-    wake   an inbox wake-up: input exactly ``/inbox`` (or the ``/inbox`` command, as ``claude --resume … "/inbox"`` writes
-           it), or a message of another session whose body *starts* with ``aimost dispatch →`` (a search anywhere in the
-           text would let a pasted line turn the owner's turn into a wake-up);
+    wake   an inbox wake-up: input exactly ``/inbox`` or ``/ai-most:inbox`` (or that command, as ``claude --resume …
+           /ai-most:inbox`` writes it), or a message of another session whose body *starts* with ``aimost dispatch →``
+           (a search anywhere in the text would let a pasted line turn the owner's turn into a wake-up);
     peer   a message of another session;
     none   no transcript or no turn start.
 
@@ -79,8 +79,10 @@ def turn_start(recs: List[dict]) -> Optional[int]:
 def classify(rec: dict) -> str:
     k = _kind(rec)
     t = _text(rec).strip()
-    if k == "human" and (t == "/inbox" or t.startswith("<command-message>inbox</command-message>")
-                         or t.startswith("<command-name>/inbox</command-name>")):
+    if k == "human" and (t in ("/inbox", "/ai-most:inbox")
+                         or t.startswith(("<command-message>inbox</command-message>",
+                                          "<command-message>ai-most:inbox</command-message>",
+                                          "<command-name>/inbox</command-name>", "<command-name>/ai-most:inbox</command-name>"))):
         return "wake"
     if k == "peer":
         body = re.sub(r"^.*?<cross-session-message[^>]*>\s*", "", t, count=1, flags=re.S)

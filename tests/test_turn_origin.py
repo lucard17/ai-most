@@ -29,6 +29,13 @@ class Origin(SessionTest):
         self.assertEqual(self.kind(self.user(
             "human", "<command-message>inbox</command-message>\n<command-name>/inbox</command-name>")), "wake")
 
+    def test_the_plugins_full_command_name_is_wake(self):
+        """A closed session is resumed with ``/ai-most:inbox``: a bare ``/inbox`` is not resolved in a background resume."""
+        self.assertEqual(self.kind(self.user("human", "/ai-most:inbox")), "wake")
+        self.assertEqual(self.kind(self.user(
+            "human", "<command-message>ai-most:inbox</command-message>\n<command-name>/ai-most:inbox</command-name>")), "wake")
+        self.assertEqual(self.kind(self.user("human", "/ai-most:inbox please")), "human")
+
     def test_dispatcher_message_is_wake_only_at_start(self):
         msg = ('Another Claude session sent a message:\n<cross-session-message from="uds:/x.sock" from-name="t">\n'
                "aimost dispatch → s: 1 new in inbox — /inbox\n</cross-session-message>")
