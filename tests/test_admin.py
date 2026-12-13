@@ -1755,9 +1755,10 @@ class Requester(ChatWorld, IsolatedTest):
         self.assertEqual(cli_bot.main(["add", "dev", "--admit", "--via", "c"]), 3, "no token yet")
         tok.parent.mkdir(parents=True)
         tok.write_text("t")
-        os.chmod(tok, 0o644)
-        self.assertEqual(cli_bot.main(["add", "dev", "--admit", "--via", "c"]), 3, "readable by others")
-        self.assertNotIn("SESSIONS", (cfg / "c.env").read_text(), "not admitted")
+        if os.name != "nt":   # file modes are POSIX
+            os.chmod(tok, 0o644)
+            self.assertEqual(cli_bot.main(["add", "dev", "--admit", "--via", "c"]), 3, "readable by others")
+            self.assertNotIn("SESSIONS", (cfg / "c.env").read_text(), "not admitted")
         self.assertEqual(cli_bot.main(["rm", "dev", "--forget", "--via", "c"]), 0)
         self.assertFalse(tok.exists(), "--forget takes the token file")
         self.assertEqual(cli_bot.main(["rm", "dev", "--forget", "--via", "c"]), 0, "safe twice")

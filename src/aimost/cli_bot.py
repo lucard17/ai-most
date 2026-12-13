@@ -55,6 +55,7 @@ prefix; 7: ``<new>`` is another person's login or a prefix of a live bot of anot
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import time
@@ -156,7 +157,7 @@ def _admit(conn, role: str) -> int:
     tok = botadmin.token_path(conn, role)
     if not tok.is_file() or not tok.read_text().strip():
         return _err(f"no token in {tok} — first /bot-token <bot> and put it there (0600)", 3)
-    if tok.stat().st_mode & 0o077:
+    if os.name != "nt" and tok.stat().st_mode & 0o077:   # Windows has no mode bits: its ACLs guard the profile
         return _err(f"{tok} is readable by others — chmod 600 and retry", 3)
     botadmin.admit_session(paths.config_dir() / "connections" / f"{conn['NAME']}.env", role)
     botadmin.restart_bridge()
