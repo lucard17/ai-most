@@ -91,7 +91,7 @@ _cwd_mem: Dict[str, tuple] = {}
 
 
 def _cwd_cache_file() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+    base = os.environ.get("XDG_RUNTIME_DIR") or ("/tmp" if os.name != "nt" else tempfile.gettempdir())
     who = os.getuid() if hasattr(os, "getuid") else getpass.getuser()   # Windows has no uid; its temp dir is per user
     return Path(os.environ.get("AIMOST_CWD_CACHE") or Path(base) / f"aimost-session-cwd-{who}.json")
 

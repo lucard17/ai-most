@@ -211,6 +211,14 @@ class SessionCwd(Conf):
         self.renamed("-a", "s1", ["r", "other"], "/a")                   # the entry's session renamed away
         self.assertEqual(cn.session_cwd("r"), "/b", "a stale entry falls back to the lookup among all")
 
+    @unittest.skipIf(os.name == "nt", "POSIX path")
+    def test_the_cwd_cache_is_in_tmp_whatever_tmpdir_says(self):
+        # a terminal and launchd on macOS give different TMPDIRs: the hook and the dispatcher must share one file
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp), "AIMOST_CWD_CACHE": "", "XDG_RUNTIME_DIR": ""}):
+            import tempfile
+            with mock.patch.object(tempfile, "tempdir", None):
+                self.assertEqual(str(cn._cwd_cache_file().parent), "/tmp")
+
     def test_an_empty_title_record_is_ignored(self):
         d = self.claude / "projects" / "-e"
         d.mkdir(parents=True)
