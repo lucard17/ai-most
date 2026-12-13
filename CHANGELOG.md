@@ -3,6 +3,10 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.15 — 2026-12-13
+
+- Bot posts can expire (#254), off until the edge sets `EDGE_POST_EXPIRE=on`: a bot names a post's kind (`aimost post --kind status|mr|report|discussion`) or gives it a term (`--expire 3d`); a channel admin or the edge owner sets a term per kind with `/post expire rule <kind> <term|off>` (counted from when the rule was set) or switches a channel off. Each pass (`EDGE_POST_EXPIRE_EVERY_H`, 24 h) marks a post due to go with ⏳ and a digit of days left and deletes it only after a pass with 0️⃣; ♾️ keeps a post for good; a 🗑️ from the bot's owner, the edge owner or `EDGE_POST_TRASHERS` takes it after `EDGE_POST_TRASH_GRACE_MIN`. People's posts, pinned posts, direct and group messages, the admin log and a root with a person's reply are never taken; every deleted text goes to the journal. `/post expire --dry-run|--now` for the edge owner and confirmers. `/post purge` lets a system admin or the edge owner delete exactly the listed 🗑️ posts of a channel, people's included, after ✅ on a card. New edge release; run `aimost commands register` again for the `/post` hint.
+
 ## 0.2.14 — 2026-12-12
 
 - The GitLab approval event now carries a second line: an approval is not an order to merge — ask the owner what next, and do not merge before the answer unless an explicit standing rule allows it (#252). Bridge only; no edge change.
