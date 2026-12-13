@@ -22,6 +22,9 @@ The behaviour is specified in [openspec/specs/commands/spec.md](../openspec/spec
 | `/bot-token <bot> [revoke] \| key [revoke]` | edge | a bot's owner | issue or revoke a bot's token or button key |
 | `/user invite …` | edge | owner, people | ask for a person's account; an admin confirms |
 | `/post delete …` | edge | people named for it | ask to delete posts; an admin confirms |
+| `/post expire rule <kind> <duration\|off> \| channel off\|on \| rules` | edge | channel admins, the edge owner; anyone reads `rules` | how long the bots' posts of each kind live in this channel ([admin-relay.md](admin-relay.md#bot-posts-that-go-by-themselves)) |
+| `/post expire --dry-run \| --now` | edge | the edge owner, confirmers | what the expiry pass would delete, or run it; the report comes to your direct message with the edge account |
+| `/post purge` | edge | system admins, the edge owner | delete the posts of this channel marked 🗑️ after your own ✅ |
 | `/unfollow [@<bot> [period\|off] \| list]` | edge | owner, people | unfollow quiet bot threads |
 
 ## `/merge`

@@ -28,6 +28,7 @@ class Chat:
         self.users, self.bots, self.teams, self.channels, self.members = {}, {}, {}, {}, {}
         self.posts, self.prefs, self.cats, self.tokens, self.team_members = {}, {}, {}, {}, {}
         self.calls = []
+        self.reactions = []              # {user_id, post_id, emoji_name, create_at}, like the server's reaction rows
         self.born = 1_000_000_000_000    # ms: every account and bot gets the next one, like the server's ``create_at``
         self.writes = []                 # (method, path, body) of every call that is not a GET
         self.passwords, self.sessions, self.audits = {}, {}, {}   # uid → password; token → uid; uid → [password lines of the person]
@@ -70,6 +71,17 @@ class Chat:
                            "file_ids": ["f"] * files}
         return pid
 
+    def react(self, post, user, emoji, at=None):
+        """A reaction, as a person or a bot puts it; ``at`` (ms) — when."""
+        if not any((x["user_id"], x["post_id"], x["emoji_name"]) == (user, post, emoji) for x in self.reactions):
+            self.reactions.append({"user_id": user, "post_id": post, "emoji_name": emoji,
+                                   "create_at": int(time.time() * 1000) if at is None else at})
+
+    def _with_reactions(self, x):
+        """A post as the server lists it: its reactions in ``metadata`` (absent when it has none)."""
+        rs = [dict(r) for r in self.reactions if r["post_id"] == x["id"]]
+        return dict(x, has_reactions=bool(rs), metadata={"reactions": rs} if rs else {})
+
     # the API
     def __call__(self, method, path, body=None):
         self.calls.append((method, path))
@@ -92,6 +104,22 @@ class Chat:
                 raise err(path, code)
         if method == "GET" and p == "/users/me":
             return self.users[self.me]
+        if method == "GET" and m(rf"/users/{I}/channels"):          # every channel of the user, all teams
+            uid = m(rf"/users/{I}/channels").group(1)
+            got = [dict(c) for cid, c in self.channels.items() if uid in self.members[cid]]
+            if not got:     # the server's quirk (12.1): 200 with "[" and an error object — a body that is not JSON
+                raise json.JSONDecodeError("Expecting ',' delimiter", '[{"id":"app.channel.get_channels.not_found"}', 44)
+            return got
+        if method == "GET" and m(rf"/posts/{I}/reactions"):
+            pid = m(rf"/posts/{I}/reactions").group(1)
+            return [dict(r) for r in self.reactions if r["post_id"] == pid]
+        if method == "POST" and p == "/reactions":
+            self.react(body["post_id"], body["user_id"], body["emoji_name"])
+            return dict(body)
+        if method == "DELETE" and m(rf"/users/{I}/posts/{I}/reactions/([a-z0-9_]+)"):
+            r = m(rf"/users/{I}/posts/{I}/reactions/([a-z0-9_]+)")
+            self.reactions = [x for x in self.reactions if (x["user_id"], x["post_id"], x["emoji_name"]) != r.groups()]
+            return {"status": "OK"}
         if method == "GET" and m(rf"/users/{I}"):
             u = self.users.get(m(rf"/users/{I}").group(1))
             if not u:
@@ -270,7 +298,7 @@ class Chat:
                          max(x["create_at"], x["update_at"]) > since), key=lambda x: -x["create_at"])
             if "page" in qs:
                 ps = ps[page * 200:(page + 1) * 200]
-            return {"order": [x["id"] for x in ps], "posts": {x["id"]: x for x in ps}}
+            return {"order": [x["id"] for x in ps], "posts": {x["id"]: self._with_reactions(x) for x in ps}}
         if method == "GET" and m(rf"/channels/{I}/members"):
             cid = m(rf"/channels/{I}/members").group(1)
             page = int((qs.get("page") or ["0"])[0])
@@ -280,7 +308,8 @@ class Chat:
             if method == "GET":
                 if r.group(2) not in self.members[r.group(1)]:
                     raise err(path, 404)
-                return {"user_id": r.group(2)}
+                roles = self.channel_roles.get((r.group(2), r.group(1)), "channel_user")
+                return {"user_id": r.group(2), "roles": roles, "scheme_admin": "channel_admin" in roles.split()}
             if method == "DELETE":
                 self.members[r.group(1)].discard(r.group(2))
                 return {}

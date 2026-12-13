@@ -68,6 +68,10 @@ Defined in: [`openspec/specs/authority/spec.md`](../openspec/specs/authority/spe
 The person who runs an edge for a chat server (`EDGE_OWNER`); by default the only one who may ask for admin actions and confirm them, and the one confirmer who may confirm their own request; on a shared server the edge owner is often not the owner of a given bridge.
 Defined in: [`openspec/specs/admin/spec.md`](../openspec/specs/admin/spec.md).
 
+### expiry pass
+The edge's pass over the channels of bots owned by people that deletes a bot's post past its term or marked 🗑️ by someone who may, and keeps the ⏳ countdown of the days left on the rest; off until the edge's admin switches it on, and never taking a person's post.
+Defined in: [`openspec/specs/admin/spec.md`](../openspec/specs/admin/spec.md).
+
 ### fill
 What a role inside a bot is: `/bot` is the Mattermost entity and its lifecycle, `/agent` is the fill — the role that answers behind the entity.
 Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.md).
@@ -112,6 +116,10 @@ Defined in: [`openspec/specs/authority/spec.md`](../openspec/specs/authority/spe
 ### person
 A plain chat account — an addressee and a caller, with no machine of its own in the system.
 Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.md).
+
+### post kind
+What a bot says its post is when it writes it — a status line, a merge request announcement, a report or a discussion (`status`, `mr`, `report`, `discussion`; none is a discussion); a channel's rule names how long its bots' posts of each kind live.
+Defined in: [`openspec/specs/text/spec.md`](../openspec/specs/text/spec.md).
 
 ### relaunch
 The policy of one wake registry entry for a role whose session is closed: `on` resumes it, `off` leaves its events waiting in silence, `warn` (the default) launches nothing and tells the owner that nobody is awake.

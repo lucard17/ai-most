@@ -36,6 +36,10 @@ Environment:
                          minutes a finished card stays refused to ``/post delete``; EDGE_AGENTS_CHANNEL (empty — none) —
                          the channel id where the edge keeps the agent directory; EDGE_AGENTS_EVERY_H (6; 0 — only after
                          bot actions); EDGE_AGENTS_SHARED, EDGE_AGENTS_SERVICE — logins read as shared, service bots
+                         The bot-post pass (``aimost_admin.postexpire``): EDGE_POST_EXPIRE (``off``; ``on`` runs it),
+                         EDGE_POST_EXPIRE_EVERY_H (24; 0 — only ``/post expire --now``), EDGE_POST_TRASH_GRACE_MIN
+                         (720), EDGE_POST_TRASHERS (user ids), EDGE_POST_SCAN_DAYS (30, also ``/post purge``),
+                         EDGE_POST_SCAN_PAGES (50), EDGE_POST_RULES_DEFAULT (empty), EDGE_POST_PURGE_MAX (100)
     AIMOST_PROPS_PREFIX  prefix of the names in post props (``aimost``) — the same as the bridges of this server use
                          (``names``); ``GET /version`` reports it
 """
