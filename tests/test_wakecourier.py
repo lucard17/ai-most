@@ -385,6 +385,14 @@ class Server(Wire):
             self.assertIn(b" 408 ", self.raw(self.head("Content-Length: 100\r\n", b"{}"), wait=5))
             self.assertLess(time.time() - t, 3)
 
+    @unittest.skipIf(os.name == "nt", "Windows reads a small refused body before the close")
+    def test_a_refusal_on_posix_is_answered_without_waiting_for_the_body(self):
+        H = f"127.0.0.1:{self.port}"
+        t = time.time()
+        req = f"POST /v1/messages HTTP/1.1\r\nHost: {H}\r\nx-api-key: wrong\r\nContent-Length: 100\r\n\r\n"
+        self.assertIn(b" 401 ", self.raw(req.encode(), wait=5))
+        self.assertLess(time.time() - t, 0.7)
+
     def test_a_client_that_dribbles_bytes_is_cut_off_by_the_total_deadline_not_the_per_read_one(self):
         """One byte every 0.3 s never trips the per-read timeout (1 s); the connection still ends within the total."""
         with mock.patch.object(wakecourier._Handler, "timeout", 1.0), \

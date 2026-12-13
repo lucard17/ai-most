@@ -247,8 +247,8 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def _drain(self) -> None:
-        """A refusal before the request's body was read reads a small body anyway: a socket closed with unread bytes is
-        reset (at once on Windows), and the client sees the reset instead of the answer."""
+        """On Windows a refusal before the request's body was read reads a small body anyway: a socket closed there with
+        unread bytes is reset at once, and the client sees the reset instead of the answer. POSIX answers unread."""
         if getattr(self, "_body_read", False):
             return
         try:
@@ -263,7 +263,7 @@ class _Handler(BaseHTTPRequestHandler):
                 pass
 
     def _send(self, code: int, body: bytes = b"", ctype: str = "application/json") -> None:
-        if code >= 400:
+        if code >= 400 and code != 408 and os.name == "nt":   # 408: the body did not come, there is nothing to wait for
             self._drain()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
