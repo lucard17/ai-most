@@ -35,6 +35,7 @@ from .inbox import NAME_RE
 
 HOST = "127.0.0.1"
 MAX_BODY = 16 * 1024 * 1024
+DRAIN_MAX = 64 * 1024   # a refused request body read before the close, at most
 MAX_TEXT = 300
 MAX_CONNECTIONS = 32   # at once; a connection over it is closed unanswered (a flood must not eat the dispatcher's descriptors)
 READ_TIMEOUT = 5.0     # seconds a client may take to send its header and its body — the harness is on the same machine
@@ -245,7 +246,25 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *a) -> None:   # no line of the access log: a header value must never reach any log
         pass
 
+    def _drain(self) -> None:
+        """A refusal before the request's body was read reads a small body anyway: a socket closed with unread bytes is
+        reset (at once on Windows), and the client sees the reset instead of the answer."""
+        if getattr(self, "_body_read", False):
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except (ValueError, AttributeError):
+            return
+        if 0 < n <= DRAIN_MAX:
+            try:
+                self.connection.settimeout(1)
+                self.rfile.read(n)
+            except OSError:
+                pass
+
     def _send(self, code: int, body: bytes = b"", ctype: str = "application/json") -> None:
+        if code >= 400:
+            self._drain()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -297,6 +316,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(413)
         try:
             data = self.rfile.read(n)
+            self._body_read = True
         except (socket.timeout, OSError):
             return self._send(408)
         if len(data) < n:
