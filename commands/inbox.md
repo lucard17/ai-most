@@ -2,8 +2,8 @@
 description: Read this session's inbox and handle the events — chat answers, peer messages, MR updates
 ---
 
-Bring this session its unread bridge events and work through them. The dispatcher's wake message ends with the word
-`/inbox`; this file is what that word runs.
+Bring this session its unread bridge events and work through them. The dispatcher's wake message to a live session
+ends with the word `/inbox`, and a closed session is resumed with `/ai-most:inbox`; this file is what both run.
 
 1. Resolve the role: `AIMOST_ROLE` if set, else this session's name (its `/rename` title). Neither gives a role name —
    say so and stop; never guess a role.

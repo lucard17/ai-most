@@ -51,8 +51,8 @@ The *inbox cursor* is the whole proof, and no launch timeout applies to it (the 
 Its absence is an `adapter` wake failure of that role, named in the log, because enqueuing a transient unit whose process never starts reports success.
 After the hand-off the cursor verdict is the whole judge.
 
-**The streak.** The streak counts launch failures, and one cursor rule:
-- for a harness that reports *liveness*, a resume that started and never read its inbox leaves the streak alone (only a failed launch counts);
+**The streak.** The streak counts launch failures, and one new cursor rule:
+- for a harness that reports *liveness* today's rule holds: a resume that started and never read its inbox leaves the streak alone (only a failed launch counts);
 - for a harness that cannot report *liveness* the cursor is the only evidence, so a detached `adapter` wake whose cursor did not move within the check window counts toward the streak as an `adapter` failure of that role.
 
 **The bundled *adapters*.** The *bridge* SHALL bundle an *adapter* for every harness it ships support for, as the fallback that lets it work without any plugin.
@@ -64,8 +64,9 @@ It takes on nothing from the life of a session — no work home, no tab, no choi
 An *adapter* — bundled or third-party — earns its place only by the answers a `cmd` cannot give: *liveness*, resolution of the role's name, the *adapter*'s own hint.
 A launch surface a person chooses (a tab manager, a remote shell) is that person's *adapter*, discovered exactly like any other — the *bridge* ships no surface preferences.
 
-**The codex map.** The *adapter* resolves the role to the harness's own session only through what the *bridge* itself recorded, not through the harness's memory.
-The `codex` *adapter* keeps its own map of role to session under the *bridge*'s state directory, and a resume resolves through that map alone.
+**Resolving the role.** The *adapter* resolves the role to the harness's own session only through what the *bridge* itself recorded, not through the harness's memory.
+
+**The codex map.** The `codex` *adapter* keeps its own map of role to session under the *bridge*'s state directory, and a resume resolves through that map alone.
 The map has two writers: an *adapter* resume keeps the entry it resolved through, and a codex session joins the map when it first speaks to the *bridge* through its hook — the hook names the session and the role.
 A session that never spoke to the *bridge* has no entry in the map and is no session of that name for the *bridge*.
 

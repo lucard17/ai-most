@@ -3,7 +3,7 @@
 ### Requirement: The plugin ships `/inbox`
 The plugin SHALL ship the session command `/inbox` (Claude Code slash command, the plugin's `commands/`): it resolves the role the way the hooks resolve it (`AIMOST_ROLE`, else the session name), runs `aimost inbox unread <role> --ack`, and processes the events in the session.
 The dispatcher's wake message to a live session ends with the word `/inbox`, and a closed session is resumed with the command's full name `/ai-most:inbox`; both are guaranteed by the plugin itself, so a bare install answers its first wake instead of erroring on an unknown command.
-A turn started by either form counts as a wake-up of the inbox, not as the *[owner](../../../../../docs/glossary.md#owner)*'s words.
+A turn started by either form SHALL count as a wake-up of the inbox, not as the *[owner](../../../../../docs/glossary.md#owner)*'s words.
 
 #### Scenario: the first wake on a bare install
 - **WHEN** a session woken by the dispatcher types `/inbox` on a machine where only the plugin was installed
