@@ -41,6 +41,24 @@ def wake_list() -> Path:
     return Path(os.environ.get("AIMOST_WAKE_LIST") or config_dir() / "wake.list")
 
 
+def replace(src, dst) -> None:
+    """``os.replace``; on Windows retried for up to a second while a reader holds ``dst`` open (POSIX renames over an
+    open file; Windows refuses with access denied until the reader closes it)."""
+    if os.name != "nt":
+        os.replace(src, dst)
+        return
+    end, nap = time.monotonic() + 1.0, 0.001
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(nap)
+            nap = min(nap * 2, 0.05)
+
+
 def private_dir(p: Path) -> Path:
     """Create a directory readable only by this user (the trust boundary of inboxes and marks)."""
     for i in range(50):

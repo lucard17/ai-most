@@ -17,7 +17,7 @@ gate over the lines (``_legacy_line``); a file that passes neither is shape ``ne
 
 from __future__ import annotations
 
-from . import oslock
+from . import oslock, paths
 import os
 import re
 import tempfile
@@ -431,7 +431,7 @@ def write_atomic(path: PathLike, entries: Dict[str, Entry], version: int = SUPPO
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, mode)
-        os.replace(tmp, str(target))
+        paths.replace(tmp, str(target))
     except BaseException:
         try:
             os.unlink(tmp)
