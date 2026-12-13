@@ -109,7 +109,7 @@ class Locked:
 def _write_json(p: Path, data: object) -> None:
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False))
-    os.replace(tmp, p)
+    paths.replace(tmp, p)
 
 
 def _conn_token(via: str, role: str):

@@ -96,7 +96,7 @@ def write_secret(p: Path, value: str) -> None:
     try:
         with os.fdopen(fd, "w") as f:
             f.write(value)
-        os.replace(tmp, p)
+        paths.replace(tmp, p)
     except BaseException:
         os.unlink(tmp)
         raise
@@ -403,7 +403,7 @@ def _atomic_text(p: Path, text: str) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
         os.chmod(tmp, mode)
-        os.replace(tmp, p)
+        paths.replace(tmp, p)
     except BaseException:
         try:
             os.unlink(tmp)

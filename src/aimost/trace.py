@@ -275,8 +275,8 @@ def _rotate_held(d: Path, p: Path, cap: int) -> None:
     if size >= cap:
         one = d / "decisions.jsonl.1"
         if one.exists():
-            os.replace(one, d / "decisions.jsonl.2")
-        os.replace(p, one)
+            paths.replace(one, d / "decisions.jsonl.2")
+        paths.replace(p, one)
 
 
 def _rotate(d: Path, p: Path, cap: int) -> None:

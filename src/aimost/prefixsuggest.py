@@ -78,7 +78,7 @@ def _save(conn_name: str, m: dict) -> None:
     paths.private_dir(p.parent)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, p)
+    paths.replace(tmp, p)
 
 
 def _drop(conn_name: str) -> None:

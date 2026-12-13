@@ -75,7 +75,7 @@ def _jsave(p: Path, obj) -> None:
     paths.private_dir(p.parent)
     tmp = p.with_name("." + p.name + ".tmp")
     tmp.write_text(json.dumps(obj, ensure_ascii=False))
-    os.replace(tmp, p)
+    paths.replace(tmp, p)
 
 
 def _now_ms() -> int:

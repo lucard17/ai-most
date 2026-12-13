@@ -220,7 +220,7 @@ def remember_owner(conn: dict, uid: str) -> None:
         paths.private_dir(f.parent)
         tmp = f.with_name(f.name + ".tmp")
         tmp.write_text(json.dumps({"login": conn.get("OWNER", ""), "id": uid}), encoding="utf-8")
-        os.replace(tmp, f)
+        paths.replace(tmp, f)
     except OSError:
         pass        # a memory that cannot be kept only costs the next login change its by-id start
 

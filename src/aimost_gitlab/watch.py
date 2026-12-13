@@ -73,7 +73,7 @@ class State:
     def save(self) -> None:
         tmp = self.path.with_name("watch.json.tmp")
         tmp.write_text(json.dumps(self.d, ensure_ascii=False, indent=1))
-        os.replace(tmp, self.path)
+        paths.replace(tmp, self.path)
 
     def __exit__(self, *a) -> None:
         self.lock.close()

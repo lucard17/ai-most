@@ -72,7 +72,7 @@ def write_if_changed(p: Path, text: str) -> bool:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, p)
+    paths.replace(tmp, p)
     return True
 
 

@@ -91,5 +91,16 @@ class Windowless(IsolatedTest):
         self.assertEqual(out.read_text().strip(), "0")
 
 
+class Replace(unittest.TestCase):
+    def test_the_client_replaces_files_only_through_paths_replace(self):
+        # Windows refuses a rename over a file a reader holds open; paths.replace waits it out (POSIX: plain os.replace)
+        import re
+        src = Path(winexec.__file__).resolve().parent.parent
+        bad = [f"{f.relative_to(src)}:{n}" for pkg in ("aimost", "aimost_gitlab") for f in sorted((src / pkg).rglob("*.py"))
+               if f.name != "paths.py"
+               for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if re.search(r"\bos\.replace\(", line)]
+        self.assertEqual(bad, [])
+
+
 if __name__ == "__main__":
     unittest.main()

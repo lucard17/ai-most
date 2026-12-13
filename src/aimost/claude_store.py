@@ -101,7 +101,7 @@ def _save() -> None:
     try:
         paths.private_dir(f.parent)
         tmp.write_text(json.dumps({"root": _index["root"], "files": _index["files"]}, separators=(",", ":")))
-        os.replace(tmp, f)
+        paths.replace(tmp, f)
         _index["saved"] = time.time()
     except OSError:
         try:
@@ -258,7 +258,7 @@ def note_role(role: str, sid: str, transcript: Optional[str] = None, cwd: Option
         try:
             paths.private_dir(f.parent)
             tmp.write_text(json.dumps(m, separators=(",", ":")))
-            os.replace(tmp, f)
+            paths.replace(tmp, f)
         except OSError:
             try:
                 tmp.unlink()
@@ -399,7 +399,7 @@ def title(sid: str, transcript: Optional[str] = None) -> Optional[str]:
             try:
                 cache.parent.mkdir(exist_ok=True)
                 tmp.write_text(json.dumps({"name": name, "path": path, "off": off}))
-                os.replace(tmp, cache)
+                paths.replace(tmp, cache)
             except OSError:
                 try:
                     tmp.unlink()

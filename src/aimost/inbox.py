@@ -119,7 +119,7 @@ class Inbox:
     def _set_cursor(self, n: int) -> None:
         tmp = self._f(".cursor.tmp")
         tmp.write_text(f"{n}\n")
-        os.replace(tmp, self._f(".cursor"))
+        paths.replace(tmp, self._f(".cursor"))
 
     def _held_lines(self) -> List[int]:
         """Line numbers of held events the cursor passed while the hours were closed — they wait for the opening."""
@@ -134,7 +134,7 @@ class Inbox:
             return
         tmp = self._f(".held.tmp")
         tmp.write_text("".join(f"{i}\n" for i in lines))
-        os.replace(tmp, self._f(".held"))
+        paths.replace(tmp, self._f(".held"))
 
     def hours_open(self) -> bool:
         """Whether the role's schedule lets delivery run now (bot-hours spec). No connection, no HOURS key, a bad
@@ -551,7 +551,7 @@ def set_mode(role: str, value: str, if_unset: bool = False, directory: Optional[
         return
     tmp = d / f"{role}.mode.tmp"
     tmp.write_text(f"{value} {int(time.time())}\n")
-    os.replace(tmp, f)
+    paths.replace(tmp, f)
 
 
 # ── session name ───────────────────────────────────────────────────────────────────────────────────────────────────────

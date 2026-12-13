@@ -79,7 +79,7 @@ def remember_edge(conn: dict, uid: str) -> None:
         tmp = f.with_name(f.name + ".tmp")
         tmp.write_text(json.dumps({"login": (conn.get("EDGE_ACCOUNT") or "").strip().lstrip("@"), "id": uid}),
                        encoding="utf-8")
-        os.replace(tmp, f)
+        paths.replace(tmp, f)
     except OSError:
         pass
 

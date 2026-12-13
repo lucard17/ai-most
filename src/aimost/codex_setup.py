@@ -265,7 +265,7 @@ def _write(doc: dict) -> Optional[Path]:
     bak = _backup()
     tmp = f.with_name(f"{f.name}.aimost-{os.getpid()}.tmp")
     tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, f)
+    paths.replace(tmp, f)
     return bak
 
 
@@ -326,7 +326,7 @@ def _write_root(root: Path) -> None:
     f = code_root_file()
     tmp = f.with_name(f"code-root.{os.getpid()}.tmp")
     tmp.write_text(str(root) + "\n", encoding="utf-8")
-    os.replace(tmp, f)
+    paths.replace(tmp, f)
 
 
 def _version(root: Path) -> Optional[str]:

@@ -243,7 +243,7 @@ def _open_log(log: Path):
     log.parent.mkdir(parents=True, exist_ok=True)
     try:
         if log.stat().st_size > LOG_MAX:
-            os.replace(log, log.with_name(log.name + ".1"))
+            paths.replace(log, log.with_name(log.name + ".1"))
     except OSError:
         pass
     return open(log, "a", encoding="utf-8", buffering=1)

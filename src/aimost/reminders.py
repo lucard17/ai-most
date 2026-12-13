@@ -217,7 +217,7 @@ def _locked(role: str) -> Iterator[dict]:
             tmp = d / f"{role}.json.tmp"
             tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
             os.chmod(tmp, 0o600)
-            os.replace(tmp, d / f"{role}.json")
+            paths.replace(tmp, d / f"{role}.json")
         finally:
             oslock.flock(lk, oslock.LOCK_UN)
 

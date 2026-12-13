@@ -123,7 +123,7 @@ def session_cwd(role: str) -> Optional[str]:
         f = _cwd_cache_file()
         tmp = f.with_name(f"{f.name}.{os.getpid()}")
         tmp.write_text(json.dumps(d))
-        os.replace(tmp, f)
+        paths.replace(tmp, f)
     except OSError:
         pass
     return cwd

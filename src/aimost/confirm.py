@@ -174,7 +174,7 @@ def save(role: str, rec: dict) -> Path:
     tmp = d / f".{rec['id']}.tmp"
     tmp.write_text(json.dumps(rec, ensure_ascii=False))
     os.chmod(tmp, 0o600)
-    os.replace(tmp, p)
+    paths.replace(tmp, p)
     return p
 
 
@@ -357,7 +357,7 @@ def ledger_write(role: str, d: Dict[str, List[str]]) -> None:
     tmp = p.with_name("." + p.name + ".tmp")
     tmp.write_text(json.dumps(d, ensure_ascii=False))
     os.chmod(tmp, 0o600)
-    os.replace(tmp, p)
+    paths.replace(tmp, p)
 
 
 # ── checking a mark against the chat server ──────────────────────────────────────────────────────────────────────────
@@ -962,7 +962,7 @@ def _write_record(role: str, rec: dict) -> None:
     tmp = d / f".{rec['id']}.tmp"
     tmp.write_text(json.dumps(rec, ensure_ascii=False))
     os.chmod(tmp, 0o600)
-    os.replace(tmp, d / f"{rec['id']}.json")
+    paths.replace(tmp, d / f"{rec['id']}.json")
 
 
 def _age(f: Path, rec: Optional[dict] = None) -> float:

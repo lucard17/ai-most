@@ -204,7 +204,7 @@ def _write_json_mark(role: str, suffix: str, obj: dict) -> None:
         paths.private_dir(f.parent)
         tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(obj), encoding="utf-8")
-        os.replace(tmp, f)
+        paths.replace(tmp, f)
     except OSError:
         try:
             tmp.unlink()   # type: ignore[possibly-undefined]
