@@ -26,6 +26,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -203,7 +204,7 @@ def _write_json_mark(role: str, suffix: str, obj: dict) -> None:
         paths.private_dir(f.parent)
         tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(obj), encoding="utf-8")
-        os.replace(tmp, f)
+        paths.replace(tmp, f)
     except OSError:
         try:
             tmp.unlink()   # type: ignore[possibly-undefined]
@@ -986,10 +987,37 @@ def _extra_read() -> set:
     return {x.strip() for x in lines if x.strip() and not x.startswith("#")}
 
 
+def _user_temp() -> Optional[str]:
+    """The user's temp directory on Windows, None when it is not one: ``tempfile`` falls back to the current directory
+    (or to any writable one) when the temp variables point nowhere usable — that is no scratch."""
+    t = os.path.realpath(tempfile.gettempdir())
+    home = os.path.realpath(os.path.expanduser("~"))
+    if os.path.normcase(t) == os.path.normcase(os.path.realpath(os.getcwd())) or \
+            not os.path.normcase(t).startswith(os.path.normcase(home).rstrip(os.sep) + os.sep):
+        return None
+    return t
+
+
+def _from_git_bash(path: str) -> Optional[str]:
+    """On Windows the path a Git Bash command names, in Windows form: ``/tmp/…`` is the user's temp directory (Git for
+    Windows mounts it there), ``/c/…`` is ``C:\\…``. None for any other POSIX path — it is refused, never guessed."""
+    if os.name != "nt" or not path.startswith("/") or path.startswith("//"):
+        return path
+    m = re.fullmatch(r"/tmp(/.*)?", path)
+    if m:
+        t = _user_temp()
+        return t + (m.group(1) or "").replace("/", "\\") if t else None
+    m = re.fullmatch(r"/([A-Za-z])(/.*)?", path)
+    if m:
+        return m.group(1).upper() + ":\\" + (m.group(2) or "").lstrip("/").replace("/", "\\")
+    return None
+
+
 def writable_roots() -> List[str]:
-    """Scratch directories a peer turn may write to: AIMOST_PEER_TMP (default /tmp) and PEER_WRITABLE — AIMOST_PEER_WRITABLE
-    (``:``-separated) and ``<config>/peer-writable`` (one per line)."""
-    roots = [os.environ.get("AIMOST_PEER_TMP") or "/tmp"]
+    """Scratch directories a peer turn may write to: AIMOST_PEER_TMP (default /tmp; on Windows the user's temp directory)
+    and PEER_WRITABLE — AIMOST_PEER_WRITABLE (``os.pathsep``-separated) and ``<config>/peer-writable`` (one per line)."""
+    roots = [os.environ.get("AIMOST_PEER_TMP") or ("/tmp" if os.name != "nt" else _user_temp())]
+    roots = [r for r in roots if r]
     roots += [x for x in (os.environ.get("AIMOST_PEER_WRITABLE") or "").split(os.pathsep) if x]
     try:
         roots += [x.strip() for x in (paths.config_dir() / "peer-writable").read_text().splitlines()
@@ -1000,13 +1028,15 @@ def writable_roots() -> List[str]:
 
 
 def in_scratch(target: str, cwd: Optional[str]) -> bool:
-    t = os.path.expanduser(target)
+    t = _from_git_bash(os.path.expanduser(target))
+    if t is None:
+        return False
     if not os.path.isabs(t):
         if cwd is None:
             return False
         t = os.path.join(cwd, t)
-    p = os.path.realpath(t)
-    return any(p.startswith(r.rstrip("/") + "/") for r in writable_roots())
+    p = os.path.normcase(os.path.realpath(t))
+    return any(p.startswith(os.path.normcase(r).rstrip(os.sep) + os.sep) for r in writable_roots())
 
 
 WRAPPERS = ("timeout", "nice", "time", "command", "env")

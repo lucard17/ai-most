@@ -8,6 +8,7 @@ and set every later use in italics (``*edge*``), so that a term reads as a term 
 import os
 import re
 import unittest
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 GLOSSARY = os.path.join(ROOT, "docs", "glossary.md")
@@ -284,7 +285,7 @@ class FirstUse(unittest.TestCase):
                 open(full, "w").close()
             ROOT = tmp
             try:
-                found = sorted(os.path.relpath(p, tmp) for p in _change_prose_files())
+                found = sorted(Path(os.path.relpath(p, tmp)).as_posix() for p in _change_prose_files())
             finally:
                 ROOT = saved
         self.assertEqual(found, ["openspec/changes/c/proposal.md", "openspec/changes/c/specs/x/spec.md"])

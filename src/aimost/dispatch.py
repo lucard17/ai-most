@@ -665,9 +665,19 @@ def wake_prompt(name: str, n: int) -> str:
             f"answer in the thread of each event (`AIMOST_ROLE={name} aimost post --via <via> --thread <thread> …`).")
 
 
+def command_argv(text: str) -> List[str]:
+    """A command given in a setting: its words in shell quoting. On Windows a backslash there is a path separator, not an
+    escape, and the path of a program as it stands (with its spaces) is that program."""
+    if os.name != "nt":
+        return shlex.split(text)
+    if os.path.isfile(text):
+        return [text]
+    return [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "'\"" else w for w in shlex.split(text, posix=False)]
+
+
 def post_argv() -> List[str]:
     b = os.environ.get("AIMOST_POST_BIN")
-    return shlex.split(b) if b else [sys.executable, "-m", "aimost", "post"]
+    return command_argv(b) if b else [sys.executable, "-m", "aimost", "post"]
 
 
 def orphan(box: inbox.Inbox, n: int, why: str, hint: Optional[str] = None, reason: str = "nobody") -> None:
@@ -1243,7 +1253,7 @@ def _role_settings(name: str) -> str:
     if not os.environ.get("AIMOST_WAKE_SETTINGS"):
         return ""
     try:
-        r = subprocess.run(shlex.split(os.environ["AIMOST_WAKE_SETTINGS"]) + [name], capture_output=True,
+        r = subprocess.run(command_argv(os.environ["AIMOST_WAKE_SETTINGS"]) + [name], capture_output=True,
                            text=True, timeout=10)
         return r.stdout.strip() if r.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):

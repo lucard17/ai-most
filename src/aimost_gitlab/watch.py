@@ -17,7 +17,7 @@ State — ``AIMOST_GITLAB_DIR`` (``<state>/gitlab``)/``watch.json``, under flock
 
 from __future__ import annotations
 
-import fcntl
+from aimost import oslock
 import json
 import os
 import re
@@ -62,7 +62,7 @@ class State:
         d = paths.private_dir(state_dir())
         self.path = d / "watch.json"
         self.lock = open(str(self.path) + ".lock", "w")
-        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        oslock.flock(self.lock, oslock.LOCK_EX)
         try:
             self.d = json.loads(self.path.read_text())
         except (OSError, ValueError):
@@ -73,7 +73,7 @@ class State:
     def save(self) -> None:
         tmp = self.path.with_name("watch.json.tmp")
         tmp.write_text(json.dumps(self.d, ensure_ascii=False, indent=1))
-        os.replace(tmp, self.path)
+        paths.replace(tmp, self.path)
 
     def __exit__(self, *a) -> None:
         self.lock.close()

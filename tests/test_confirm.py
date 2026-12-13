@@ -149,8 +149,8 @@ class Records(ChatWorld, IsolatedTest):
 
     def test_record_private(self):
         self.rec("a1b2c3d4")
-        self.assertEqual(os.stat(confirm.record_path("deployer", "a1b2c3d4")).st_mode & 0o777, 0o600)
-        self.assertEqual(os.stat(paths.marks_dir() / "deployer").st_mode & 0o777, 0o700)
+        self.assertMode(os.stat(confirm.record_path("deployer", "a1b2c3d4")), 0o600)
+        self.assertMode(os.stat(paths.marks_dir() / "deployer"), 0o700)
 
 
 class SpendChecksTheServer(ChatWorld, IsolatedTest):

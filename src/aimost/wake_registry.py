@@ -17,7 +17,7 @@ gate over the lines (``_legacy_line``); a file that passes neither is shape ``ne
 
 from __future__ import annotations
 
-import fcntl
+from . import oslock, paths
 import os
 import re
 import tempfile
@@ -302,13 +302,27 @@ def _tables_to_entries(tables: List[Tuple[int, Dict[str, object]]], warnings: Op
     return entries, unknown
 
 
+def _read_text(path: Path) -> str:
+    """The file's text. On Windows a file a writer is replacing this very moment refuses to open (access denied) for
+    an instant: looked at again for up to a second."""
+    end, nap = time.monotonic() + 1.0, 0.001
+    while True:
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= end:
+                raise
+            time.sleep(nap)
+            nap = min(nap * 2, 0.05)
+
+
 # ── load ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def load(path: PathLike, defaults: Optional[Dict[str, str]] = None) -> Result:
     """The registry as entries. ``defaults`` (``adapter``, ``relaunch``) is what an entry that sets none reads as — the
     dispatcher passes the installation's; a writer passes nothing, so a default never becomes an entry's own value."""
     p = str(path)
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = _read_text(Path(path))
     except FileNotFoundError:
         return Result("absent")
     except (OSError, UnicodeDecodeError) as e:
@@ -431,7 +445,7 @@ def write_atomic(path: PathLike, entries: Dict[str, Entry], version: int = SUPPO
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, mode)
-        os.replace(tmp, str(target))
+        paths.replace(tmp, str(target))
     except BaseException:
         try:
             os.unlink(tmp)
@@ -457,10 +471,13 @@ def lock(path: PathLike) -> Iterator[None]:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(target) + ".lock", os.O_CREAT | os.O_RDWR, 0o644)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        oslock.flock(fd, oslock.LOCK_EX)
+        try:
+            yield
+        finally:
+            oslock.flock(fd, oslock.LOCK_UN)   # Windows may release a closed handle's lock only later: drop it now
     finally:
-        os.close(fd)   # closing drops the flock
+        os.close(fd)
 
 
 def update(path: PathLike, fn: Callable[[Dict[str, Entry]], Optional[Dict[str, Entry]]]) -> Dict[str, Entry]:

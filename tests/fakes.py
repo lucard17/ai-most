@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
@@ -18,6 +19,18 @@ EXTRA_ENV = ("AIMOST_CLAUDE_BIN", "AIMOST_WAKE_MIN_S", "AIMOST_WAKE_VERIFY_S", "
              "AIMOST_WAKE_ALERT_N", "AIMOST_WAKE_ALERT_COOLDOWN_S", "AIMOST_ADAPTERS_DIR", "AIMOST_CODEX_BIN",
              "AIMOST_WAKE_COURIER", "AIMOST_WAKE_TIMEOUT_S", "AIMOST_WAKE_MODEL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
              "CLAUDE_CODE_AGENT", "CLAUDE_CODE_SESSION_ATTENDED", "AIMOST_LIVE_TTL_S", "AIMOST_WAKE_SETTLE_S", "AIMOST_LAUNCH_ENV", "AIMOST_LAUNCH_ENV_DROP", "AIMOST_LAUNCH_ENV_KEEP", "AIMOST_WAKE_MEM")
+
+# the fake ``claude`` of ``SessionTest.fake_claude`` for Windows (the POSIX one is a sh script)
+FAKE_CLAUDE_PY = """import os, sys
+d = os.path.dirname(os.path.abspath(__file__))
+a = sys.argv[1:]
+if a[:1] == ["agents"]:
+    sys.stdout.write(open(os.path.join(d, "agents.json")).read())
+else:
+    if "--bg" in " ".join(a):
+        open(os.path.join(d, "bgenv"), "w").write("".join(f"{k}={v}\\n" for k, v in os.environ.items()))
+    open(os.path.join(d, "calls"), "a").write(" ".join(a) + " @" + os.getcwd() + "\\n")
+"""
 
 
 def iso(offset_s: float = 0) -> str:
@@ -74,8 +87,11 @@ class SessionTest(IsolatedTest):
         d = self.tmp / "claude"
         d.mkdir(exist_ok=True)
         exe = d / "claude"
-        exe.write_text('#!/bin/sh\nd=$(dirname "$0")\nif [ "$1" = agents ]; then cat "$d/agents.json"; '
-                       'else case "$*" in *--bg*) env > "$d/bgenv";; esac; echo "$* @$PWD" >> "$d/calls"; fi\n')
+        if os.name != "nt":
+            exe.write_text('#!/bin/sh\nd=$(dirname "$0")\nif [ "$1" = agents ]; then cat "$d/agents.json"; '
+                           'else case "$*" in *--bg*) env > "$d/bgenv";; esac; echo "$* @$PWD" >> "$d/calls"; fi\n')
+        else:   # the same in Python: a sh would see Git Bash's paths and environment, not the ones the bridge passed
+            exe.write_text(f"#!{sys.executable}\n" + FAKE_CLAUDE_PY)
         exe.chmod(0o755)
         self.set_agents(list(agents))
         os.environ["AIMOST_CLAUDE_BIN"] = str(exe)

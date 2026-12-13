@@ -3,10 +3,14 @@
 # the package is in ../src next to this script. A pip-installed `aimost` on PATH works the same.
 # Inside the Claude Code plugin cache (…/plugins/cache/<market>/<plugin>/<version>/bin) a session's PATH may still point at
 # an older version after a plugin update: run the newest version installed next to this one (never an older one).
+# Git Bash on Windows: `python3` there is the Microsoft Store's stub as often as not; the python.org install is `python`
+py=${AIMOST_PYTHON:-python3}
+# and a pipe there carries the code page (cp1251) unless Python is told UTF-8 — Claude Code reads UTF-8
+case "${OSTYPE:-}" in msys*|mingw*) py=${AIMOST_PYTHON:-python}; PYTHONUTF8=1; export PYTHONUTF8 ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 case "$root" in
   */plugins/cache/*)
     newest=$(for d in "$(dirname "$root")"/*/src/aimost; do [ -d "$d" ] && echo "${d%/src/aimost}"; done | sort -V 2>/dev/null | tail -1)
     [ -n "$newest" ] && root=$newest ;;
 esac
-PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec "${AIMOST_PYTHON:-python3}" -m aimost "$@"
+PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m aimost "$@"

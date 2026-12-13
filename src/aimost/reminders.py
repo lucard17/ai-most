@@ -23,7 +23,7 @@ Settings:
 
 from __future__ import annotations
 
-import fcntl
+from . import oslock
 import json
 import os
 import re
@@ -158,9 +158,13 @@ def parse(when: str, now: Optional[float] = None) -> Tuple[float, Optional[str]]
         return (t if t > now else (d + timedelta(days=1)).timestamp()), None
     if re.fullmatch(r"\d{4}-\d\d-\d\d \d{1,2}:\d\d", w):
         try:
-            t = datetime.strptime(w, "%Y-%m-%d %H:%M").timestamp()
+            d = datetime.strptime(w, "%Y-%m-%d %H:%M")
         except ValueError:
             raise RemindError(f"cannot read the time {when!r}: use {FORMS}")
+        try:
+            t = d.timestamp()
+        except (OSError, OverflowError):   # Windows converts a local time only between 1970 and 3000
+            t = float("inf") if d > datetime.fromtimestamp(now) else 0.0
         if t <= now:
             raise RemindError(f"{w} is in the past")
         return _near(t, now), None
@@ -206,16 +210,16 @@ def _locked(role: str) -> Iterator[dict]:
     """The role's store under its lock; saved (atomically) when the block ends without an error."""
     d = store_dir()
     with open(d / f"{role}.lock", "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+        oslock.flock(lk, oslock.LOCK_EX)
         try:
             st = _read(d / f"{role}.json")
             yield st
             tmp = d / f"{role}.json.tmp"
             tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
             os.chmod(tmp, 0o600)
-            os.replace(tmp, d / f"{role}.json")
+            paths.replace(tmp, d / f"{role}.json")
         finally:
-            fcntl.flock(lk, fcntl.LOCK_UN)
+            oslock.flock(lk, oslock.LOCK_UN)
 
 
 def _read(f: Path) -> dict:

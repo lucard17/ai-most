@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import helpers  # noqa: F401  (sys.path)
+
 from aimost import commands, edge
 from aimost_telegram import mentions
 from aimost_telegram.transport import TelegramError

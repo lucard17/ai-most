@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+import unittest
 from datetime import datetime
 from unittest import mock
 
@@ -173,6 +174,7 @@ class Hardening(IsolatedTest):
         self.assertEqual(len(reminders.fire_due()), 1, "and fires once the inbox takes it")
 
 
+@unittest.skipIf(not hasattr(time, "tzset"), "the zone is switched with time.tzset, which Windows does not have")
 class Dst(IsolatedTest):
     def setUp(self):
         super().setUp()

@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from helpers import IsolatedTest
@@ -93,7 +94,9 @@ class Wrapper(IsolatedTest):
         super().setUp()
         self.rec = self.tmp / "py-called"
         fake = self.tmp / "fakepy"
-        fake.write_text(f'#!/bin/sh\necho "$PYTHONPATH|$*" > {self.rec}\n')
+        # what the started Python itself sees (on Windows Git Bash hands a native program Windows paths)
+        code = "import os, sys; open(sys.argv[1], 'w').write(os.environ.get('PYTHONPATH', '') + '|' + ' '.join(sys.argv[2:]))"
+        fake.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" -c "{code}" "{self.rec.as_posix()}" "$@"\n')
         fake.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AIMOST_", "XDG_"))}
         self.env.update(HOME=str(self.tmp / "home"), AIMOST_PYTHON=str(fake))
@@ -118,7 +121,7 @@ class Wrapper(IsolatedTest):
         self.run_hook("inbox")
         pp, args = self.rec.read_text().strip().split("|")
         self.assertEqual(args, "-m aimost hook inbox")
-        self.assertEqual(pp.split(":")[0], str(ROOT / "src"))
+        self.assertEqual(os.path.normpath(pp.split(os.pathsep)[0]), str(ROOT / "src"))
         self.rec.unlink()
         self.run_hook("gitlab")
         self.assertEqual(self.rec.read_text().strip().split("|")[1], "-m aimost gitlab hook")

@@ -21,6 +21,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from . import paths
+
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 WEEK = 7 * 86400
 
@@ -200,7 +202,7 @@ def set_exception(state_dir: Path, role: str, until_ms: int, by: str) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps({"until": int(until_ms), "by": by}))
-    os.replace(tmp, p)
+    paths.replace(tmp, p)
     p.chmod(0o600)
 
 

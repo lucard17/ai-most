@@ -265,7 +265,7 @@ def _write(doc: dict) -> Optional[Path]:
     bak = _backup()
     tmp = f.with_name(f"{f.name}.aimost-{os.getpid()}.tmp")
     tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, f)
+    paths.replace(tmp, f)
     return bak
 
 
@@ -326,7 +326,7 @@ def _write_root(root: Path) -> None:
     f = code_root_file()
     tmp = f.with_name(f"code-root.{os.getpid()}.tmp")
     tmp.write_text(str(root) + "\n", encoding="utf-8")
-    os.replace(tmp, f)
+    paths.replace(tmp, f)
 
 
 def _version(root: Path) -> Optional[str]:
@@ -373,7 +373,21 @@ def login_shell_finds_aimost() -> bool:
 def _login_line(root: Path) -> str:
     return ("`aimost` does not resolve in a login shell (`bash -lc 'command -v aimost'` prints nothing), and Codex runs a "
             "session's commands through one, so its `aimost post` fails — link it into a directory of the login PATH: "
-            f"`ln -s {root / 'bin' / 'aimost'} ~/.local/bin/aimost`")
+            f"{_link_hint(root)}")
+
+
+def _link_hint(root: Path) -> str:
+    """How to put ``aimost`` on the login PATH. On Windows the login shell is Git Bash: its ``ln -s`` copies the file
+    (the copy then misses its plugin next to it), and its own profile puts ``~/bin``, not ``~/.local/bin``, on the PATH
+    — so a two-line wrapper goes there."""
+    if os.name == "nt":
+        p = root.as_posix()
+        if len(p) > 1 and p[1] == ":":
+            p = "/" + p[0].lower() + p[2:]
+        p = p.replace("'", "'\\''")
+        return (f"`mkdir -p ~/bin && printf '#!/bin/sh\\nexec \"%s\" \"$@\"\\n' '{p}/bin/aimost' > ~/bin/aimost`, "
+                "then open a new Git Bash")
+    return f"`ln -s {root / 'bin' / 'aimost'} ~/.local/bin/aimost`"
 
 
 def install(out: Out = print, root: Optional[Path] = None) -> int:

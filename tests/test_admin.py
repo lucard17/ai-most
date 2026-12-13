@@ -1755,9 +1755,10 @@ class Requester(ChatWorld, IsolatedTest):
         self.assertEqual(cli_bot.main(["add", "dev", "--admit", "--via", "c"]), 3, "no token yet")
         tok.parent.mkdir(parents=True)
         tok.write_text("t")
-        os.chmod(tok, 0o644)
-        self.assertEqual(cli_bot.main(["add", "dev", "--admit", "--via", "c"]), 3, "readable by others")
-        self.assertNotIn("SESSIONS", (cfg / "c.env").read_text(), "not admitted")
+        if os.name != "nt":   # file modes are POSIX
+            os.chmod(tok, 0o644)
+            self.assertEqual(cli_bot.main(["add", "dev", "--admit", "--via", "c"]), 3, "readable by others")
+            self.assertNotIn("SESSIONS", (cfg / "c.env").read_text(), "not admitted")
         self.assertEqual(cli_bot.main(["rm", "dev", "--forget", "--via", "c"]), 0)
         self.assertFalse(tok.exists(), "--forget takes the token file")
         self.assertEqual(cli_bot.main(["rm", "dev", "--forget", "--via", "c"]), 0, "safe twice")
@@ -1780,7 +1781,7 @@ class Requester(ChatWorld, IsolatedTest):
         tok = next(t for t in self.chat.tokens.values() if t["user_id"] == bot["user_id"])
         tokf = self.tmp / "config" / "bots" / "t" / "janitor"
         self.assertEqual(tokf.read_text(), tok["value"], "the token went straight into the file")
-        self.assertEqual(oct(tokf.stat().st_mode)[-3:], "600")
+        self.assertMode(tokf.stat(), 0o600)
         self.assertNotIn(tok["value"], said, "the value is never printed")
         self.assertIn("janitor", (self.tmp / "config" / "connections" / "t.env").read_text(), "admitted into SESSIONS")
         claims = [c for c in self.commands_seen if "claim" in c["command"]]
@@ -1924,7 +1925,7 @@ class Claim(World):
         card, f, tok = self.hold_a_bot("ann-held")
         self.assertTrue(tok["is_active"], "issued, not revoked")
         self.assertEqual(json.loads(f.read_text())["token"], tok["value"])
-        self.assertEqual(oct(os.stat(f).st_mode)[-3:], "600", "the hold is a secret file")
+        self.assertMode(os.stat(f), 0o600, "the hold is a secret file")
         blob = "\n".join(p["message"] for p in self.c.posts.values()) + \
             "\n".join(json.dumps(j) for j in self.journal())
         self.assertNotIn(tok["value"], blob, "the value is in no post and no journal line")
@@ -2318,7 +2319,7 @@ class UserInvite(World):
         # held in the edge's state for one claim, 0600
         held = self.hold_file(pid)
         self.assertTrue(held.exists())
-        self.assertEqual(oct(held.stat().st_mode)[-3:], "600")
+        self.assertMode(held.stat(), 0o600)
         out = self.adm.invite_claim(self.ann, pid)
         self.assertIn(pw, out, "the first claim answers once")
         self.assertFalse(held.exists(), "nothing is left after the claim")

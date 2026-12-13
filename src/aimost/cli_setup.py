@@ -331,6 +331,9 @@ def main(argv: List[str]) -> int:
             install.install_systemd(start=install.has_bots())
         elif manager == "launchd":
             install.install_launchd()
+        elif manager == "schtasks":
+            from . import winservice
+            winservice.install(start=install.has_bots())
         else:
             print("! no services installed: run `aimost link serve` and `aimost dispatch serve` yourself")
     if "--fix" in argv:
@@ -342,6 +345,9 @@ def main(argv: List[str]) -> int:
         bad |= install.units_check()
         from . import bgdaemon
         bad |= bgdaemon.check()
+    elif manager == "schtasks":
+        from . import winservice
+        bad |= winservice.check()
     check_mode_files()
     print("first run:")
     bad |= firstrun.check()

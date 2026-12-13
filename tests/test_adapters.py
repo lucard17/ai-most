@@ -187,7 +187,7 @@ class FakeCodex(AdapterTest):
         self.work = self.tmp / "proj"
         self.work.mkdir()
         exe = self.tmp / "codex-bin"
-        exe.write_text("#!/bin/sh\necho \"$*\" >> %s/codex-calls\n" % self.tmp)
+        exe.write_text("#!/bin/sh\necho \"$*\" >> %s/codex-calls\n" % self.tmp.as_posix())
         exe.chmod(0o755)
         os.environ["AIMOST_CODEX_BIN"] = str(exe)
         self.exe = str(exe)
@@ -833,13 +833,14 @@ class CodexFacts(SessionTest):
 
     def test_the_patch_reader_on_the_recorded_sample(self):
         read = codex_adapter.WRITE_TOOLS["apply_patch"]
-        self.assertEqual(read(self.RECORDED, "/w"), ["/w/note.txt"])
+        self.assertEqual(read(self.RECORDED, "/w"), [os.path.join("/w", "note.txt")])
 
     def test_the_patch_reader_names_every_path(self):
         read = codex_adapter.WRITE_TOOLS["apply_patch"]
         text = ("*** Begin Patch\n*** Update File: src/a.py\n*** Move to: src/b.py\n@@\n-x\n+y\n"
                 "*** Delete File: /abs/c.py\n*** Add File: d/e.md\n+z\n*** End Patch")
-        self.assertEqual(read({"command": text}, "/w"), ["/w/src/a.py", "/w/src/b.py", "/abs/c.py", "/w/d/e.md"])
+        self.assertEqual(read({"command": text}, "/w"), [os.path.join("/w", "src/a.py"), os.path.join("/w", "src/b.py"),
+                                                          "/abs/c.py", os.path.join("/w", "d/e.md")])
         self.assertEqual(read({"command": text}, None), ["src/a.py", "src/b.py", "/abs/c.py", "d/e.md"],
                          "no cwd: the relative paths stay relative (the guard refuses them)")
 

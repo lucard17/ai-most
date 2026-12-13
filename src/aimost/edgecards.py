@@ -35,7 +35,7 @@ import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
-from . import attest, confirm, confirm_spec, names, questions
+from . import attest, confirm, confirm_spec, names, paths, questions
 from .names import P
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -146,7 +146,7 @@ def _save(edge: "Edge", d: dict) -> None:
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(f"{f}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(d), encoding="utf-8")
-    os.replace(tmp, f)
+    paths.replace(tmp, f)
 
 
 def _spec_hash(spec) -> str:

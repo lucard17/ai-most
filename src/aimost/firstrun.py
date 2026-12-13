@@ -89,8 +89,12 @@ def _toml_reader_line(out) -> int:
     """The registry is TOML: can the running dispatcher read that? Compared by ``install.unit_version`` of the dispatch
     unit against the fixed floor; where the version is unknown (no unit, launchd, a hand-run dispatcher) say so."""
     where = paths.wake_list()
-    v = install.unit_version(install.unit_dir() / "aimost-dispatch.service") \
-        if install.service_manager() == "systemd" else None
+    manager = install.service_manager()
+    if manager == "schtasks":
+        from . import winservice
+        v = winservice.task_version("aimost-dispatch")
+    else:
+        v = install.unit_version(install.unit_dir() / "aimost-dispatch.service") if manager == "systemd" else None
     if v is None:
         out(f"  ! {where} is written as TOML; cannot tell whether the running dispatcher reads it (its version is "
             f"unknown: no unit file, launchd or a hand-run dispatcher) - it must be {TOML_REGISTRY_FIRST_RELEASE} or newer")
@@ -265,6 +269,12 @@ def fix(out=print) -> int:
         changed = install.install_systemd(start=install.has_bots(), out=out, vals=vals)
         for u in changed:
             out(f"  ✓ {u} rewritten to the plugin code line")
+    elif install.service_manager() == "schtasks" and plugin is not None:
+        from . import winservice
+        vals = install.values()
+        vals["PYTHONPATH"] = str(plugin / "src")
+        for t in winservice.install(start=install.has_bots(), out=out, vals=vals):
+            out(f"  ✓ task {t} rewritten to the plugin code line")
     want = set(machine_roles())
     reg = wake_registry.load(paths.wake_list())
     listed = set(reg.entries) | set(reg.unknown_field_entries)

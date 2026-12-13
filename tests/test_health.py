@@ -252,9 +252,10 @@ class Poll(unittest.TestCase):
         rows = probe.poll({"a": target(self.fake.url, "/a"), "b": target(self.fake.url, "/b"),
                            "c": target(dead_url(), "/c"), "cache": None})
         self.assertLess(time.monotonic() - t0, 1.5)
+        # Windows answers a refused connect only after its SYN retries (about 2 s), past the probe's deadline
+        refused = "deadline" if os.name == "nt" else "connection error"
         self.assertEqual({k: (r.status, r.reason) for k, r in rows.items()},
-                         {"a": ("ok", ""), "b": ("fail", "HTTP 500"), "c": ("fail", "connection error"),
-                          "cache": ("noprobe", "")})
+                         {"a": ("ok", ""), "b": ("fail", "HTTP 500"), "c": ("fail", refused), "cache": ("noprobe", "")})
 
     def test_unreachable_contour_is_one_finding_not_every_service_down(self):
         rows = probe.poll({"a": target(dead_url()), "b": target(dead_url()), "cache": None})

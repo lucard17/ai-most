@@ -40,9 +40,19 @@ class DispatchTest(SessionTest):
         self.box = inbox.Inbox("steward")
         self.box.put("one", sender="owner1")
         post = self.tmp / "post"
-        post.write_text(f'#!/bin/sh\necho "$AIMOST_ROLE $*" >> {self.tmp}/posted\n')
+        post.write_text(f'#!/bin/sh\necho "$AIMOST_ROLE $*" >> {self.tmp.as_posix()}/posted\n')
         post.chmod(0o755)
         os.environ["AIMOST_POST_BIN"] = str(post)
+
+    def tearDown(self):
+        # a detached launch still running holds dispatch.log open, and Windows cannot remove an open file
+        for c in list(dispatch._children):
+            try:
+                c.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                c.kill()
+                c.wait()
+        super().tearDown()
 
     def wake_list(self, *lines):
         paths.wake_list().write_text("".join(x + "\n" for x in lines))
@@ -70,6 +80,8 @@ class DispatchTest(SessionTest):
 
 
 SEP = "\x1f"
+# an own command that creates the file it is given, on every OS
+TOUCH = [sys.executable, "-c", "import sys; open(sys.argv[1], 'a').close()"]
 
 HARNESS = r"""#!%(py)s
 # a fake ``claude``: ``agents --json`` and ``--version`` from files; a ``-p`` launch at the courier's settings plays the
@@ -285,7 +297,7 @@ class Courier(DispatchTest):
 
     def test_the_courier_launch_carries_no_credential_and_no_role_settings(self):
         settings = self.tmp / "settings"
-        settings.write_text('#!/bin/sh\necho "$2" >> %s/resolver\necho \'{"env":{"X":"1"}}\'\n' % self.tmp)
+        settings.write_text('#!/bin/sh\necho "$2" >> %s/resolver\necho \'{"env":{"X":"1"}}\'\n' % self.tmp.as_posix())
         settings.chmod(0o755)
         self.once(ANTHROPIC_API_KEY="real-key", CLAUDE_CODE_OAUTH_TOKEN="real-oauth",
                   AIMOST_WAKE_ARGS="--settings /home/go/go.json", AIMOST_WAKE_SETTINGS=f"{settings} settings")
@@ -701,7 +713,7 @@ class Policy(DispatchTest):
 
     def codex_bin(self):
         exe = self.tmp / "codex-bin"
-        exe.write_text('#!/bin/sh\necho "$AIMOST_ROLE $* @$PWD" >> %s/codex-calls\n' % self.tmp)
+        exe.write_text('#!/bin/sh\necho "$AIMOST_ROLE $* @$PWD" >> %s/codex-calls\n' % self.tmp.as_posix())
         exe.chmod(0o755)
         os.environ["AIMOST_CODEX_BIN"] = str(exe)
         self.addCleanup(os.environ.pop, "AIMOST_CODEX_BIN", None)
@@ -713,7 +725,7 @@ class Policy(DispatchTest):
         self.codex_bin()
         if session:
             codex_adapter.note_session(role, session)
-        return f'name = "{role}"\nadapter = "codex"\nargs = ["-C", "{self.work}"]\n{extra}'
+        return f'name = "{role}"\nadapter = "codex"\nargs = ["-C", {json.dumps(str(self.work))}]\n{extra}'
 
     def codex_calls(self):
         for _ in range(100):   # a detached launch is not awaited
@@ -901,7 +913,7 @@ class Policy(DispatchTest):
         self.claude_silent()
         out = self.tmp / "cmd.out"
         self.registry('name = "steward"\nrelaunch = "on"',
-                      f'name = "boxer"\ncmd = ["touch", "{out}"]',
+                      f'name = "boxer"\ncmd = {json.dumps(TOUCH + [str(out)])}',
                       self.codex_entry("coder"))
         inbox.Inbox("boxer").put("x")
         inbox.Inbox("coder").put("x")
@@ -1105,7 +1117,7 @@ class Policy(DispatchTest):
         d = self.tmp / "ad"
         d.mkdir()
         (d / "lv.py").write_text("def live(name):\n    return 'none'\n"
-                                 "def wake(name, **kw):\n    return ['sleep', '60'], '/'\n")
+                                 "def wake(name, **kw):\n    return %r, '/'\n" % [sys.executable, "-c", "import time; time.sleep(60)"])
         os.environ["AIMOST_ADAPTERS_DIR"] = str(d)
         self.addCleanup(os.environ.pop, "AIMOST_ADAPTERS_DIR", None)
         self.registry('name = "steward"\nadapter = "lv"\nrelaunch = "on"')
@@ -1273,7 +1285,7 @@ class CodexWake(DispatchTest):
         self.codex_entry("steward")
         exe = self.tmp / "codex-bin"
         exe.write_text('#!/bin/sh\necho "$AIMOST_ROLE $* @$PWD" >> %s/codex-calls\necho "%s" >&2\nexit 1\n'
-                       % (self.tmp, message))
+                       % (self.tmp.as_posix(), message))
         exe.chmod(0o755)
 
     def test_an_active_writer_is_a_live_session(self):
@@ -1463,7 +1475,7 @@ class NudgeContract(DispatchTest):
 class OwnCommand(DispatchTest):
     def test_cmd_line_wakes_with_env_even_live(self):
         out = self.tmp / "cmd.out"
-        self.wake_list(f'steward cmd echo "$AIMOST_WAKE_ROLE $AIMOST_WAKE_COUNT $AIMOST_WAKE_PROMPT" > {out}')
+        self.wake_list(f'steward cmd echo "$AIMOST_WAKE_ROLE $AIMOST_WAKE_COUNT $AIMOST_WAKE_PROMPT" > {out.as_posix()}')
         self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "busy"}])
         self.once()
         self.assertTrue(out.read_text().startswith("steward 1 aimost dispatch → steward: 1 new in the inbox"))
@@ -1479,7 +1491,7 @@ class OwnCommand(DispatchTest):
     def test_without_claude_only_cmd(self):
         os.environ["AIMOST_CLAUDE_BIN"] = str(self.tmp / "no-such-claude")
         out = self.tmp / "cmd.out"
-        self.wake_list(f"steward cmd touch {out}")
+        self.wake_list(f"steward cmd touch {out.as_posix()}")
         self.once()
         self.assertTrue(out.exists())
 
@@ -1861,7 +1873,7 @@ class Trace(DispatchTest):
 
     def test_wake_sent_by_own_command_and_resume(self):
         out = self.tmp / "cmd.out"
-        self.registry(f'name = "boxer"\ncmd = ["touch", "{out}"]', 'name = "steward"\nrelaunch = "on"')
+        self.registry(f'name = "boxer"\ncmd = {json.dumps(TOUCH + [str(out)])}', 'name = "steward"\nrelaunch = "on"')
         inbox.Inbox("boxer").put("x")
         self.once()
         self.assertEqual(sorted((r["role"], r["data"]["kind"], r["data"]["result"]) for r in self.recs("wake-sent")),
@@ -2061,7 +2073,8 @@ class LaunchEnv(DispatchTest):
                               AIMOST_LAUNCH_ENV="listed", AIMOST_LAUNCH_ENV_KEEP="NODE_EXTRA_CA_CERTS, ANTHROPIC_BASE_URL")
         self.assertEqual(env["NODE_EXTRA_CA_CERTS"], "/ca.pem")
         self.assertEqual(env["SSH_AUTH_SOCK"], "/run/agent.sock")
-        self.assertEqual(env["https_proxy"], "http://p:1", "a proxy variable in either case")
+        proxy = "HTTPS_PROXY" if os.name == "nt" else "https_proxy"   # Windows keeps one case of a variable's name
+        self.assertEqual(env[proxy], "http://p:1", "a proxy variable in either case")
         self.assertEqual(env["AIMOST_ROLE"], "steward")
         self.assertNotIn("UNIT_ONLY_VAR", env)
         self.assertNotIn("ANTHROPIC_BASE_URL", env, "a provider variable is never passed, even when kept")
@@ -2087,7 +2100,7 @@ class LaunchEnv(DispatchTest):
 
     def test_an_own_command_keeps_the_dispatcher_environment(self):
         out = self.tmp / "cmd.env"
-        self.registry(f'name = "steward"\ncmd = ["sh", "-c", "env > {out}"]')
+        self.registry(f'name = "steward"\ncmd = ["sh", "-c", "env > {out.as_posix()}"]')
         with mock.patch.dict(os.environ, {"UNIT_ONLY_VAR": "kept", "AIMOST_LAUNCH_ENV": "listed"}):
             self.once()
         text = out.read_text()
@@ -2511,6 +2524,16 @@ class SessionMap(DispatchTest):
             self.assertIn(f"-n {r} --resume {sid} ", self.calls())
         self.assertEqual(set(asked), set(roles), "every role without an entry is looked up among all transcripts")
         self.assertEqual(max(asked.values()), 1, f"lookups among all transcripts per role: {dict(asked)}")
+
+
+class CommandArgv(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "POSIX quoting")
+    def test_a_setting_is_split_in_shell_words_on_posix_even_when_it_names_a_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "my post"
+            p.write_text("")
+            self.assertEqual(dispatch.command_argv(str(p)), [str(Path(t) / "my"), "post"])
 
 
 if __name__ == "__main__":

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import fcntl
 import json
 import os
 import stat
@@ -15,6 +14,7 @@ from itenv import IT, requires_mattermost
 
 from aimost import botadmin, cli_bot, dispatch, linkctx, services
 from aimost import mattermost as mm
+from aimost import oslock as fcntl
 
 
 class Names(IsolatedTest):
@@ -106,8 +106,8 @@ class Real(IsolatedTest):
         tp = self.tmp / "config" / "bots" / "it" / "scout"
         tok = tp.read_text()
         self.assertNotIn(tok, r.stdout + r.stderr)
-        self.assertEqual(stat.S_IMODE(tp.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(tp.parent.stat().st_mode), 0o700)
+        self.assertMode(tp.stat(), 0o600)
+        self.assertMode(tp.parent.stat(), 0o700)
         self.assertIn("SESSIONS=x,scout", self.env_file.read_text())
         u = self.owner("GET", f"/users/username/{name}")
         self.assertEqual(self.owner("GET", f"/bots/{u['id']}")["description"], "finds things")
@@ -189,7 +189,7 @@ class Real(IsolatedTest):
         self.assertEqual(e.exception.code, 404)
         self.assertFalse((bots / "scout").exists(), "the token file moved with the role")
         self.assertEqual((bots / "finder").read_text().strip(), tok)
-        self.assertEqual(stat.S_IMODE((bots / "finder").stat().st_mode), 0o600)
+        self.assertMode((bots / "finder").stat(), 0o600)
         sessions = self.env_file.read_text().split("SESSIONS=")[1].split("\n")[0].split(",")
         self.assertIn("finder", sessions)
         self.assertNotIn("scout", sessions)
@@ -1078,7 +1078,7 @@ class RenameLocal(RenameBase):
                          {"probe:ai-delegate": ["x", "t"], "probe:review": ["y", "u"]})
         self.assertEqual(json.loads(self.at("activity/waiting.json").read_text()),
                          {"sess-1": {"since": 1}, "probe:review": {"since": 2}})
-        self.assertEqual(stat.S_IMODE(botadmin.token_path(self.conn, "ai-delegate").stat().st_mode), 0o600)
+        self.assertMode(botadmin.token_path(self.conn, "ai-delegate").stat(), 0o600)
         self.assertIn("inbox log: moved", out)
         self.assertIn("activity: moved", out)
 
@@ -1170,14 +1170,13 @@ class RenameLocal(RenameBase):
         self.assertEqual(botadmin.token_path(self.conn, "review").read_text(), "tok-review")
 
     def test_inbox_moved_under_the_old_lock(self):
-        import fcntl
         held = []
         real = fcntl.flock
 
         def spy(fd, op):
             held.append((getattr(fd, "name", fd), op))
             return real(fd, op)
-        with mock.patch.object(botadmin.fcntl, "flock", spy):
+        with mock.patch.object(botadmin.oslock, "flock", spy):
             self.rename(apply=True)
         self.assertTrue(any(str(n).endswith("ext-ai.lock") and op == fcntl.LOCK_EX for n, op in held), held)
 
@@ -1516,9 +1515,11 @@ class RenameAll(RenameBase):
         self.assertTrue(botadmin._batch_path("ep").with_suffix(".lock").exists(),
                         "the file stays after the release: an unlink would let a waiter lock a dead inode")
         fd = os.open(botadmin._batch_path("ep").with_suffix(".lock"), os.O_RDWR)
-        self.addCleanup(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)          # and released: the flock went with the descriptor
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        try:                                                    # closed here: Windows cannot remove an open file
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)      # and released: the flock went with the descriptor
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
         self.all(apply=True)
         self.assertEqual(self.chat.login_of("b-r"), "pn-review")
 

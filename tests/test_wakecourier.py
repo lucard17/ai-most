@@ -385,6 +385,14 @@ class Server(Wire):
             self.assertIn(b" 408 ", self.raw(self.head("Content-Length: 100\r\n", b"{}"), wait=5))
             self.assertLess(time.time() - t, 3)
 
+    @unittest.skipIf(os.name == "nt", "Windows reads a small refused body before the close")
+    def test_a_refusal_on_posix_is_answered_without_waiting_for_the_body(self):
+        H = f"127.0.0.1:{self.port}"
+        t = time.time()
+        req = f"POST /v1/messages HTTP/1.1\r\nHost: {H}\r\nx-api-key: wrong\r\nContent-Length: 100\r\n\r\n"
+        self.assertIn(b" 401 ", self.raw(req.encode(), wait=5))
+        self.assertLess(time.time() - t, 0.7)
+
     def test_a_client_that_dribbles_bytes_is_cut_off_by_the_total_deadline_not_the_per_read_one(self):
         """One byte every 0.3 s never trips the per-read timeout (1 s); the connection still ends within the total."""
         with mock.patch.object(wakecourier._Handler, "timeout", 1.0), \
@@ -442,6 +450,7 @@ class Server(Wire):
         self.assertGreaterEqual(closed, wakecourier.MAX_CONNECTIONS, "the connections over the cap are closed at once")
         self.assertLessEqual(len(flood) - closed, wakecourier.MAX_CONNECTIONS + 2, "no more handlers than the cap")
 
+    @unittest.skipIf(not os.path.isdir("/proc/self/fd"), "descriptors are counted in /proc/self/fd (Linux)")
     def test_a_flood_cannot_take_more_descriptors_than_the_cap(self):
         fds = lambda: len(os.listdir("/proc/self/fd"))   # noqa: E731
         base = fds()
@@ -519,7 +528,7 @@ class Start(IsolatedTest):
         self.addCleanup(os.environ.pop, "CLAUDE_CODE_OAUTH_TOKEN", None)
         p = wakecourier.start()
         f = wakecourier.settings_path()
-        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
+        self.assertMode(f.stat(), 0o600)
         self.assertEqual(f.parent, Path(os.environ["AIMOST_STATE_DIR"]) / "wake")
         raw = f.read_text()
         self.assertNotIn("real-", raw)
@@ -611,7 +620,7 @@ class Reach(IsolatedTest):
         src_dir = Path(wakecourier.__file__).resolve().parent
         pat = re.compile(r"^\s*(from\s+(\.+|aimost\.?)\s*import\s+[^\n]*\bwakecourier\b|from\s+(\.+|aimost\.)wakecourier\b"
                          r"|import\s+aimost\.wakecourier\b|import\s+wakecourier\b)", re.M)
-        found = sorted(str(f.relative_to(src_dir)) for f in src_dir.rglob("*.py")
+        found = sorted(f.relative_to(src_dir).as_posix() for f in src_dir.rglob("*.py")
                        if f.name != "wakecourier.py" and pat.search(f.read_text(encoding="utf-8")))
         self.assertEqual(found, ["adapters/claude.py"])
 

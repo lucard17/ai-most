@@ -1,7 +1,8 @@
 """Installing ai-most on a machine: config templates and background services (``aimost setup``).
 
 Package data (``aimost/data``): ``config/*.example`` — templates copied into ``<config>`` once (never over the user's own
-file); ``systemd/*.service`` — user units, ``launchd/*.plist`` — macOS agents. Placeholders in services:
+file); ``systemd/*.service`` — user units, ``launchd/*.plist`` — macOS agents; on Windows, tasks of the Task Scheduler
+(``winservice``). Placeholders in services:
 
     @PYTHON@      the interpreter running ``aimost setup``
     @PYTHONPATH@  the directory holding the ``aimost`` package (works for a pip install and for a plain checkout or the
@@ -71,7 +72,7 @@ def write_if_changed(p: Path, text: str) -> bool:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, p)
+    paths.replace(tmp, p)
     return True
 
 
@@ -155,7 +156,14 @@ def refresh_after_update(out: Callable[[str], None] = print) -> List[str]:
     as ``aimost setup`` would. Never a downgrade: a session still on the old plugin version leaves newer units alone.
     Nothing when the units are not installed (setup was never run) or the service manager is not systemd."""
     from . import __version__
-    if service_manager() != "systemd":
+    manager = service_manager()
+    if manager == "schtasks":
+        from . import winservice
+        vs = [winservice.task_version(t) for t in winservice.TASKS]
+        if any(v is None for v in vs) or not any(v == "" or _version_key(v) < _version_key(__version__) for v in vs):
+            return []
+        return winservice.install(start=has_bots(), out=out)
+    if manager != "systemd":
         return []
     vs = [unit_version(unit_dir() / u) for u in CORE_UNITS]
     if any(v is None for v in vs):
@@ -197,7 +205,7 @@ def units_check(out: Callable[[str], None] = print) -> int:
 
 
 def service_manager(no_services: bool = False) -> Optional[str]:
-    """systemd | launchd | None (asked not to, or neither is there)."""
+    """systemd | launchd | schtasks | None (asked not to, or neither is there)."""
     if no_services:
         return None
     forced = os.environ.get("AIMOST_SERVICE_MANAGER")
@@ -207,4 +215,8 @@ def service_manager(no_services: bool = False) -> Optional[str]:
         return "launchd"
     if sys.platform.startswith("linux") and shutil.which(systemctl()):
         return "systemd"
+    if os.name == "nt":
+        from . import winservice
+        if shutil.which(winservice.schtasks()):
+            return "schtasks"
     return None

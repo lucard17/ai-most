@@ -61,7 +61,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import __version__, attest, commands, confirm, edgecards, mattermost, questions
-from . import names
+from . import names, paths
 from .names import P
 
 Reply = Tuple[int, dict]
@@ -231,7 +231,7 @@ class Edge:
         self.keys_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = Path(f"{self.keys_file}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.keys_file)
+        paths.replace(tmp, self.keys_file)
 
     @staticmethod
     def my_kid(d: dict, uid: str) -> Optional[str]:

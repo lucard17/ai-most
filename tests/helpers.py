@@ -19,14 +19,14 @@ SRC = str(Path(__file__).resolve().parent.parent / "src")
 if SRC not in sys.path:
     sys.path.insert(0, SRC)
 
-ENV_KEYS = ("HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "AIMOST_CONFIG_DIR", "AIMOST_STATE_DIR", "AIMOST_INBOX_DIR",
+ENV_KEYS = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "AIMOST_CONFIG_DIR", "AIMOST_STATE_DIR", "AIMOST_INBOX_DIR",
             "AIMOST_MARKS_DIR", "AIMOST_LINK_STATE_DIR", "AIMOST_WAKE_LIST", "AIMOST_ROLE", "AIMOST_URGENT_KINDS",
             "AIMOST_EVENT_MAX", "AIMOST_PLUGINS", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR",
             "AIMOST_CLAUDE_HOME", "AIMOST_CLAUDE_SETTINGS", "AIMOST_UNIT_DIR", "AIMOST_LAUNCHD_DIR",
             "AIMOST_SYSTEMCTL", "AIMOST_SERVICE_MANAGER", "AIMOST_TRACE", "AIMOST_TRACE_DIR",
             "AIMOST_TRACE_MAX_BYTES", "AIMOST_TRACE_PREVIEW", "AIMOST_ADAPTERS_DIR", "CODEX_HOME", "AIMOST_CODEX_BIN",
             "AIMOST_LOGIN_SHELL", "AIMOST_CWD_CACHE", "AIMOST_TITLE_INDEX_DIR",
-            "AIMOST_SESSION_MAP_DIR", "AIMOST_SESSION_MAP_SLACK_S", "AIMOST_ACTIVITY_SYNC")
+            "AIMOST_SESSION_MAP_DIR", "AIMOST_SESSION_MAP_SLACK_S", "AIMOST_ACTIVITY_SYNC", "APPDATA")
 
 
 class IsolatedTest(unittest.TestCase):
@@ -37,6 +37,9 @@ class IsolatedTest(unittest.TestCase):
         for k in ENV_KEYS:
             os.environ.pop(k, None)
         os.environ["HOME"] = str(self.tmp / "home")
+        os.environ["USERPROFILE"] = os.environ["HOME"]   # Windows: expanduser("~") reads USERPROFILE, never HOME
+        if os.name == "nt":
+            os.environ["APPDATA"] = str(self.tmp / "home" / "AppData" / "Roaming")   # the user config dir on Windows
         os.environ["AIMOST_STATE_DIR"] = str(self.tmp / "state")
         os.environ["AIMOST_CONFIG_DIR"] = str(self.tmp / "config")
         os.environ["AIMOST_CODEX_BIN"] = str(self.tmp / "no-codex")   # the machine's own Codex is not this test's
@@ -57,6 +60,19 @@ class IsolatedTest(unittest.TestCase):
                 os.environ[k] = v
         self._tmp.cleanup()
 
+    def true_program(self) -> str:
+        """A program that does nothing and succeeds, as ``/bin/true`` — which Windows does not have."""
+        if os.name != "nt":
+            return "/bin/true"
+        exe = self.tmp / "true"
+        exe.write_text("#!/bin/sh\nexit 0\n")
+        return str(exe)
+
+    def assertMode(self, st: os.stat_result, mode: int, msg: str = None) -> None:
+        """POSIX permission bits of a stat result; Windows has none to check (ACLs, not modes)."""
+        if os.name != "nt":
+            self.assertEqual(st.st_mode & 0o777, mode, msg)
+
     def shadow_claude(self, source: str) -> dict:
         """A ``claude`` adapter of the owner's own in the adapters directory (discovery prefers it to the bundled one):
         the dispatcher asks it and no ``claude`` program. Returns the env for a subprocess too."""
@@ -76,5 +92,6 @@ class IsolatedTest(unittest.TestCase):
         return {"AIMOST_CLAUDE_BIN": str(fake)}
 
     def aimost(self, *args: str, env: dict = None, input: str = None) -> subprocess.CompletedProcess:
-        e = dict(os.environ, PYTHONPATH=SRC, **(env or {}))
-        return subprocess.run([sys.executable, "-m", "aimost", *args], capture_output=True, text=True, env=e, input=input)
+        e = dict(os.environ, PYTHONPATH=SRC, PYTHONUTF8="1", **(env or {}))
+        return subprocess.run([sys.executable, "-m", "aimost", *args], capture_output=True, text=True, encoding="utf-8",
+                              env=e, input=input)
