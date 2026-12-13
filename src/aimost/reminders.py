@@ -23,7 +23,7 @@ Settings:
 
 from __future__ import annotations
 
-import fcntl
+from . import oslock
 import json
 import os
 import re
@@ -206,7 +206,7 @@ def _locked(role: str) -> Iterator[dict]:
     """The role's store under its lock; saved (atomically) when the block ends without an error."""
     d = store_dir()
     with open(d / f"{role}.lock", "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+        oslock.flock(lk, oslock.LOCK_EX)
         try:
             st = _read(d / f"{role}.json")
             yield st
@@ -215,7 +215,7 @@ def _locked(role: str) -> Iterator[dict]:
             os.chmod(tmp, 0o600)
             os.replace(tmp, d / f"{role}.json")
         finally:
-            fcntl.flock(lk, fcntl.LOCK_UN)
+            oslock.flock(lk, oslock.LOCK_UN)
 
 
 def _read(f: Path) -> dict:
