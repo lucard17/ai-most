@@ -175,10 +175,10 @@ def _chain(out) -> int:
     if plugin is None:
         if not machine_roles():
             out("  ! no Claude Code plugin here — fine for a services-only machine; without it a session's first "
-                "wake has no `/inbox` to run")
+                "wake has no `/ai-most:inbox` to run")
             return 0
         out('  ✗ roles wake on this machine but the plugin is not installed — in Claude Code: /plugin marketplace '
-            'add lucard17/ai-most, then /plugin install ai-most@ai-most (the plugin ships the wake word `/inbox`)')
+            'add lucard17/ai-most, then /plugin install ai-most@ai-most (the plugin ships the wake words `/inbox` and `/ai-most:inbox`)')
         return 1
     settings_path = Path(os.environ.get("AIMOST_CLAUDE_SETTINGS") or _claude_home() / "settings.json")
     settings = _json(settings_path)

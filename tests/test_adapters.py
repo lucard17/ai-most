@@ -385,7 +385,7 @@ class ClaudeAdapter(AdapterTest):
         self.assertEqual(p.kind, "launch")
         self.assertTrue(p.live)
         self.assertEqual(p.argv[1:], ["--bg", "--permission-mode", "acceptEdits", "-n", "boss", "--settings", "/s.json",
-                                      "--resume", sid, "--model", "opus", "/inbox"])
+                                      "--resume", sid, "--model", "opus", "/ai-most:inbox"])
         self.assertEqual(p.cwd, str(wd))
         self.assertEqual(adapters.load("claude").find("boss"), sid)
 

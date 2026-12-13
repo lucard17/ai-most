@@ -1,5 +1,5 @@
 """The bundled ``claude`` adapter: Claude Code's session registry and transcripts. The mechanics are the dispatcher's
-closed launch of today — ``claude --bg <owner flags> -n <role> [--settings s] --resume <id> [--model m] /inbox`` from the
+closed launch of today — ``claude --bg <owner flags> -n <role> [--settings s] --resume <id> [--model m] /ai-most:inbox`` from the
 session's own directory — moved behind the adapter interface."""
 
 from __future__ import annotations
@@ -191,6 +191,9 @@ def live(name: str) -> Optional[str]:
     return st
 
 
+WAKE_WORD = "/ai-most:inbox"   # the resume's first prompt: the plugin's own command by its full name
+
+
 def hint(name: str) -> str:
     return f"`claude -n {name}` in its directory, or `aimost wake add {name} --relaunch on`"
 
@@ -206,7 +209,9 @@ def wake(name: str, *, model: Optional[str], args: List[str], flags: dict, unrea
     argv += ["--resume", sid] + [str(x) for x in args]
     if model:
         argv += [MODEL_FLAG, model]
-    argv.append("/inbox")   # the bare wake word, the unread count does not ride in it
+    # the plugin's full command name: a bare ``/inbox`` as the first prompt of ``claude --bg --resume`` is not resolved to
+    # the plugin's command ("Unknown command"); the unread count does not ride in it
+    argv.append(WAKE_WORD)
     return argv, session_dir(sid)
 
 
