@@ -411,6 +411,7 @@ class WriterFailure(IsolatedTest):
             third = self.quiet(lambda: trace.record("routed", src="link"))
         self.assertTrue(third, "an hour later it is named again")
 
+    @unittest.skipIf(os.name == "nt", "Windows has no FIFOs in the file system")
     def test_a_fifo_in_place_of_the_log_does_not_hang(self):
         d = paths.private_dir(paths.trace_dir())
         os.mkfifo(d / "decisions.jsonl")

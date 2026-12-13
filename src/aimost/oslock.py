@@ -44,6 +44,7 @@ def flock(f: Union[int, IO], op: int) -> None:
             except OSError:
                 pass               # not held: unlocking is idempotent, as with flock
             return
+        nap = 0.001
         while True:
             os.lseek(fd, _OFFSET, os.SEEK_SET)
             try:
@@ -52,6 +53,7 @@ def flock(f: Union[int, IO], op: int) -> None:
             except OSError:
                 if op & LOCK_NB:
                     raise BlockingIOError("the file is locked by another process")
-                time.sleep(_POLL_S)
+                time.sleep(nap)            # most holders keep a lock for a moment: look again soon, then less often
+                nap = min(nap * 2, _POLL_S)
     finally:
         os.lseek(fd, pos, os.SEEK_SET)

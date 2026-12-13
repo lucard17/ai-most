@@ -266,6 +266,19 @@ def fit(rec: Dict[str, object]) -> bytes:
 
 
 # ── writing ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def _rotate_held(d: Path, p: Path, cap: int) -> None:
+    """The rotation itself; the caller holds the lock."""
+    try:
+        size = os.stat(p).st_size                  # re-checked under the lock: it may have rotated a moment ago
+    except FileNotFoundError:
+        return                                     # gone under us: nothing to rotate, the append creates it
+    if size >= cap:
+        one = d / "decisions.jsonl.1"
+        if one.exists():
+            os.replace(one, d / "decisions.jsonl.2")
+        os.replace(p, one)
+
+
 def _rotate(d: Path, p: Path, cap: int) -> None:
     """``decisions.jsonl`` → ``.1`` → ``.2`` (the old ``.2`` is dropped), under a lock nobody waits for."""
     fd = os.open(str(d / ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
@@ -275,17 +288,49 @@ def _rotate(d: Path, p: Path, cap: int) -> None:
         except OSError:
             return                                 # another process is rotating: append and go on
         try:
-            try:
-                size = os.stat(p).st_size          # re-checked under the lock: it may have rotated a moment ago
-            except FileNotFoundError:
-                return                             # gone under us: nothing to rotate, the append creates it
-            if size >= cap:
-                one = d / "decisions.jsonl.1"
-                if one.exists():
-                    os.replace(one, d / "decisions.jsonl.2")
-                os.replace(p, one)
+            _rotate_held(d, p, cap)
         finally:
             oslock.flock(fd, oslock.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+_WIN_LOCK_S = 0.2
+
+
+def _append_windows(d: Path, p: Path, cap: int, line: bytes) -> None:
+    """Windows has no atomic ``O_APPEND`` (the C runtime seeks to the end, then writes: two writers overwrite each other)
+    and cannot rename a file another process holds open. So an append — and a rotation it is due for — takes the lock
+    for the length of one write. The lock is waited for at most ``_WIN_LOCK_S``: past that (a holder that hangs) the
+    line is appended without it and the rotation left to a later writer; a rotation that an open file blocks, too."""
+    if os.path.islink(p):                          # no O_NOFOLLOW on Windows: refuse a link by a look first
+        raise OSError(f"{p} is a symbolic link")
+    fd = os.open(str(d / ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        held, end, nap = False, time.monotonic() + _WIN_LOCK_S, 0.001
+        while not held:
+            try:
+                oslock.flock(fd, oslock.LOCK_EX | oslock.LOCK_NB)
+                held = True
+            except OSError:
+                if time.monotonic() >= end:
+                    break
+                time.sleep(nap)
+                nap = min(nap * 2, 0.02)
+        try:
+            if held:
+                try:
+                    _rotate_held(d, p, cap)
+                except PermissionError:
+                    pass
+            w = os.open(str(p), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+            try:
+                os.write(w, line)
+            finally:
+                os.close(w)
+        finally:
+            if held:
+                oslock.flock(fd, oslock.LOCK_UN)
     finally:
         os.close(fd)
 
@@ -306,6 +351,9 @@ def _append(line: bytes) -> None:
         size = 0
         if not d.is_dir():
             paths.private_dir(d)
+    if os.name == "nt":
+        _append_windows(d, p, cap, line)
+        return
     if size >= cap:
         _rotate(d, p, cap)
     fd = os.open(str(p), flags, 0o600)

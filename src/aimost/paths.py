@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 
@@ -42,6 +43,15 @@ def wake_list() -> Path:
 
 def private_dir(p: Path) -> Path:
     """Create a directory readable only by this user (the trust boundary of inboxes and marks)."""
-    p.mkdir(parents=True, exist_ok=True)
+    for i in range(50):
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+            break
+        except FileExistsError:
+            # Windows: a directory another process is creating this very moment cannot be looked at yet, so
+            # ``exist_ok`` does not see it; it can a moment later
+            if os.name != "nt" or i == 49:
+                raise
+            time.sleep(0.01)
     os.chmod(p, 0o700)
     return p
