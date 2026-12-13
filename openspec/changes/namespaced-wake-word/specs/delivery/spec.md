@@ -72,7 +72,8 @@ A session that never spoke to the *bridge* has no entry in the map and is no ses
 
 **The codex directory.** A codex session is recorded in the directory it was started in, and a resume sees it only from that directory, so a codex entry pins it in its `args` (e.g. `-C <dir>`).
 A resume with no pinned directory is reported as no session of that name, not as a guess.
-When the map holds no session for the role, the role is reported the way an unlisted role is — the "nobody to wake" direct message carrying the *adapter*'s hint as the start command — and resuming whatever the harness recorded last would wake somebody else's session.
+
+**No session in the map.** When the map holds no session for the role, the role is reported the way an unlisted role is — the "nobody to wake" direct message carrying the *adapter*'s hint as the start command — and resuming whatever the harness recorded last would wake somebody else's session.
 A role of a fire-and-forget harness is treated as closed — its events wait for its own hooks or for the closed launch.
 
 **Discovery and failure.** *Adapters* are discovered in order: `$AIMOST_ADAPTERS_DIR`, then `~/.config/aimost/adapters/`, then the bundled ones; a third-party *adapter* needs no base class and no version pin.
