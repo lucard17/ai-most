@@ -16,6 +16,7 @@ The canon promises the opposite — "a bare install answers its first wake" — 
 ## Impact
 
 - Affected specs: `delivery` (the requirement "A harness *adapter* owns the way its sessions launch" modified), `commands` (the requirement "The plugin ships `/inbox`" modified).
-- Affected code: `src/aimost/adapters/claude.py` (`wake`), `src/aimost/turn_origin.py` (`classify`), `src/aimost/firstrun.py` (the hint names the wake words).
-- Affected tests: `tests/test_adapters.py`, `tests/test_turn_origin.py`.
+- Affected code: `src/aimost/adapters/claude.py` (`wake`), `src/aimost/turn_origin.py` (`classify`), `src/aimost/firstrun.py` (the hint names the wake words), `commands/inbox.md` (the command names both wake words).
+- Affected tests: `tests/test_adapters.py`, `tests/test_turn_origin.py`, `tests/test_dispatch.py`.
+- Affected documents: `docs/adapters.md`.
 - Deployment: a release of the plugin; nothing to set.

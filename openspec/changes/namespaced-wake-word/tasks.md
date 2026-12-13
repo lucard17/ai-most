@@ -4,7 +4,7 @@
 - [x] `tests/test_adapters.py`: the resume line of the bundled `claude` adapter ends with `/ai-most:inbox`.
 - [x] `tests/test_turn_origin.py`: a turn started by `/ai-most:inbox`, typed or recorded as the command, is a wake.
 - [x] `tests/test_dispatch.py`: the resume lines the dispatcher runs end with `/ai-most:inbox`.
-- Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -p "test_adapters.py"` and the same for `test_turn_origin.py` — the new tests fail on main.
+- Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -p "test_adapters.py"` and the same for `test_turn_origin.py` and `test_dispatch.py` — the new tests fail on main.
 
 ## 2. The code
 - [x] `adapters/claude.py` `wake`: the last word of the launch line is `/ai-most:inbox`.
