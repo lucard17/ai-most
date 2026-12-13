@@ -15,7 +15,9 @@ A *chat turn* starts when the session reads a person's message (or button answer
 Bot status (custom status) — ``status_sync`` with the adapter's session rows, precedence
 🔨 "working: <start of the request>" > ✋ "waiting for permission" > 🔓 "no schedule until <end>" > 🌙 "until <opening>"
 > ⚫ "not running" > none (bot-hours spec: the hours show when no turn runs); written only on change, and once rewritten
-after the bridge was offline (the edge may have set the status meanwhile).
+after the bridge was offline (the edge may have set the status meanwhile): at the dispatcher's start, and — since a
+downtime of the link or a sleeping machine does not restart the dispatcher — when a look every
+``AIMOST_STATUS_RECHECK_S`` (300 s) finds the edge's marker over a fresh heartbeat.
 ``waiting_notify`` — a session waiting for a person longer than ``AIMOST_WAIT_NOTIFY_AFTER_S`` (120 s) gets one direct
 message to the owner, repeated at most every ``AIMOST_WAIT_NOTIFY_REPEAT_S`` (1800 s); the bot is the session's own,
 else ``WAIT_NOTIFY_AS`` of the connection.
@@ -34,7 +36,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 from . import claude_store, connections, heartbeat, hours, mattermost, paths
 from .names import P
@@ -335,25 +337,52 @@ def status_of(role: str, s: str, waiting_for: str = "", hrs: Optional[dict] = No
     return "black_circle", "not running"
 
 
-def _was_offline(c: dict, tok: str) -> bool:
+def _was_offline(c: dict, tok: str, back_only: bool = False, want: Optional[List[str]] = None) -> bool:
     """Right after a downtime the cached status may be lies — the edge writes ⚫/🌙 over bots whose bridge died
-    (bot-hours spec). Then write the status once, whatever the cache says."""
+    (bot-hours spec). Then write the status once, whatever the cache says. ``back_only`` — the periodic look of a
+    running dispatcher: only the edge's marker over a fresh heartbeat counts (the bridge is back, the marker stayed);
+    while the heartbeat is stale the edge's marker is the truth and is left alone. ``want`` — the status the bridge would
+    show: a marker equal to it is the bridge's own (⚫ "not running", 🌙 "until …"), nothing to rewrite."""
     try:
         me = mattermost.api(c, "GET", "/users/me", token=tok)
         hb = heartbeat.fetch(lambda m, p: mattermost.api(c, m, p, token=tok), me["id"])
         if hb and heartbeat.offline(hb):
-            return True
+            return not back_only
+        if back_only and not hb:
+            return False
         cs = (me.get("props") or {}).get("customStatus")
         cur = json.loads(cs) if cs else None
+        if back_only and cur and want is not None and [cur.get("emoji") or "", cur.get("text") or ""] == list(want):
+            return False
         return bool(cur) and ((cur.get("emoji") or "") in ("crescent_moon", "black_circle")
                               or str(cur.get("text") or "").startswith("bridge offline since "))
     except Exception:
-        return True     # cannot tell — rewrite once is the safe answer
+        return not back_only    # cannot tell — at the start rewrite once; a periodic look waits for the next period
+
+
+_looked: Dict[str, float] = {}   # "<connection>:<bot>" → when a running dispatcher last looked for the edge's marker
+
+
+def recheck_s() -> float:
+    return float(os.environ.get("AIMOST_STATUS_RECHECK_S", "300"))
+
+
+def _marker_stayed(key: str, c: dict, tok: str, want: List[str]) -> bool:
+    """A running dispatcher looks, at most every ``AIMOST_STATUS_RECHECK_S``, whether the edge's offline marker stayed
+    over a bot whose bridge is back: a downtime of the bridge's link or of the machine (sleep) does not restart the
+    dispatcher, so its first pass alone would never see it (status spec: rewrite once after it was offline)."""
+    now = time.time()
+    if now - _looked.get(key, 0.0) < recheck_s():
+        return False
+    _looked[key] = now
+    return _was_offline(c, tok, back_only=True, want=want)
 
 
 def status_sync(agents: List[dict]) -> None:
     state, why = _states(agents)
     first = not getattr(status_sync, "_started", False)
+    if first:
+        _looked.clear()
     paths.private_dir(activity_dir())
     sp = activity_dir() / "status.json"
     try:
@@ -375,7 +404,11 @@ def status_sync(agents: List[dict]) -> None:
                         L.st["waved"] = True
                         L.save()
             key = f"{cname}:{who}"
-            if not (first and _was_offline(c, tok)) and last.get(key) == [emoji, text]:
+            if first:
+                _looked[key] = time.time()
+            stale = (first and _was_offline(c, tok)) or (not first and last.get(key) == [emoji, text]
+                                                         and _marker_stayed(key, c, tok, [emoji, text]))
+            if not stale and last.get(key) == [emoji, text]:
                 continue
             try:
                 if emoji:
