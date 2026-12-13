@@ -203,11 +203,23 @@ class HooksFile(CodexSetupTest):
         said = self.said()
         self.assertIn("login shell", said)
         self.assertIn("bash -lc 'command -v aimost'", said)
-        self.assertIn(str(self.root / "bin" / "aimost"), said)
+        self.assertIn(codex_setup._link_hint(self.root), said)
         self.assertTrue(all(h["statusMessage"].startswith("aimost:") for _, _, h in self.bridge()))
         Path(os.environ["AIMOST_LOGIN_SHELL"]).write_text("#!/bin/sh\necho /usr/local/bin/aimost\n")
         self.setup()
         self.assertNotIn("login shell", self.said())
+
+    def test_the_link_hint_on_windows_writes_a_wrapper_into_home_bin(self):
+        from pathlib import PurePosixPath, PureWindowsPath
+        from unittest import mock
+        with mock.patch.object(codex_setup.os, "name", "posix"):
+            self.assertEqual(codex_setup._link_hint(PurePosixPath("/opt/ai-most")),
+                             "`ln -s /opt/ai-most/bin/aimost ~/.local/bin/aimost`")
+        with mock.patch.object(codex_setup.os, "name", "nt"):
+            hint = codex_setup._link_hint(PureWindowsPath(r"C:\Users\u\ai-most"))
+        self.assertIn("> ~/bin/aimost", hint)
+        self.assertIn("'/c/Users/u/ai-most/bin/aimost'", hint)
+        self.assertNotIn("ln -s", hint)
 
     def test_shim_is_constant_and_silent(self):
         self.setup()
