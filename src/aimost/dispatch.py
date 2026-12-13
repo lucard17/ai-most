@@ -666,12 +666,12 @@ def wake_prompt(name: str, n: int) -> str:
 
 
 def command_argv(text: str) -> List[str]:
-    """A command given in a setting: the path of a program as it stands, else its words in shell quoting — on Windows a
-    backslash there is a path separator, not an escape."""
-    if os.path.isfile(text):
-        return [text]
+    """A command given in a setting: its words in shell quoting. On Windows a backslash there is a path separator, not an
+    escape, and the path of a program as it stands (with its spaces) is that program."""
     if os.name != "nt":
         return shlex.split(text)
+    if os.path.isfile(text):
+        return [text]
     return [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "'\"" else w for w in shlex.split(text, posix=False)]
 
 

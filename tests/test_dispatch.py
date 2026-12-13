@@ -2526,5 +2526,15 @@ class SessionMap(DispatchTest):
         self.assertEqual(max(asked.values()), 1, f"lookups among all transcripts per role: {dict(asked)}")
 
 
+class CommandArgv(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "POSIX quoting")
+    def test_a_setting_is_split_in_shell_words_on_posix_even_when_it_names_a_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "my post"
+            p.write_text("")
+            self.assertEqual(dispatch.command_argv(str(p)), [str(Path(t) / "my"), "post"])
+
+
 if __name__ == "__main__":
     unittest.main()
