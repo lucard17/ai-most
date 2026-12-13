@@ -158,9 +158,13 @@ def parse(when: str, now: Optional[float] = None) -> Tuple[float, Optional[str]]
         return (t if t > now else (d + timedelta(days=1)).timestamp()), None
     if re.fullmatch(r"\d{4}-\d\d-\d\d \d{1,2}:\d\d", w):
         try:
-            t = datetime.strptime(w, "%Y-%m-%d %H:%M").timestamp()
+            d = datetime.strptime(w, "%Y-%m-%d %H:%M")
         except ValueError:
             raise RemindError(f"cannot read the time {when!r}: use {FORMS}")
+        try:
+            t = d.timestamp()
+        except (OSError, OverflowError):   # Windows converts a local time only between 1970 and 3000
+            t = float("inf") if d > datetime.fromtimestamp(now) else 0.0
         if t <= now:
             raise RemindError(f"{w} is in the past")
         return _near(t, now), None
