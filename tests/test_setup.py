@@ -45,7 +45,7 @@ class Machine(IsolatedTest):
         self.units = self.tmp / "units"
         self.units.mkdir()
         for k, v in (("AIMOST_CLAUDE_HOME", str(home)), ("AIMOST_CLAUDE_SETTINGS", str(self.settings)),
-                     ("AIMOST_UNIT_DIR", str(self.units)), ("AIMOST_SYSTEMCTL", "/bin/true"),
+                     ("AIMOST_UNIT_DIR", str(self.units)), ("AIMOST_SYSTEMCTL", self.true_program()),
                      ("AIMOST_WAKE_LIST", str(self.tmp / "wake.list")),
                      ("AIMOST_SERVICE_MANAGER", "systemd")):
             os.environ[k] = v
@@ -643,12 +643,12 @@ class CodexCheck(IsolatedTest):
         self.assertEqual(bad, 1)
         keys = [f"{self.home / 'hooks.json'}:{codex_setup.snake(ev)}:{gi}:{hi}"
                 for ev, gi, hi, _ in codex_setup.bridge_positions(self.hooks())]
-        (self.home / "config.toml").write_text("".join(f'[hooks.state."{k}"]\ntrusted_hash = "sha256:x"\n\n'
+        (self.home / "config.toml").write_text("".join(f'[hooks.state.{json.dumps(k)}]\ntrusted_hash = "sha256:x"\n\n'
                                                        for k in keys))
         bad, out = self.lines()
         self.assertEqual(bad, 0, out)
         self.assertTrue(any("trusted" in x and "not trusted" not in x for x in out), out)
-        (self.home / "config.toml").write_text("".join(f'[hooks.state."{k}"]\ntrusted_hash = "sha256:x"\n\n'
+        (self.home / "config.toml").write_text("".join(f'[hooks.state.{json.dumps(k)}]\ntrusted_hash = "sha256:x"\n\n'
                                                        for k in keys[1:]))
         bad, out = self.lines()
         self.assertTrue(any("1 of 6" in x and "not trusted" in x for x in out), out)

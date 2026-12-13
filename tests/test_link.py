@@ -1187,8 +1187,8 @@ class PrefixWorld(EdgeHook, IsolatedTest):
         return [w for w in self.chat.writes if w[0] == "POST" and w[1] == "/posts"]
 
     def local_tree(self):
-        return {str(p.relative_to(self.tmp)): p.read_bytes() for p in sorted(self.tmp.rglob("*"))
-                if p.is_file() and "state/link" not in str(p) and "prefix-suggest" not in str(p) and "edge-data" not in str(p)}
+        return {p.relative_to(self.tmp).as_posix(): p.read_bytes() for p in sorted(self.tmp.rglob("*"))
+                if p.is_file() and "state/link" not in p.as_posix() and "prefix-suggest" not in str(p) and "edge-data" not in str(p)}
 
     def press(self, x, uid, option, card=None, record=True):
         card = card or self.cards()[-1]

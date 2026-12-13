@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+import unittest
 import urllib.error
 import urllib.request
 
@@ -1202,6 +1203,8 @@ class Http(World):
 class Reload(IsolatedTest):
     """A changed package is picked up by re-executing in place; code that does not compile is not run."""
 
+    @unittest.skipIf(os.name == "nt", "re-exec in place is execv, which Windows replaces by a new process (the edge runs "
+                                      "in a Linux container)")
     def test_reexec_on_change(self):
         import shutil
         import socket

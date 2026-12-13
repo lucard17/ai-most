@@ -7,6 +7,7 @@ The archive is exempt (frozen at close-out), like in test_glossary.py."""
 import os
 import re
 import unittest
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 CHANGES = os.path.join(ROOT, "openspec", "changes")
@@ -184,7 +185,7 @@ class OpenspecShape(unittest.TestCase):
         """Canon requirements carry Test:/Oracle: — or are the known frozen port-era list, which never grows."""
         unkept = set()
         for spec in _spec_files(SPECS):
-            rel = os.path.relpath(spec, ROOT)
+            rel = Path(os.path.relpath(spec, ROOT)).as_posix()   # the frozen list names paths with /
             for block in re.split(r"\n(?=### Requirement:)", _read(spec))[1:]:
                 title = REQUIREMENT.match(block).group(1)
                 if not KEPT.search(block):

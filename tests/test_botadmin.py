@@ -1515,9 +1515,11 @@ class RenameAll(RenameBase):
         self.assertTrue(botadmin._batch_path("ep").with_suffix(".lock").exists(),
                         "the file stays after the release: an unlink would let a waiter lock a dead inode")
         fd = os.open(botadmin._batch_path("ep").with_suffix(".lock"), os.O_RDWR)
-        self.addCleanup(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)          # and released: the flock went with the descriptor
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        try:                                                    # closed here: Windows cannot remove an open file
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)      # and released: the flock went with the descriptor
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
         self.all(apply=True)
         self.assertEqual(self.chat.login_of("b-r"), "pn-review")
 

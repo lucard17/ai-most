@@ -26,7 +26,7 @@ ENV_KEYS = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "AIMOST_
             "AIMOST_SYSTEMCTL", "AIMOST_SERVICE_MANAGER", "AIMOST_TRACE", "AIMOST_TRACE_DIR",
             "AIMOST_TRACE_MAX_BYTES", "AIMOST_TRACE_PREVIEW", "AIMOST_ADAPTERS_DIR", "CODEX_HOME", "AIMOST_CODEX_BIN",
             "AIMOST_LOGIN_SHELL", "AIMOST_CWD_CACHE", "AIMOST_TITLE_INDEX_DIR",
-            "AIMOST_SESSION_MAP_DIR", "AIMOST_SESSION_MAP_SLACK_S", "AIMOST_ACTIVITY_SYNC")
+            "AIMOST_SESSION_MAP_DIR", "AIMOST_SESSION_MAP_SLACK_S", "AIMOST_ACTIVITY_SYNC", "APPDATA")
 
 
 class IsolatedTest(unittest.TestCase):
@@ -38,6 +38,8 @@ class IsolatedTest(unittest.TestCase):
             os.environ.pop(k, None)
         os.environ["HOME"] = str(self.tmp / "home")
         os.environ["USERPROFILE"] = os.environ["HOME"]   # Windows: expanduser("~") reads USERPROFILE, never HOME
+        if os.name == "nt":
+            os.environ["APPDATA"] = str(self.tmp / "home" / "AppData" / "Roaming")   # the user config dir on Windows
         os.environ["AIMOST_STATE_DIR"] = str(self.tmp / "state")
         os.environ["AIMOST_CONFIG_DIR"] = str(self.tmp / "config")
         os.environ["AIMOST_CODEX_BIN"] = str(self.tmp / "no-codex")   # the machine's own Codex is not this test's
@@ -57,6 +59,14 @@ class IsolatedTest(unittest.TestCase):
             else:
                 os.environ[k] = v
         self._tmp.cleanup()
+
+    def true_program(self) -> str:
+        """A program that does nothing and succeeds, as ``/bin/true`` — which Windows does not have."""
+        if os.name != "nt":
+            return "/bin/true"
+        exe = self.tmp / "true"
+        exe.write_text("#!/bin/sh\nexit 0\n")
+        return str(exe)
 
     def assertMode(self, st: os.stat_result, mode: int, msg: str = None) -> None:
         """POSIX permission bits of a stat result; Windows has none to check (ACLs, not modes)."""

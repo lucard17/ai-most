@@ -87,7 +87,7 @@ class FirstRunRegistry(IsolatedTest):
         self.units.mkdir()
         self.registry = self.tmp / "wake.list"
         for k, v in (("AIMOST_CLAUDE_HOME", str(self.home)), ("AIMOST_CLAUDE_SETTINGS", str(settings)),
-                     ("AIMOST_UNIT_DIR", str(self.units)), ("AIMOST_SYSTEMCTL", "/bin/true"),
+                     ("AIMOST_UNIT_DIR", str(self.units)), ("AIMOST_SYSTEMCTL", self.true_program()),
                      ("AIMOST_WAKE_LIST", str(self.registry)), ("AIMOST_SERVICE_MANAGER", "systemd")):
             os.environ[k] = v
 

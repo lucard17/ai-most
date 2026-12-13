@@ -230,6 +230,7 @@ class SessionCwd(Conf):
     def test_no_transcript(self):
         self.assertIsNone(cn.session_cwd("nobody"))
 
+    @unittest.skipIf(os.name == "nt", "the peak is read through the resource module, which is POSIX-only")
     def test_large_transcript_not_loaded(self):
         """Peak memory of a fresh process looking up a closed session with a 120 MB transcript stays far below it."""
         import subprocess
