@@ -326,6 +326,34 @@ class Real(IsolatedTest):
         self.assertEqual(json.loads(self.owner("GET", f"/users/{self.bot_id}")["props"]["customStatus"])["emoji"],
                          "crescent_moon", "a stale heartbeat forces the rewrite too")
 
+    def test_a_marker_left_over_a_running_dispatcher_is_cleared_once_the_bridge_is_back(self):
+        """The link or the machine was down, the dispatcher was not: its first pass is long gone (status spec)."""
+        activity.status_sync([])          # the first pass: no session — ⚫ "not running"
+
+        def beat(age_ms):
+            self.bot("PUT", f"/users/{self.bot_id}/preferences", [{
+                "user_id": self.bot_id, "category": heartbeat.CATEGORY, "name": heartbeat.NAME,
+                "value": heartbeat.value(self.role, "idle", now_ms=int(time.time() * 1000) - age_ms)}])
+
+        def shown():
+            cs = self.owner("GET", f"/users/{self.bot_id}")["props"].get("customStatus")
+            return json.loads(cs) if cs else {}
+
+        marker = {"emoji": "black_circle", "text": "bridge offline since 14:03"}
+        self.bot("PUT", "/users/me/status/custom", marker)
+        beat(400_000)                     # still down: the edge's marker is the truth
+        os.environ["AIMOST_STATUS_RECHECK_S"] = "0"
+        self.addCleanup(os.environ.pop, "AIMOST_STATUS_RECHECK_S", None)
+        activity.status_sync([])
+        self.assertEqual(shown().get("text"), marker["text"], "left alone while the heartbeat is stale")
+        beat(0)                           # the bridge is back
+        activity.status_sync([])
+        self.assertEqual(shown().get("text"), "not running", "the bridge's own status is back")
+        os.environ["AIMOST_STATUS_RECHECK_S"] = "3600"
+        self.bot("PUT", "/users/me/status/custom", marker)
+        activity.status_sync([])
+        self.assertEqual(shown().get("text"), marker["text"], "looked at most once a period")
+
     def test_waiting_notify_once(self):
         agents = [{"session_id": "s-" + self.role, "name": self.role, "status": "waiting", "waiting_for": "permission"}]
         t0 = time.time()
