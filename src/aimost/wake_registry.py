@@ -302,13 +302,27 @@ def _tables_to_entries(tables: List[Tuple[int, Dict[str, object]]], warnings: Op
     return entries, unknown
 
 
+def _read_text(path: Path) -> str:
+    """The file's text. On Windows a file a writer is replacing this very moment refuses to open (access denied) for
+    an instant: looked at again for up to a second."""
+    end, nap = time.monotonic() + 1.0, 0.001
+    while True:
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= end:
+                raise
+            time.sleep(nap)
+            nap = min(nap * 2, 0.05)
+
+
 # ── load ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def load(path: PathLike, defaults: Optional[Dict[str, str]] = None) -> Result:
     """The registry as entries. ``defaults`` (``adapter``, ``relaunch``) is what an entry that sets none reads as — the
     dispatcher passes the installation's; a writer passes nothing, so a default never becomes an entry's own value."""
     p = str(path)
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = _read_text(Path(path))
     except FileNotFoundError:
         return Result("absent")
     except (OSError, UnicodeDecodeError) as e:
