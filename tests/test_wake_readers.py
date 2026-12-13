@@ -9,6 +9,7 @@ import helpers  # noqa: F401
 import hashlib
 import json
 import os
+import re
 import sys
 import unittest
 
@@ -250,7 +251,7 @@ class DispatcherReadsTheRegistry(td.DispatchTest):
         self.assertEqual(self.dlog().count("ALERT"), 1, self.dlog())
         self.assertIn(str(paths.wake_list()), self.dlog())
         self.assertEqual(self.posted().count("\n"), 1, self.posted())
-        self.assertRegex(self.posted(), r"^hub --via w --channel dm --plain .*" + str(paths.wake_list()))
+        self.assertRegex(self.posted(), r"^hub --via w --channel dm --plain .*" + re.escape(str(paths.wake_list())))
         self.once()
         self.once()
         self.assertEqual(self.dlog().count("ALERT"), 1, "same bytes: no new ALERT")
