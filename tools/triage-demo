@@ -1,129 +1,192 @@
 #!/usr/bin/env python3
-"""Run ~20 synthetic inbox events through the triage plugin and print its decisions (proto/inbox-triage).
+"""Run synthetic inbox events through the triage plugin and print its decisions (proto/inbox-triage).
 
-    tools/triage-demo            Jev when a key exists (TYPESAFE_API_KEY or <config>/typesafe-key), else the stub
-    tools/triage-demo --stub     the local keyword stub, nothing leaves the machine
+    tools/triage-demo                           all three presets; Jev when a key exists, else the stub
+    tools/triage-demo --preset threshold        one preset (repeatable): threshold | jev | both
+    tools/triage-demo --set urgent_at=0.3       a setting on top of the preset (repeatable; `aimost inbox triage show`)
+    tools/triage-demo --stub                    the local keyword stub: nothing leaves the machine
 
-Only the synthetic events below are ever sent. Rules and state live in a temporary directory, not in your config —
-except the key, which is read from your config when present.
+Only the synthetic events below are ever sent. Rules and settings live in a temporary directory, not in your config —
+except the key, read from TYPESAFE_API_KEY or your config's typesafe-key when present (never printed).
 """
+import argparse
+import io
 import os
 import sys
 import tempfile
+from contextlib import redirect_stdout
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from aimost import paths  # noqa: E402
-
-real_config = paths.config_dir()
 from aimost_triage import classify  # noqa: E402
 
-use_stub = "--stub" in sys.argv[1:]
+ap = argparse.ArgumentParser()
+ap.add_argument("--preset", action="append", choices=("threshold", "jev", "both"))
+ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
+ap.add_argument("--stub", action="store_true")
+args = ap.parse_args()
+presets = args.preset or ["threshold", "jev", "both"]
+
 try:
-    has_key = bool(classify.key())
+    real_key = classify.key()
 except classify.Unavailable as x:
     print(f"key refused: {x}")
-    has_key = False
+    real_key = None
 tmp = tempfile.mkdtemp(prefix="triage-demo-")
-os.environ["AIMOST_CONFIG_DIR"] = tmp
-os.environ["AIMOST_STATE_DIR"] = tmp
+os.environ.update(AIMOST_CONFIG_DIR=tmp, AIMOST_STATE_DIR=tmp)
 os.environ.pop("AIMOST_INBOX_DIR", None)
+if real_key and not args.stub:
+    os.environ["TYPESAFE_API_KEY"] = real_key
+    fn, how = classify.jev, "Jev (TypeSafe AI) — synthetic events only"
+else:
+    os.environ.pop("TYPESAFE_API_KEY", None)
+    fn, how = classify.stub, "STUB classifier (keywords) — " + ("--stub given" if real_key else "no TypeSafe key found")
 
 from aimost_triage import cli, decide, rules, verdict  # noqa: E402
 
-if has_key and not use_stub:
-    real = os.environ.get("TYPESAFE_API_KEY") or (real_config / "typesafe-key").read_text().strip()
-    os.environ["TYPESAFE_API_KEY"] = real
-    fn, how = classify.jev, f"Jev ({classify.MODEL}) — synthetic events only"
-else:
-    fn, how = classify.stub, ("STUB classifier (keywords) — no TypeSafe key found" if not has_key
-                              else "STUB classifier (keywords) — --stub given")
+
+def run(*argv):
+    with redirect_stdout(io.StringIO()) as out:
+        cli.main(list(argv))
+    return out.getvalue().strip()
+
 
 ROLE = "backend"
 ROLES = ["backend", "frontend", "reviewer", "deployer"]
-OPEN = ["Which index should the orders migration use?"]
+OPEN = []   # the gate sends none yet (open question 6 of the proposal)
 
-for argv in (["on"], ["on", ROLE], ["rule", "town-square", "wake"], ["rule", "builds", "batch-unless-urgent"],
-             ["rule", "kind:gitlab", "classify"], ["rule", "dev-team", "classify"], ["rule", "local", "classify"],
-             ["rule", "random", "skip"], ["rule", "*", "off"]):
-    with open(os.devnull, "w") as null:
-        out, sys.stdout = sys.stdout, null
-        try:
-            cli.main(argv)
-        finally:
-            sys.stdout = out
+on_line = run("on", ROLE)
+for k, a in (("town-square", "wake"), ("builds", "classify"), ("kind:gitlab", "classify"), ("dev-team", "classify"),
+             ("local", "classify"), ("random", "skip"), ("*", "off")):
+    run("rule", k, a)
 
-E = lambda text, **kw: dict({"kind": "message", "via": "chat", "role": "person", "from": "ann"}, text=text, **kw)  # noqa: E731
-G = lambda text: {"kind": "gitlab", "from": "gitlab", "role": "peer", "text": text}  # noqa: E731
+
+def P(text, channel, frm="ann", **kw):   # a person's post in the chat
+    return dict({"kind": "message", "via": "chat", "role": "person", "from": frm, "channel": channel, "text": text}, **kw)
+
+
+def G(text):
+    return {"kind": "gitlab", "from": "gitlab", "role": "peer", "text": text}
+
+
+def CI(text):
+    return {"kind": "message", "via": "chat", "role": "peer", "from": "ci", "channel": "builds", "text": text}
+
+
 EVENTS = [
     ("23:05", G("✅ @bob approved backend!41 «Add order index»")),
     ("23:20", G("💬 @bob on backend!41: nit — rename the variable")),
     ("23:40", G("❌ pipeline failed on backend!41 (lint)")),
-    ("00:10", E("frontend: can you expose the order total in the API? not urgent", channel="dev-team", from_="carl")),
+    ("23:50", P("nice weekend everyone", "dev-team", "carl")),
+    ("00:10", P("frontend: can you expose the order total in the API? not urgent", "dev-team", "carl")),
     ("00:30", G("✅ @dina approved backend!42 «Bump deps»")),
-    ("01:00", E("thanks!", channel="dev-team", from_="carl")),
-    ("01:15", E("nightly build 812 passed", channel="builds", role="peer", from_="ci")),
-    ("01:40", E("nightly build 813 passed", channel="builds", role="peer", from_="ci")),
-    ("02:00", E("good morning", channel="random", from_="ed")),
+    ("01:00", P("thanks!", "dev-team", "carl")),
+    ("01:15", CI("nightly build 812 passed")),
+    ("01:40", CI("nightly build 813 passed")),
+    ("02:00", P("good morning", "random", "ed")),
     ("02:30", G("💬 @bob on backend!42: looks fine")),
-    ("03:00", {"kind": "message", "from": "reviewer", "role": "peer", "text": "reviewer → backend: round 2 of backend!41 is done, 2 notes"}),
-    ("03:30", E("@deployer when is the next deploy window?", channel="dev-team")),
-    ("04:00", E("nightly build 814 FAILED: prod is down after migration, 500 on every request", channel="builds", role="peer", from_="ci")),
-    ("04:05", E("prod is down — orders API returns 500, customers blocked", channel="town-square")),
-    ("04:20", E("lol", channel="random", from_="ed")),
-    ("08:00", {"kind": "message", "via": "chat", "channel": "dm", "role": "owner", "from": "owner", "text": "use the btree index on (seller_id, created_at)"}),
-    ("08:10", E("migration index: use btree on seller_id, created_at — answered in the thread", channel="dev-team", from_="ann")),
+    ("03:00", {"kind": "message", "from": "reviewer", "role": "peer",
+               "text": "reviewer → backend: round 2 of backend!41 is done, 2 notes"}),
+    ("03:30", P("@deployer when is the next deploy window?", "dev-team")),
+    ("04:00", CI("nightly build 814 FAILED: prod is down after migration, 500 on every request")),
+    ("04:05", P("prod is down — orders API returns 500, customers blocked", "town-square")),
+    ("04:20", P("lol", "random", "ed")),
+    ("06:30", P("hi, when you have a minute: is the export endpoint paginated?", "dm", "fay")),
+    ("07:10", P("@l17-backend please look at the slow orders query when you can", "dev-team", "gus", routed="mention")),
+    ("07:30", P("does anyone know why the orders API returns 404 for archived sellers?", "dev-team", "hal")),
+    ("08:00", {"kind": "message", "via": "chat", "channel": "dm", "role": "owner", "from": "owner",
+               "text": "use the btree index on (seller_id, created_at)"}),
+    ("08:10", P("migration index: use btree on seller_id, created_at — answered in the thread", "dev-team")),
     ("08:30", G("❌ pipeline failed on backend!42 (unit tests)")),
-    ("09:00", E("please merge backend!42 when green", channel="dev-team", from_="carl")),
+    ("09:00", P("please merge backend!42 when green", "dev-team", "carl")),
     ("09:15", {"kind": "reminder", "from": "backend", "role": "owner", "text": "check the overnight batch"}),
 ]
 
-print(f"Classifier: {how}\n")
-print("Rules (aimost inbox triage rules):")
-print(cli.show(rules.load()))
-print()
-hdr = f"{'time':5}  {'key':13} {'rule':19} {'decision':8} {'urg':>4} {'owner':>5} {'fwd':9} {'src':16} event"
-print(hdr)
-print("-" * len(hdr))
-decisions = []
-usage = 0
-for t, e in EVENTS:
-    if "from_" in e:
-        e["from"] = e.pop("from_")
-    d = decide(ROLE, e, ROLES, OPEN, rules.load(), classifier=fn)
-    usage += int((d.get("usage") or {}).get("input_tokens") or 0)
+
+def sec(t):
     hh, mm = map(int, t.split(":"))
-    decisions.append(((hh + (24 if hh < 12 else 0)) * 3600 + mm * 60, d))   # the night runs 23:00 → 09:00
-    urg = f"{d['urgent']:.2f}" if "urgent" in d else "—"
-    own = f"{d['needs_owner']:.2f}" if "needs_owner" in d else "—"
-    print(f"{t:5}  {d['key'][:13]:13} {d['rule']:19} {d['wake']:8} {urg:>4} {own:>5} {d.get('forward', ''):9} "
-          f"{d['source'][:16]:16} {e['text'][:60]}")
+    return (hh + (24 if hh < 12 else 0)) * 3600 + mm * 60   # the night runs 23:00 → 09:15
 
-sent = sum(1 for _, d in decisions if d["rule"] in rules.SENDS_TEXT)
-if fn is classify.stub:
-    print(f"\nWould go to Jev with a key: {sent} of {len(EVENTS)} events (stub: nothing was sent)")
-else:
-    print(f"\nSent to Jev: {sent} of {len(EVENTS)} events, {usage} input tokens")
-counts = {w: sum(1 for _, d in decisions if d["wake"] == w) for w in ("now", "batch", "none")}
-print(f"Decisions: now {counts['now']}, batch {counts['batch']}, no wake {counts['none']}")
 
-# the dispatcher's view: a pass every minute over the events since the last wake
-window = float(os.environ.get("AIMOST_TRIAGE_BATCH_S", 3600))
-print(f"\nWakes, a pass every minute (batch window {window:g} s, AIMOST_TRIAGE_BATCH_S; size 15):")
-arrivals = list(zip(EVENTS, decisions))
-pending, wakes, k = [], 0, 0
-for sec in range(decisions[0][0], decisions[-1][0] + int(window) + 61, 60):
-    while k < len(arrivals) and arrivals[k][1][0] <= sec:
-        pending.append(arrivals[k][1])
-        k += 1
-    if not pending:
-        continue
-    v = verdict(pending, sec)
-    if v == "now":
-        wakes += 1
-        print(f"  {sec // 3600 % 24:02d}:{sec // 60 % 60:02d}  WAKE with {len(pending)} event(s)")
-        pending = []
-    elif v == "drop":
-        pending = []
-print(f"  → {wakes} wakes for {len(EVENTS)} events (without triage: a wake per event or per pass with new events)")
+def simulate(decs, st, off_at=None, on_at=None):
+    """A dispatcher pass every minute over the events since the last wake; between off_at and on_at the gate abstains
+    (every new event wakes, a held batch wakes at once)."""
+    pend, wakes, k, lines = [], 0, 0, []
+    end = sec(EVENTS[-1][0]) + int(st["batch_window_s"]) + 61
+    for s in range(sec(EVENTS[0][0]), end, 60):
+        while k < len(decs) and decs[k][0] <= s:
+            pend.append(decs[k])
+            k += 1
+        if not pend:
+            continue
+        off = off_at is not None and sec(off_at) <= s < (sec(on_at) if on_at else end)
+        v = "now" if off else verdict([(a, b) for a, b, _ in pend], s, st)
+        if v == "now":
+            wakes += 1
+            lines.append(f"  {s // 3600 % 24:02d}:{s // 60 % 60:02d}  WAKE with {len(pend)}: "
+                         + ", ".join(t for _, _, t in pend) + (" (triage off)" if off else ""))
+            pend = []
+        elif v == "drop":
+            pend = []
+    return wakes, lines
+
+
+print(f"Classifier: {how}")
+print(f"Switch on, one step: aimost inbox triage on {ROLE}\n  {on_line}\n")
+print("Rules (aimost inbox triage rules):")
+print(cli.show_rules(rules.load()))
+keep = []
+for preset in presets:
+    base = rules.load()
+    base["settings"] = {}
+    rules.save(base)
+    run("set", "source", preset)
+    for kv in args.set:
+        n, _, v = kv.partition("=")
+        out = run("set", n, v)
+        if "from the next pass" not in out:
+            sys.exit(f"--set {kv}: refused")
+    d = rules.load()
+    st = rules.effective(d, ROLE)
+    print(f"\n══ preset {preset} ══ " + ", ".join(f"{k}={v}" for k, v in d["settings"].items()))
+    hdr = f"{'time':5}  {'what':10} {'key':12} {'rule':8} {'dec':5} {'urg':>4} {'jev':5} {'for':8} {'src':15} event"
+    print(hdr)
+    print("-" * 118)
+    decs, tin, tout, calls = [], 0, 0, 0
+    for t, e in EVENTS:
+        x = decide(ROLE, e, ROLES, OPEN, d, classifier=fn)
+        u = x.get("usage") or {}
+        if "asked" in x:
+            calls += 1
+        tin += int(u.get("input_tokens") or 0)
+        tout += int(u.get("output_tokens") or 0)
+        decs.append((sec(t), x, t))
+        urg = f"{x['urgent']:.2f}" if "urgent" in x else "—"
+        jw = x.get("jev", "")
+        print(f"{t:5}  {x['what'][:10]:10} {x['key'][:12]:12} {x['rule']:8} {x['wake']:5} {urg:>4} {jw[:5]:5} "
+              f"{str(x.get('for_role', ''))[:8]:8} {x['source'][:15]:15} {e['text'][:44]}")
+    n = {w: sum(1 for _, x, _ in decs if x["wake"] == w) for w in ("now", "batch", "none")}
+    wakes, lines = simulate(decs, st)
+    print(f"decisions: now {n['now']}, batch {n['batch']}, no wake {n['none']}; "
+          f"sent to the classifier: {calls} of {len(EVENTS)} events"
+          + (f", tokens in {tin} / out {tout}" if fn is classify.jev else " (stub: nothing left the machine)"))
+    print(f"now: " + ", ".join(t for _, x, t in decs if x["wake"] == "now"))
+    print(f"wakes (a pass a minute; batch {st['batch_window_s']} s / {st['batch_max']}"
+          + (f" / digest {st['digest_at']}" if st["digest_at"] else "") + f"): {wakes} for {len(EVENTS)} events")
+    for ln in lines:
+        print(ln)
+    keep.append((preset, decs, st))
+
+preset, decs, st = keep[0]
+base = rules.load()
+base["settings"] = {}
+rules.save(base)
+run("set", "source", preset)
+off_line = run("off", ROLE)
+run("on", ROLE)
+print(f"\n══ on/off ({preset}): `aimost inbox triage off {ROLE}` at 02:00, `on` at 05:00 ══\n  {off_line}")
+wakes, lines = simulate(decs, st, off_at="02:00", on_at="05:00")
+print(f"wakes: {wakes} for {len(EVENTS)} events — the batch held at 02:00 wakes at once, then each event as before")
+for ln in lines:
+    print(ln)

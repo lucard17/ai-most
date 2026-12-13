@@ -35,8 +35,8 @@ from . import paths
 from .connections import Connection, _split
 
 GROUP = "aimost.plugins"
-BUILTIN = {"aimost_gitlab": "gitlab"}   # module → plugin name
-OPTIONAL = {"aimost_health": "health", "aimost_admin": "admin", "aimost_telegram": "telegram", "aimost_triage": "triage"}
+BUILTIN = {"aimost_gitlab": "gitlab", "aimost_triage": "triage"}   # module → plugin name (triage: inert until a role is on)
+OPTIONAL = {"aimost_health": "health", "aimost_admin": "admin", "aimost_telegram": "telegram"}
 # shipped, off unless listed (PLUGINS / AIMOST_PLUGINS)
 KINDS = ("transport", "source", "delivery", "command", "answer_sink", "text_check", "admission", "notify", "wake_gate")
 

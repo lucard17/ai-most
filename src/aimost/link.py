@@ -918,7 +918,7 @@ class Link:
         to = connections.thread_route(self.c, who, p.get("root_id") or "") or who
         self.put(to, (p.get("message") or "") + mattermost.describe(p, lambda m, q: self.api(m, q, who=who)),
                  sender=self.user(p["user_id"])["username"], kind="message", role=role, channel=chn,
-                 thread=p.get("root_id") or p["id"], post=p["id"])
+                 thread=p.get("root_id") or p["id"], post=p["id"], extra={"routed": why})
         self.trace_post("routed", p, who, why, role, ch, to=to, why=f"rule {why} matched for {who}")
         self.react(p["id"], receipt(to), who)
         got.append(p["id"])
