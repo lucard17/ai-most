@@ -322,6 +322,7 @@ class Logs(Served):
         with mock.patch.object(web.subprocess, "run", side_effect=web.subprocess.TimeoutExpired("journalctl", 5)):
             self.assertIn("did not answer", self.get("/logs")[2])
 
+    @unittest.skipIf(os.name == "nt", "the journal is systemd's: a Windows machine has no journalctl to be slow")
     def test_a_slow_journalctl_is_answered_not_cut_by_the_request_deadline(self):
         stub = self.fake / "journalctl"
         stub.write_text("#!/bin/sh\nsleep 5\n")
