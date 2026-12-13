@@ -3,6 +3,13 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.16 — 2026-12-13
+
+- The bridge runs natively on Windows, no WSL (#258): Claude Code and Codex sessions on Windows 10/11 with Python and Git Bash. `aimost setup` registers the services as Task Scheduler tasks at logon (`\aimost\aimost-link`, `\aimost\aimost-dispatch`, no administrator needed), each under a supervisor that restarts it and reads `<config>/service.env` (a proxy, say); logs in `<state>/log/`. A script's `#!` runs under Git Bash, never the WSL bash. On Linux and macOS nothing changes.
+- The edge's ⚫ "bridge offline" marker is cleared by a running dispatcher, not only at its start (#256): a periodic look (`AIMOST_STATUS_RECHECK_S`, 300 s) rewrites a marker only when it differs from the bridge's own status.
+- A closed Claude Code session is resumed with `/ai-most:inbox` (#257): a bare `/inbox` in `claude --bg --resume` is "Unknown command" on a machine without a personal `/inbox`. Where you keep your own `~/.claude/commands/inbox.md`, the resume now runs the plugin's command.
+- Bridge only; no edge change.
+
 ## 0.2.15 — 2026-12-13
 
 - Bot posts can expire (#254), off until the edge sets `EDGE_POST_EXPIRE=on`: a bot names a post's kind (`aimost post --kind status|mr|report|discussion`) or gives it a term (`--expire 3d`); a channel admin or the edge owner sets a term per kind with `/post expire rule <kind> <term|off>` (counted from when the rule was set) or switches a channel off. Each pass (`EDGE_POST_EXPIRE_EVERY_H`, 24 h) marks a post due to go with ⏳ and a digit of days left and deletes it only after a pass with 0️⃣; ♾️ keeps a post for good; a 🗑️ from the bot's owner, the edge owner or `EDGE_POST_TRASHERS` takes it after `EDGE_POST_TRASH_GRACE_MIN`. People's posts, pinned posts, direct and group messages, the admin log and a root with a person's reply are never taken; every deleted text goes to the journal. `/post expire --dry-run|--now` for the edge owner and confirmers. `/post purge` lets a system admin or the edge owner delete exactly the listed 🗑️ posts of a channel, people's included, after ✅ on a card. New edge release; run `aimost commands register` again for the `/post` hint.
