@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import helpers  # noqa: F401  (puts src/ on sys.path)
 from aimost import wake_registry as wr
@@ -90,6 +91,18 @@ class ArgvSafety(RegistryTest):
         with self.assertRaises(wr.Refuse):
             wr.write_atomic(self.path, {"a": {"name": "a", "args": ["x\ry"]}})
         self.assertFalse(self.path.exists())
+
+
+class Lock(RegistryTest):
+    def test_the_lock_is_dropped_before_its_descriptor_is_closed(self):
+        from aimost import oslock
+        seen = []
+        real_flock, real_close = oslock.flock, os.close
+        with mock.patch.object(oslock, "flock", side_effect=lambda fd, op: (seen.append(("flock", op)), real_flock(fd, op))), \
+                mock.patch.object(wr.os, "close", side_effect=lambda fd: (seen.append(("close",)), real_close(fd))):
+            with wr.lock(self.path):
+                pass
+        self.assertEqual(seen, [("flock", oslock.LOCK_EX), ("flock", oslock.LOCK_UN), ("close",)])
 
 
 class LineSeparators(RegistryTest):

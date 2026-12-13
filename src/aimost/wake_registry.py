@@ -472,9 +472,12 @@ def lock(path: PathLike) -> Iterator[None]:
     fd = os.open(str(target) + ".lock", os.O_CREAT | os.O_RDWR, 0o644)
     try:
         oslock.flock(fd, oslock.LOCK_EX)
-        yield
+        try:
+            yield
+        finally:
+            oslock.flock(fd, oslock.LOCK_UN)   # Windows may release a closed handle's lock only later: drop it now
     finally:
-        os.close(fd)   # closing drops the flock
+        os.close(fd)
 
 
 def update(path: PathLike, fn: Callable[[Dict[str, Entry]], Optional[Dict[str, Entry]]]) -> Dict[str, Entry]:
