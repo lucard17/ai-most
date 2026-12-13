@@ -337,11 +337,12 @@ def status_of(role: str, s: str, waiting_for: str = "", hrs: Optional[dict] = No
     return "black_circle", "not running"
 
 
-def _was_offline(c: dict, tok: str, back_only: bool = False) -> bool:
+def _was_offline(c: dict, tok: str, back_only: bool = False, want: Optional[List[str]] = None) -> bool:
     """Right after a downtime the cached status may be lies — the edge writes ⚫/🌙 over bots whose bridge died
     (bot-hours spec). Then write the status once, whatever the cache says. ``back_only`` — the periodic look of a
     running dispatcher: only the edge's marker over a fresh heartbeat counts (the bridge is back, the marker stayed);
-    while the heartbeat is stale the edge's marker is the truth and is left alone."""
+    while the heartbeat is stale the edge's marker is the truth and is left alone. ``want`` — the status the bridge would
+    show: a marker equal to it is the bridge's own (⚫ "not running", 🌙 "until …"), nothing to rewrite."""
     try:
         me = mattermost.api(c, "GET", "/users/me", token=tok)
         hb = heartbeat.fetch(lambda m, p: mattermost.api(c, m, p, token=tok), me["id"])
@@ -351,10 +352,12 @@ def _was_offline(c: dict, tok: str, back_only: bool = False) -> bool:
             return False
         cs = (me.get("props") or {}).get("customStatus")
         cur = json.loads(cs) if cs else None
+        if back_only and cur and want is not None and [cur.get("emoji") or "", cur.get("text") or ""] == list(want):
+            return False
         return bool(cur) and ((cur.get("emoji") or "") in ("crescent_moon", "black_circle")
                               or str(cur.get("text") or "").startswith("bridge offline since "))
     except Exception:
-        return True     # cannot tell — rewrite once is the safe answer
+        return not back_only    # cannot tell — at the start rewrite once; a periodic look waits for the next period
 
 
 _looked: Dict[str, float] = {}   # "<connection>:<bot>" → when a running dispatcher last looked for the edge's marker
@@ -364,7 +367,7 @@ def recheck_s() -> float:
     return float(os.environ.get("AIMOST_STATUS_RECHECK_S", "300"))
 
 
-def _marker_stayed(key: str, c: dict, tok: str) -> bool:
+def _marker_stayed(key: str, c: dict, tok: str, want: List[str]) -> bool:
     """A running dispatcher looks, at most every ``AIMOST_STATUS_RECHECK_S``, whether the edge's offline marker stayed
     over a bot whose bridge is back: a downtime of the bridge's link or of the machine (sleep) does not restart the
     dispatcher, so its first pass alone would never see it (status spec: rewrite once after it was offline)."""
@@ -372,7 +375,7 @@ def _marker_stayed(key: str, c: dict, tok: str) -> bool:
     if now - _looked.get(key, 0.0) < recheck_s():
         return False
     _looked[key] = now
-    return _was_offline(c, tok, back_only=True)
+    return _was_offline(c, tok, back_only=True, want=want)
 
 
 def status_sync(agents: List[dict]) -> None:
@@ -404,7 +407,7 @@ def status_sync(agents: List[dict]) -> None:
             if first:
                 _looked[key] = time.time()
             stale = (first and _was_offline(c, tok)) or (not first and last.get(key) == [emoji, text]
-                                                         and _marker_stayed(key, c, tok))
+                                                         and _marker_stayed(key, c, tok, [emoji, text]))
             if not stale and last.get(key) == [emoji, text]:
                 continue
             try:

@@ -349,6 +349,11 @@ class Real(IsolatedTest):
         beat(0)                           # the bridge is back
         activity.status_sync([])
         self.assertEqual(shown().get("text"), "not running", "the bridge's own status is back")
+        calls = []
+        real = activity.mattermost.api
+        with mock.patch.object(activity.mattermost, "api", lambda *a, **k: (calls.append(a[1]), real(*a, **k))[1]):
+            activity.status_sync([])
+        self.assertNotIn("PUT", calls, "the bridge's own ⚫ \"not running\" is not written again every period")
         os.environ["AIMOST_STATUS_RECHECK_S"] = "3600"
         self.bot("PUT", "/users/me/status/custom", marker)
         activity.status_sync([])
