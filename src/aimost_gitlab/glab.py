@@ -29,7 +29,8 @@ def binary() -> str:
 def _configured() -> bool:
     """glab has a config of this user (it was logged in at least once). Without one it would talk to gitlab.com
     anonymously — not what a team running its own GitLab wants, so the plugin stays silent. glab keeps the config in
-    the user config dir: ~/.config/glab-cli on Linux, ~/Library/Application Support/glab-cli on macOS."""
+    the user config dir: ~/.config/glab-cli on Linux, ~/Library/Application Support/glab-cli on macOS, %APPDATA%\\glab-cli
+    on Windows."""
     if os.environ.get("GLAB_CONFIG_DIR"):
         dirs = [os.environ["GLAB_CONFIG_DIR"]]
     else:
@@ -37,6 +38,8 @@ def _configured() -> bool:
         dirs = [os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "glab-cli")]
         if sys.platform == "darwin":
             dirs.append(os.path.join(home, "Library", "Application Support", "glab-cli"))
+        elif sys.platform == "win32" and os.environ.get("APPDATA"):
+            dirs.append(os.path.join(os.environ["APPDATA"], "glab-cli"))
     return any(os.path.isfile(os.path.join(d, "config.yml")) for d in dirs)
 
 

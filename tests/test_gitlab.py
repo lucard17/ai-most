@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import sys
 import time
@@ -342,10 +343,11 @@ class Available(IsolatedTest):
         try:
             bindir = self.tmp / "bin"
             bindir.mkdir()
-            (bindir / "glab").write_text("#!/bin/sh\n")
-            (bindir / "glab").chmod(0o755)
+            exe = bindir / ("glab.cmd" if os.name == "nt" else "glab")   # Windows finds a program by its extension
+            exe.write_text("#!/bin/sh\n")
+            exe.chmod(0o755)
             path = os.environ["PATH"]
-            os.environ["PATH"] = f"{bindir}:{path}"
+            os.environ["PATH"] = f"{bindir}{os.pathsep}{path}"
             try:
                 self.assertFalse(glab.available(), "no ~/.config/glab-cli/config.yml — silent")
                 cfg = self.tmp / "home" / ".config" / "glab-cli"
@@ -357,9 +359,17 @@ class Available(IsolatedTest):
                 mac.mkdir(parents=True)
                 (mac / "config.yml").write_text("hosts: {}\n")
                 with mock.patch.object(sys, "platform", "darwin"):
-                    self.assertTrue(glab.available(), "macOS keeps it in ~/Library/Application Support/glab-cli")
+                    self.assertTrue(glab._configured(), "macOS keeps it in ~/Library/Application Support/glab-cli")
                 with mock.patch.object(sys, "platform", "linux"):
-                    self.assertFalse(glab.available(), "that path means nothing on Linux")
+                    self.assertFalse(glab._configured(), "that path means nothing on Linux")
+                shutil.rmtree(mac)
+                win = self.tmp / "home" / "AppData" / "Roaming" / "glab-cli"
+                win.mkdir(parents=True)
+                (win / "config.yml").write_text("hosts: {}\n")
+                with mock.patch.object(sys, "platform", "win32"), mock.patch.dict(os.environ, APPDATA=str(win.parent)):
+                    self.assertTrue(glab._configured(), "Windows keeps it in %APPDATA%\\glab-cli")
+                with mock.patch.object(sys, "platform", "linux"):
+                    self.assertFalse(glab._configured(), "that path means nothing on Linux")
             finally:
                 os.environ["PATH"] = path
         finally:
