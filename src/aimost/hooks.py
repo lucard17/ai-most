@@ -987,10 +987,37 @@ def _extra_read() -> set:
     return {x.strip() for x in lines if x.strip() and not x.startswith("#")}
 
 
+def _user_temp() -> Optional[str]:
+    """The user's temp directory on Windows, None when it is not one: ``tempfile`` falls back to the current directory
+    (or to any writable one) when the temp variables point nowhere usable — that is no scratch."""
+    t = os.path.realpath(tempfile.gettempdir())
+    home = os.path.realpath(os.path.expanduser("~"))
+    if os.path.normcase(t) == os.path.normcase(os.path.realpath(os.getcwd())) or \
+            not os.path.normcase(t).startswith(os.path.normcase(home).rstrip(os.sep) + os.sep):
+        return None
+    return t
+
+
+def _from_git_bash(path: str) -> Optional[str]:
+    """On Windows the path a Git Bash command names, in Windows form: ``/tmp/…`` is the user's temp directory (Git for
+    Windows mounts it there), ``/c/…`` is ``C:\\…``. None for any other POSIX path — it is refused, never guessed."""
+    if os.name != "nt" or not path.startswith("/") or path.startswith("//"):
+        return path
+    m = re.fullmatch(r"/tmp(/.*)?", path)
+    if m:
+        t = _user_temp()
+        return t + (m.group(1) or "").replace("/", "\\") if t else None
+    m = re.fullmatch(r"/([A-Za-z])(/.*)?", path)
+    if m:
+        return m.group(1).upper() + ":\\" + (m.group(2) or "").lstrip("/").replace("/", "\\")
+    return None
+
+
 def writable_roots() -> List[str]:
     """Scratch directories a peer turn may write to: AIMOST_PEER_TMP (default /tmp; on Windows the user's temp directory)
     and PEER_WRITABLE — AIMOST_PEER_WRITABLE (``os.pathsep``-separated) and ``<config>/peer-writable`` (one per line)."""
-    roots = [os.environ.get("AIMOST_PEER_TMP") or ("/tmp" if os.name != "nt" else tempfile.gettempdir())]
+    roots = [os.environ.get("AIMOST_PEER_TMP") or ("/tmp" if os.name != "nt" else _user_temp())]
+    roots = [r for r in roots if r]
     roots += [x for x in (os.environ.get("AIMOST_PEER_WRITABLE") or "").split(os.pathsep) if x]
     try:
         roots += [x.strip() for x in (paths.config_dir() / "peer-writable").read_text().splitlines()
@@ -1001,7 +1028,9 @@ def writable_roots() -> List[str]:
 
 
 def in_scratch(target: str, cwd: Optional[str]) -> bool:
-    t = os.path.expanduser(target)
+    t = _from_git_bash(os.path.expanduser(target))
+    if t is None:
+        return False
     if not os.path.isabs(t):
         if cwd is None:
             return False

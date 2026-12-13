@@ -1953,5 +1953,55 @@ class CodexInbox(CodexHookTest):
         self.assertEqual(second, "", "the hand-copied block finds nothing unread")
 
 
+class WindowsScratch(unittest.TestCase):
+    """The scratch check of a peer turn on Windows: Git Bash paths in Windows form, the temp directory only when it is one."""
+
+    def setUp(self):
+        import tempfile
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        self.home = os.path.realpath(os.path.join(self._t.name, "home"))
+        os.makedirs(os.path.join(self.home, "Temp"))
+        p = mock.patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_git_bash_paths_are_read_in_windows_form_and_others_refused(self):
+        with mock.patch.object(hooks.os, "name", "nt"), mock.patch.object(hooks, "_user_temp", return_value="T:\\tmp"):
+            self.assertEqual(hooks._from_git_bash("/c/Users/x/a.md"), "C:\\Users\\x\\a.md")
+            self.assertEqual(hooks._from_git_bash("/tmp/a/b.md"), "T:\\tmp\\a\\b.md")
+            self.assertEqual(hooks._from_git_bash("/tmp"), "T:\\tmp")
+            self.assertIsNone(hooks._from_git_bash("/usr/bin/x"), "not translatable — refused")
+            self.assertEqual(hooks._from_git_bash("C:\\x"), "C:\\x")
+            with mock.patch.object(hooks, "_user_temp", return_value=None):
+                self.assertIsNone(hooks._from_git_bash("/tmp/a"))
+        self.assertEqual(hooks._from_git_bash("/usr/bin/x"), "/usr/bin/x" if os.name != "nt" else None)
+
+    def test_the_temp_directory_is_scratch_only_under_the_users_profile_and_not_the_current_directory(self):
+        temp = os.path.join(self.home, "Temp")
+        with mock.patch.object(hooks.tempfile, "gettempdir", return_value=temp):
+            self.assertEqual(hooks._user_temp(), temp)
+        with mock.patch.object(hooks.tempfile, "gettempdir", return_value=self._t.name):
+            self.assertIsNone(hooks._user_temp(), "outside the profile")
+        cwd = os.getcwd()
+        os.chdir(temp)
+        try:
+            with mock.patch.object(hooks.tempfile, "gettempdir", return_value=temp):
+                self.assertIsNone(hooks._user_temp(), "tempfile's fallback to the current directory")
+        finally:
+            os.chdir(cwd)
+
+    @unittest.skipUnless(os.name == "nt", "Windows only")
+    def test_a_git_bash_temp_path_is_scratch_on_windows(self):
+        temp = os.path.join(self.home, "Temp")
+        with mock.patch.dict(os.environ, {"AIMOST_PEER_WRITABLE": "", "AIMOST_PEER_TMP": ""}), \
+                mock.patch.object(hooks.tempfile, "gettempdir", return_value=temp), \
+                mock.patch.object(hooks.paths, "config_dir", return_value=Path(self._t.name) / "none"):
+            self.assertTrue(hooks.in_scratch("/tmp/x.md", None))
+            self.assertTrue(hooks.in_scratch(temp + "\\x.md", None))
+            self.assertFalse(hooks.in_scratch("/usr/x.md", None))
+            self.assertFalse(hooks.in_scratch("/c/Windows/x.md", None))
+
+
 if __name__ == "__main__":
     unittest.main()
