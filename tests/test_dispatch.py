@@ -40,7 +40,7 @@ class DispatchTest(SessionTest):
         self.box = inbox.Inbox("steward")
         self.box.put("one", sender="owner1")
         post = self.tmp / "post"
-        post.write_text(f'#!/bin/sh\necho "$AIMOST_ROLE $*" >> {self.tmp}/posted\n')
+        post.write_text(f'#!/bin/sh\necho "$AIMOST_ROLE $*" >> {self.tmp.as_posix()}/posted\n')
         post.chmod(0o755)
         os.environ["AIMOST_POST_BIN"] = str(post)
 
@@ -285,7 +285,7 @@ class Courier(DispatchTest):
 
     def test_the_courier_launch_carries_no_credential_and_no_role_settings(self):
         settings = self.tmp / "settings"
-        settings.write_text('#!/bin/sh\necho "$2" >> %s/resolver\necho \'{"env":{"X":"1"}}\'\n' % self.tmp)
+        settings.write_text('#!/bin/sh\necho "$2" >> %s/resolver\necho \'{"env":{"X":"1"}}\'\n' % self.tmp.as_posix())
         settings.chmod(0o755)
         self.once(ANTHROPIC_API_KEY="real-key", CLAUDE_CODE_OAUTH_TOKEN="real-oauth",
                   AIMOST_WAKE_ARGS="--settings /home/go/go.json", AIMOST_WAKE_SETTINGS=f"{settings} settings")
@@ -701,7 +701,7 @@ class Policy(DispatchTest):
 
     def codex_bin(self):
         exe = self.tmp / "codex-bin"
-        exe.write_text('#!/bin/sh\necho "$AIMOST_ROLE $* @$PWD" >> %s/codex-calls\n' % self.tmp)
+        exe.write_text('#!/bin/sh\necho "$AIMOST_ROLE $* @$PWD" >> %s/codex-calls\n' % self.tmp.as_posix())
         exe.chmod(0o755)
         os.environ["AIMOST_CODEX_BIN"] = str(exe)
         self.addCleanup(os.environ.pop, "AIMOST_CODEX_BIN", None)
@@ -1273,7 +1273,7 @@ class CodexWake(DispatchTest):
         self.codex_entry("steward")
         exe = self.tmp / "codex-bin"
         exe.write_text('#!/bin/sh\necho "$AIMOST_ROLE $* @$PWD" >> %s/codex-calls\necho "%s" >&2\nexit 1\n'
-                       % (self.tmp, message))
+                       % (self.tmp.as_posix(), message))
         exe.chmod(0o755)
 
     def test_an_active_writer_is_a_live_session(self):

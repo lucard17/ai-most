@@ -82,8 +82,8 @@ def resolve(argv: List[str]) -> List[str]:
         if interp:
             return [*interp, found, *argv[1:]]
         b = bash()
-        if b:
-            return [b, found, *argv[1:]]
+        if b:   # forward slashes: the script's own ``dirname "$0"`` must split it
+            return [b, found.replace("\\", "/"), *argv[1:]]
     return argv
 
 
