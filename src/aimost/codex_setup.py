@@ -384,6 +384,7 @@ def _link_hint(root: Path) -> str:
         p = root.as_posix()
         if len(p) > 1 and p[1] == ":":
             p = "/" + p[0].lower() + p[2:]
+        p = p.replace("'", "'\\''")
         return (f"`mkdir -p ~/bin && printf '#!/bin/sh\\nexec \"%s\" \"$@\"\\n' '{p}/bin/aimost' > ~/bin/aimost`, "
                 "then open a new Git Bash")
     return f"`ln -s {root / 'bin' / 'aimost'} ~/.local/bin/aimost`"

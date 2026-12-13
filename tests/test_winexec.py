@@ -53,6 +53,12 @@ class Lookup(IsolatedTest):
         with mock.patch.dict(os.environ, {"PATH": os.pathsep.join([str(stub.parent), str(real.parent)]), "PATHEXT": ".exe"}):
             self.assertEqual(winexec._interpreter(["/usr/bin/env", "python3", "-u"]), [str(real), "-u"])
 
+    def test_env_bash_is_git_bashs_even_when_the_wsl_bash_is_first_on_path(self):
+        wsl = self.exe(self.tmp / "System32", "bash.exe")
+        with mock.patch.dict(os.environ, {"PATH": str(wsl.parent), "PATHEXT": ".exe"}):
+            for sh in ("bash", "sh"):
+                self.assertIsNone(winexec._interpreter(["/usr/bin/env", sh]))
+
 
 class Prepare(unittest.TestCase):
     def test_git_bash_gets_the_arguments_as_they_are_and_the_callers_environment_is_left_alone(self):

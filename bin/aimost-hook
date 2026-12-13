@@ -14,7 +14,7 @@ esac
 # Git Bash on Windows: `python3` there is the Microsoft Store's stub as often as not; the python.org install is `python`
 py=${AIMOST_PYTHON:-python3}
 # and a pipe there carries the code page (cp1251) unless Python is told UTF-8 — Claude Code reads UTF-8
-case "${OSTYPE:-}" in msys*|mingw*|cygwin*) py=${AIMOST_PYTHON:-python}; PYTHONUTF8=1; export PYTHONUTF8 ;; esac
+case "${OSTYPE:-}" in msys*|mingw*) py=${AIMOST_PYTHON:-python}; PYTHONUTF8=1; export PYTHONUTF8 ;; esac
 command -v "$py" >/dev/null 2>&1 || exit 0
 root=$(cd "$(dirname "$0")/.." && pwd)
 if [ "$1" = gitlab ]; then set -- gitlab hook; else set -- hook "$@"; fi

@@ -82,12 +82,14 @@ def _shebang(path: str) -> Optional[List[str]]:
 
 def _interpreter(words: List[str]) -> Optional[List[str]]:
     """A Windows program for a ``#!`` line that names one Windows can start: a native path (``#!C:\\Python312\\python.exe``)
-    or ``/usr/bin/env <name>`` found on ``PATH`` (``python3`` falls back to ``python``; the Microsoft Store's stubs in
+    or ``/usr/bin/env <name>`` found on ``PATH`` — not ``bash`` or ``sh``, which are Git Bash's (``python3`` falls back to ``python``; the Microsoft Store's stubs in
     ``WindowsApps`` are no interpreter). None — leave it to Git Bash."""
     if not words:
         return None
     if words[0] in ("/usr/bin/env", "/bin/env") and len(words) > 1:
         name = words[1]
+        if name in ("bash", "sh"):   # on PATH this may be System32's bash.exe — WSL, another machine
+            return None
         for cand in (name, "python") if name.startswith("python") and name != "python" else (name,):
             exe = _which(cand)
             if exe and exe.lower().endswith(_WIN_EXT) and "windowsapps" not in exe.lower():
