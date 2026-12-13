@@ -26,6 +26,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -987,9 +988,9 @@ def _extra_read() -> set:
 
 
 def writable_roots() -> List[str]:
-    """Scratch directories a peer turn may write to: AIMOST_PEER_TMP (default /tmp) and PEER_WRITABLE — AIMOST_PEER_WRITABLE
-    (``:``-separated) and ``<config>/peer-writable`` (one per line)."""
-    roots = [os.environ.get("AIMOST_PEER_TMP") or "/tmp"]
+    """Scratch directories a peer turn may write to: AIMOST_PEER_TMP (default /tmp; on Windows the user's temp directory)
+    and PEER_WRITABLE — AIMOST_PEER_WRITABLE (``os.pathsep``-separated) and ``<config>/peer-writable`` (one per line)."""
+    roots = [os.environ.get("AIMOST_PEER_TMP") or ("/tmp" if os.name != "nt" else tempfile.gettempdir())]
     roots += [x for x in (os.environ.get("AIMOST_PEER_WRITABLE") or "").split(os.pathsep) if x]
     try:
         roots += [x.strip() for x in (paths.config_dir() / "peer-writable").read_text().splitlines()
@@ -1005,8 +1006,8 @@ def in_scratch(target: str, cwd: Optional[str]) -> bool:
         if cwd is None:
             return False
         t = os.path.join(cwd, t)
-    p = os.path.realpath(t)
-    return any(p.startswith(r.rstrip("/") + "/") for r in writable_roots())
+    p = os.path.normcase(os.path.realpath(t))
+    return any(p.startswith(os.path.normcase(r).rstrip(os.sep) + os.sep) for r in writable_roots())
 
 
 WRAPPERS = ("timeout", "nice", "time", "command", "env")
