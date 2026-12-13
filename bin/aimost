@@ -5,12 +5,12 @@
 # an older version after a plugin update: run the newest version installed next to this one (never an older one).
 # Git Bash on Windows: `python3` there is the Microsoft Store's stub as often as not; the python.org install is `python`
 py=${AIMOST_PYTHON:-python3}
-case "${OSTYPE:-}" in msys*|cygwin*) py=${AIMOST_PYTHON:-python} ;; esac
+# and a pipe there carries the code page (cp1251) unless Python is told UTF-8 — Claude Code reads UTF-8
+case "${OSTYPE:-}" in msys*|mingw*|cygwin*) py=${AIMOST_PYTHON:-python}; PYTHONUTF8=1; export PYTHONUTF8 ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 case "$root" in
   */plugins/cache/*)
     newest=$(for d in "$(dirname "$root")"/*/src/aimost; do [ -d "$d" ] && echo "${d%/src/aimost}"; done | sort -V 2>/dev/null | tail -1)
     [ -n "$newest" ] && root=$newest ;;
 esac
-# UTF-8 on every OS: on Windows a pipe would otherwise carry the code page (cp1251), and Claude Code reads UTF-8
-PYTHONUTF8=1 PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m aimost "$@"
+PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m aimost "$@"

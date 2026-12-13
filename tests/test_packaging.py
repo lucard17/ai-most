@@ -90,3 +90,20 @@ class CachedLauncher(unittest.TestCase):
             (d / "src" / "aimost" / "__init__.py").write_text("")
             (d / "src" / "aimost" / "__main__.py").write_text("print('checkout')\n")
             self.assertEqual(self.run_it(d / "bin" / "aimost"), "checkout")
+
+    def test_utf8_mode_is_asked_for_on_windows_only(self):
+        # POSIX: the environment the launcher was given, nothing added; Git Bash: PYTHONUTF8=1 (a pipe carries the code page)
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "checkout"
+            (d / "bin").mkdir(parents=True)
+            shutil.copy(ROOT / "bin" / "aimost", d / "bin" / "aimost")
+            (d / "src" / "aimost").mkdir(parents=True)
+            (d / "src" / "aimost" / "__init__.py").write_text("")
+            (d / "src" / "aimost" / "__main__.py").write_text("import os\nprint(os.environ.get('PYTHONUTF8', '-'))\n")
+            old = os.environ.pop("PYTHONUTF8", None)
+            try:
+                got = self.run_it(d / "bin" / "aimost")
+            finally:
+                if old is not None:
+                    os.environ["PYTHONUTF8"] = old
+            self.assertEqual(got, "1" if os.name == "nt" else "-")
