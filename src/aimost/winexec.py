@@ -3,7 +3,8 @@
 On POSIX a program is any executable file: a binary or a script with a ``#!`` line. Windows starts only ``.exe`` (and,
 through ``cmd``, ``.cmd``/``.bat``), and finds ``claude.cmd`` for ``claude`` only through ``PATHEXT``. ``install()`` —
 called once at import of the package, on Windows only — makes every ``subprocess`` launch of the bridge resolve its
-program the POSIX way: a name or path is looked up with ``PATHEXT``; a script with a ``#!`` line runs under Git Bash
+program the POSIX way: a name or path is looked up with ``PATHEXT``; a script with a ``#!`` line runs under the interpreter it names when that is a Windows program (a native path,
+or ``/usr/bin/env <name>`` on ``PATH``), else under Git Bash
 (``AIMOST_BASH``, else the ``bash.exe`` of the Git for Windows on ``PATH``, else its default install). Never the
 ``bash.exe`` of ``System32``: that one is WSL, another machine. On POSIX nothing changes.
 """
@@ -35,12 +36,32 @@ def bash() -> Optional[str]:
     return None
 
 
-def _is_script(path: str) -> bool:
+def _shebang(path: str) -> Optional[List[str]]:
+    """The words of a script's ``#!`` line, None when the file is not a script."""
     try:
         with open(path, "rb") as f:
-            return f.read(2) == b"#!"
+            head = f.readline(512)
     except OSError:
-        return False
+        return None
+    if not head.startswith(b"#!"):
+        return None
+    return head[2:].decode("utf-8", "replace").strip().split()
+
+
+def _interpreter(words: List[str]) -> Optional[List[str]]:
+    """A Windows program for a ``#!`` line that names one Windows can start: a native path (``#!C:\\Python312\\python.exe``)
+    or ``/usr/bin/env <name>`` found on ``PATH`` (``python3`` falls back to ``python``). None — leave it to Git Bash."""
+    if not words:
+        return None
+    if words[0] in ("/usr/bin/env", "/bin/env") and len(words) > 1:
+        name = words[1]
+        exe = shutil.which(name) or (shutil.which("python") if name.startswith("python") else None)
+        if exe and exe.lower().endswith(_WIN_EXT) and "windowsapps" not in exe.lower():
+            return [exe, *words[2:]]
+        return None
+    if os.path.isfile(words[0]) and words[0].lower().endswith(_WIN_EXT):
+        return list(words)
+    return None
 
 
 def resolve(argv: List[str]) -> List[str]:
@@ -55,7 +76,11 @@ def resolve(argv: List[str]) -> List[str]:
         return argv
     if found.lower().endswith(_WIN_EXT):
         return [found, *argv[1:]]
-    if _is_script(found):
+    words = _shebang(found)
+    if words is not None:
+        interp = _interpreter(words)
+        if interp:
+            return [*interp, found, *argv[1:]]
         b = bash()
         if b:
             return [b, found, *argv[1:]]
