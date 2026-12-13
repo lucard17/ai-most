@@ -68,7 +68,11 @@ class CachedLauncher(unittest.TestCase):
 
     def run_it(self, launcher):
         env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-        return subprocess.run(["sh", str(launcher)], capture_output=True, text=True, env=env).stdout.strip()
+        sh = "sh"
+        if os.name == "nt":   # the sh of Git for Windows, as Claude Code runs it there
+            from aimost import winexec
+            sh = winexec.bash()
+        return subprocess.run([sh, str(launcher)], capture_output=True, text=True, env=env).stdout.strip()
 
     def test_old_runs_newest_never_older(self):
         with tempfile.TemporaryDirectory() as t:
