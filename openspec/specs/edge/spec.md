@@ -8,39 +8,59 @@ It only records the choice in the properties of the post itself; what counts is 
 ## Requirements
 
 ### Requirement: The edge records presses next to the server
-The *[edge](../../../docs/glossary.md#edge)* SHALL record a choice in the properties of the question or confirmation *[card](../../../docs/glossary.md#card)* (`props.aimost_answers`), for display, and SHALL also keep a record of the press, carrying the pressed *card*, the answer, the pressing user's id taken from the chat server's callback, the hash of the *card*'s text, the *[bot](../../../docs/glossary.md#bot)* that requested the *card* (`requester`, read from the *card*'s `aimost_card`) and, for a confirmation, the command block the *[owner](../../../docs/glossary.md#owner)* saw verbatim and its `merges` line, all read from the server at press time and never from the button's context.
-The record SHALL be a post of the *[edge account](../../../docs/glossary.md#edge-account)* in the *card*'s thread, and, when the *edge*'s setting `EDGE_PRESS_POSTS` is `off`, an entry of the *card*'s own list `aimost_presses`, written in the same call that displays the choice, with no post; a press on a *bot*'s post (the pin's buttons) SHALL always be recorded by a post.
+The *[edge](../../../docs/glossary.md#edge)* SHALL record a choice in the properties of the question or confirmation *[card](../../../docs/glossary.md#card)* (`props.aimost_answers`), for display, and SHALL also keep a record of the press.
+The record SHALL carry the pressed *card*, the answer, the pressing user's id taken from the chat server's callback, the hash of the *card*'s text, the *[bot](../../../docs/glossary.md#bot)* that requested the *card* (`requester`, read from the *card*'s `aimost_card`) and, for a confirmation, the command block the *[owner](../../../docs/glossary.md#owner)* saw verbatim and its `merges` line.
+All of it SHALL be read from the server at press time and never from the button's context.
+
+**Where the record stands.** The record SHALL be a post of the *[edge account](../../../docs/glossary.md#edge-account)* in the *card*'s thread.
+When the *edge*'s setting `EDGE_PRESS_POSTS` is `off`, it SHALL instead be an entry of the *card*'s own list `aimost_presses`, written in the same call that displays the choice, with no post; a press on a *bot*'s post (the pin's buttons) SHALL always be recorded by a post.
 An entry in a *card* SHALL carry the same fields as a record post, its id `<card post id>:<n>` (`n` counted from 1 in the list) and its time from the *edge*'s clock.
-A press on a confirmation or question *card* MUST be recorded only when the *card*'s author is the *edge account* itself and the *card*'s `edit_at` is the one the *edge*'s own last write left; a press on a *card* a *bot* drew, or on a *card* someone else edited, MUST NOT be recorded.
+
+**Which presses count.** A press on a confirmation or question *card* MUST be recorded only when the *card*'s author is the *edge account* itself and the *card*'s `edit_at` is the one the *edge*'s own last write left; a press on a *card* a *bot* drew, or on a *card* someone else edited, MUST NOT be recorded.
 The *edge* SHALL write every change to its own *card*, including the choice it displays, through the posts API and keep the `edit_at` that call returns.
 It SHALL take the addressees from the *card* and MUST NOT record a press by a non-addressee.
-Every property a press writes (`aimost_answers`, `aimost_confirm`, `aimost_waiting_drop`, `aimost_waiting_snooze`, `aimost_discuss`) SHALL be display and a pointer, and the same record SHALL stand behind each.
+
+**Several questions.** A choice on a question of several parts (questions spec, "Several questions are answered together") SHALL be written as `aimost_choices` on the *card*, for display only: it has no record and counts for nothing.
+"📨 Send answers" SHALL be recorded as one `answer` record per sent part, as a single press is, each also carrying `batch` — one id for the send — and `batch_parts`, the parts it sends; the user of every one of them is the presser of 📨.
+
+**Display and proof.** Every property a press writes (`aimost_answers`, `aimost_confirm`, `aimost_waiting_drop`, `aimost_waiting_snooze`, `aimost_discuss`) SHALL be display and a pointer, and the same record SHALL stand behind each.
 Whether an answer counts SHALL be decided by the *owner*'s *[bridge](../../../docs/glossary.md#bridge)*, from the *edge*'s record and never from the properties of the post.
+The *bridge* SHALL count a record of a send only when the records of every part its `batch_parts` names are there, and SHALL never read `aimost_choices`.
 
 #### Scenario: an addressee presses
 - **WHEN** an addressee of a question presses a button of the *edge*'s *card*
 - **THEN** the *card* shows the choice, the *edge*'s record is in the thread, and the *bridge* puts an `answer` into the asking session's inbox
-Test: `test_edge.Addressees`, `test_edge_it.RealEdge.test_a_person_presses_a_button` (oracle `chat-ask-to.test.sh`, `chat-confirm-confirmers.test.sh`); `tests/test_edge.py` (PressRecords); NEW (`tests/test_edge_it.py`, the card through `/agent card`)
+Test: `test_edge.Addressees`, `test_edge_it.RealEdge.test_a_person_presses_a_button` (oracle `chat-ask-to.test.sh`, `chat-confirm-confirmers.test.sh`); `tests/test_edge.py` (PressRecords); `tests/test_edge_it.py` (the card through `/agent card`)
 
 #### Scenario: a press on a card a bot drew
 - **WHEN** a role's *bot* posts a confirmation *card* of its own with "✅ Confirm" and "❌ Cancel", and the *owner* presses one of them
 - **THEN** the *edge* records nothing and answers the presser that the *card* is not the *edge*'s
-Test: NEW — `tests/test_edge.py` (EdgeCards.test_a_press_on_a_bot_drawn_card_is_not_recorded)
+Test: `tests/test_edge.py` (EdgeCards.test_a_press_on_a_bot_drawn_card_is_not_recorded)
 
 #### Scenario: a card edited after the edge's last write
 - **WHEN** the *edge*'s *card* has an `edit_at` later than the one the *edge* wrote last, and the *owner* presses
 - **THEN** the *edge* records nothing
-Test: NEW — `tests/test_edge.py` (EdgeCards.test_a_card_edited_by_another_is_not_pressed)
+Test: `tests/test_edge.py` (EdgeCards.test_a_card_edited_by_another_is_not_pressed)
 
 #### Scenario: the posts are switched off
 - **WHEN** `EDGE_PRESS_POSTS` is `off` and an addressee presses option 1 of a question *card*
 - **THEN** the *card* shows the choice and carries one entry in `aimost_presses` naming the presser's user id, no post appears in the thread, and the *bridge* puts an `answer` into the asking session's inbox
-Test: NEW `tests/test_edge.py` (PressRecords.test_a_record_in_the_card_when_posts_are_off), `tests/test_edge_it.py` (RealEdge.test_a_press_without_a_record_post)
+Test: `tests/test_edge.py` (PressRecords.test_a_record_in_the_card_when_posts_are_off), `tests/test_edge_it.py` (RealEdge.test_a_press_without_a_record_post)
 
 #### Scenario: the pin's press keeps its post
 - **WHEN** `EDGE_PRESS_POSTS` is `off` and the *owner* presses "drop" on the pin "Waiting for you"
 - **THEN** the *edge* posts a record in the pin's thread as before
-Test: NEW `tests/test_edge.py` (PressRecords.test_a_pin_press_is_posted_with_posts_off)
+Test: `tests/test_edge.py` (PressRecords.test_a_pin_press_is_posted_with_posts_off)
+
+#### Scenario: a send is recorded part by part under one id
+- **WHEN** the *owner* chooses an option in each of two parts and presses "📨 Send answers"
+- **THEN** there are two `answer` records with the *owner*'s user id, one per part, with the same `batch` and `batch_parts` "1", "2", and `aimost_choices` is gone from the *card*
+Test: `tests/test_edge.py` (EdgeCards.test_send_records_every_part_under_one_batch, EdgeCards.test_send_with_posts_off_keeps_the_records_in_the_card)
+
+#### Scenario: a half-written send
+- **WHEN** the *bridge* reads the thread while only the first of the two records of a send is posted
+- **THEN** nothing reaches the session and the question is not taken as answered; once the second record is there, one event carries both
+Test: `tests/test_waiting.py` (EdgeCard.test_an_unfinished_send_waits_for_its_last_record)
 
 ### Requirement: Buttons are signed with the bot owner's key
 Every button context SHALL carry the key of the bots' owner (`EDGE_SECRET`, identified by `EDGE_KEY_ID`).
@@ -164,3 +184,73 @@ Test: NEW — `tests/test_post.py` (EdgeAsks.test_the_question_button_follows_th
 - **WHEN** a connection sets `ASK_BUTTON=on`, and the *owner* presses "❓" on its confirmation *card* and writes "which hosts?"
 - **THEN** the session gets a `question` event with that text, the *card* still has its buttons, and its 15 minutes run as before
 Test: NEW — `tests/test_edge.py` (EdgeCards.test_the_question_button_records_a_question), `tests/test_waiting.py` (QuestionButton.test_a_question_is_not_an_answer)
+
+### Requirement: A closed confirmation card takes no press
+When the *[edge](../../../docs/glossary.md#edge)* closes a confirmation *[card](../../../docs/glossary.md#card)* on a request of kind `close`, it SHALL write `aimost_closed` = {`outcome`, `why`, `by`, `at`} into the *card*'s properties in the same write that removes the buttons and adds the outcome line.
+A press on a *card* with that mark SHALL get "⏹ This confirmation is closed: <why> — the press is not taken", with no record and no change to the *card*.
+A `close` of kind cancelled on a *card* pressed ✅ SHALL keep the text and the outcome line, add "⏹ withdrawn: <why>" and write `aimost_closed` the same way.
+Any other `close` of a closed or pressed *card* SHALL change nothing and answer the *card*'s id.
+
+#### Scenario: a press from a stale screen
+- **WHEN** the *[owner](../../../docs/glossary.md#owner)*'s client still shows the buttons of a *card* the session cancelled, and the *owner* presses ✅
+- **THEN** the press gets "⏹ This confirmation is closed: <why> — the press is not taken", no record is written, and the *card* keeps "⏹ cancelled: <why>"
+Test: NEW — `tests/test_edge.py` (EdgeCards.test_a_closed_confirmation_takes_no_press)
+
+#### Scenario: closed twice
+- **WHEN** the *[bridge](../../../docs/glossary.md#bridge)* asks to close as expired a *card* the session already cancelled
+- **THEN** the *card* keeps "⏹ cancelled: <why>", and the request is answered with its id
+Test: NEW — `tests/test_edge.py` (EdgeCards.test_a_second_close_changes_nothing)
+
+#### Scenario: a confirmed card is withdrawn
+- **WHEN** the *card* shows "✅ confirmed — @<login>", and its requester asks to close it as cancelled
+- **THEN** the *card* keeps that line, gets "⏹ withdrawn: <why>" and `aimost_closed`; a close as expired of the same *card* would change nothing
+Test: NEW — `tests/test_edge.py` (EdgeCards.test_a_confirmed_card_is_withdrawn)
+
+### Requirement: A props prefix mismatch is named
+A post sent to the *[edge](../../../docs/glossary.md#edge)* as a *[card](../../../docs/glossary.md#card)* request or an admin request may carry no key under the *edge*'s own props prefix but the same key under another prefix — `aimost_card_request` or `aimost_admin` where `chat_card_request` or `chat_admin` is read.
+The *edge* SHALL refuse such a post with one line naming both prefixes and the setting that fixes it.
+The line SHALL read `props prefix mismatch — the request carries <their key>, this edge reads <its key>: set AIMOST_PROPS_PREFIX=<its prefix> for the bridge (or <its prefix> in <config>/props-prefix)`.
+Another prefix is a word that the prefix rule of "One props prefix per chat server" accepts, other than the *edge*'s own.
+
+The refusal SHALL reach the requesting *[bot](../../../docs/glossary.md#bot)* the way every refusal of the request does — as the answer of the command it called — and SHALL NOT be posted where people read.
+The *edge* SHALL do nothing else with the post: it is not marked served, no *card* is drawn and no admin step is taken.
+A post that carries the *edge*'s own key SHALL be served as before, whatever other keys it carries.
+
+#### Scenario: a bridge without the server's prefix asks for a card
+- **WHEN** the *edge* runs with prefix `chat`, and a *bot* calls `/agent card` with a request post whose props carry `aimost_card_request`
+- **THEN** the answer is `refused: props prefix mismatch — the request carries aimost_card_request, this edge reads chat_card_request: set AIMOST_PROPS_PREFIX=chat for the bridge (or chat in <config>/props-prefix)`, no *card* appears, and the same request sent again under `chat_card_request` within its 60 seconds is served
+Test: `tests/test_edge.py` (EdgeCards.test_a_request_under_another_prefix_is_named) — NEW
+
+#### Scenario: an admin request under another prefix
+- **WHEN** the *edge* runs with prefix `chat`, and a *bot* sends an admin request whose props carry `aimost_admin`
+- **THEN** the answer is the admin refusal with the same line naming `aimost_admin` and `chat_admin`, and no *card* goes to the admins
+Test: `tests/test_admin.py` (Refusals.test_an_admin_request_under_another_prefix_is_named) — NEW
+
+#### Scenario: a post that is no request at all
+- **WHEN** a *bot* calls `/agent card` with a post that carries no `<prefix>_card_request` key under any prefix
+- **THEN** the answer is `refused: the post is not a card request`, as before
+Test: `tests/test_edge.py` (EdgeCards.test_a_request_under_another_prefix_is_named) — NEW
+
+### Requirement: The setup check compares the props prefixes
+`aimost setup --check` SHALL, for every connection whose *[edge account](../../../docs/glossary.md#edge-account)* resolves, call `/agent edge` with the first *bot* whose token answers, in that *bot*'s direct message with the *edge account*, and print one line about the props prefix.
+The *[bridge](../../../docs/glossary.md#bridge)*'s side is the prefix of the process that runs the check; a *bridge* in a container is checked by running the check inside the container.
+
+The line SHALL be one of:
+- `✓ <connection>: props prefix <p> — the edge's and this machine's agree`;
+- `✗ <connection>: props prefix — this machine writes <mine>_*, the edge reads <theirs>_*: set AIMOST_PROPS_PREFIX=<theirs> where the bridge runs (or <theirs> in <config>/props-prefix), then restart the bridge services`, and the check exits non-zero;
+- a warning, marked `!`: `<connection>: the edge's props prefix not read (<why>) — an edge older than this bridge, or not answering`, which does not make the check fail.
+
+#### Scenario: a container started without the prefix
+- **WHEN** the *edge* answers `edge 0.2.12 prefix chat`, and the check runs where `AIMOST_PROPS_PREFIX` is not set
+- **THEN** the ✗ line names `aimost_*`, `chat_*` and `AIMOST_PROPS_PREFIX=chat`, and the exit code is not 0
+Test: `tests/test_setup.py` (EdgeAccount.test_the_props_prefix_is_compared) — NEW
+
+#### Scenario: the prefixes agree
+- **WHEN** the *edge* answers `prefix chat`, and the check runs with `AIMOST_PROPS_PREFIX=chat`
+- **THEN** the ✓ line, and the props prefix adds no failure
+Test: `tests/test_setup.py` (EdgeAccount.test_the_props_prefix_is_compared) — NEW
+
+#### Scenario: an older edge
+- **WHEN** the *edge* answers "Unknown subcommand `edge`"
+- **THEN** the warning line, and the props prefix adds no failure
+Test: `tests/test_setup.py` (EdgeAccount.test_the_props_prefix_is_compared) — NEW
