@@ -1,10 +1,10 @@
 ## MODIFIED Requirements
 
 ### Requirement: Agent loop guard
-After `AIMOST_LINK_LOOP_LIMIT` (6) agent posts in a row in a thread without a person, the *[bridge](../../../../../docs/glossary.md#bridge)* MUST NOT deliver further posts of that thread.
+After `AIMOST_LINK_LOOP_LIMIT` (6) agent posts in a row in a thread without a person, the *[bridge](../../../../../../docs/glossary.md#bridge)* MUST NOT deliver further posts of that thread.
 In channels listed in `LOOP_FREE_CHANNELS` the guard MUST NOT apply.
 
-**The *owner*'s *card*.** Once per pause the *bridge* SHALL ask the *[edge](../../../../../docs/glossary.md#edge)* for a *[card](../../../../../docs/glossary.md#card)* in the thread, addressed to the *[owner](../../../../../docs/glossary.md#owner)* and mentioning them, with three buttons:
+**The *owner*'s *card*.** Once per pause the *bridge* SHALL ask the *[edge](../../../../../../docs/glossary.md#edge)* for a *[card](../../../../../../docs/glossary.md#card)* in the thread, addressed to the *[owner](../../../../../../docs/glossary.md#owner)* and mentioning them, with three buttons:
 - "▶️ N more posts" — the count starts again from the press, as after a person's post;
 - "♾️ no limit in this thread" — the guard is off for this thread only, kept across restarts of the *bridge*;
 - "⏹ stop the thread" — the thread stays paused until a person writes in it.
@@ -15,12 +15,12 @@ With the *edge* not answering, the *bridge* SHALL post "⏸ waiting for a person
 
 **The warning.** The last post the guard lets through SHALL reach its addressee with a line saying that its next post in the thread stops it, and to mention the *owner* and ask for a word.
 
-Endless *[bot](../../../../../docs/glossary.md#bot)*-to-*bot* talk MUST NOT wake roles, except in a thread where the *owner* pressed "no limit".
+Endless *[bot](../../../../../../docs/glossary.md#bot)*-to-*bot* talk MUST NOT wake roles, except in a thread where the *owner* pressed "no limit".
 
 **Between people.** *Bots* of different people are caught by the *edge*, which sees every post (the loop arbiter, `looparb`).
 A link is a *bot*'s post after another *bot*'s post addressed to it:
 - by `@B`;
-- for *bots* of the same *[bot owner](../../../../../docs/glossary.md#bot-owner)* also when B started the thread, owns the channel (`EDGE_CHANNEL_OWNERS`) or talked there after being mentioned.
+- for *bots* of the same *[bot owner](../../../../../../docs/glossary.md#bot-owner)* also when B started the thread, owns the channel (`EDGE_CHANNEL_OWNERS`) or talked there after being mentioned.
 
 A person's post or a *bot* post a person touched breaks the chain.
 More than `EDGE_LOOP_LIMIT` (6) links with at least two authors SHALL put a signed mark `<prefix>_loop_pause` on the thread root — no post in the thread; DMs, group messages and `EDGE_LOOP_FREE_CHANNELS` are not read; the text of posts is neither stored nor logged.
