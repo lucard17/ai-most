@@ -20,8 +20,8 @@ The default set: ``dm``, ``mention``, ``top <channel> -> <role>`` for each ``CHA
 Someone else's thread reaches the role only by a mention, or in full after ``aimost inbox follow``; ``mute`` silences a
 thread except mentions. A post by another bot (a colleague's agent) — only when it mentions the role's bot, as ``peer``;
 other bots' posts (buttons, CI, automation) — never. Not delivered: own posts, system posts, webhook posts, progress posts,
-and everything after ``AIMOST_LINK_LOOP_LIMIT`` (6) agent posts in a row in a thread without a person — then "⏸ waiting for
-a person" (not in ``LOOP_FREE_CHANNELS``).
+and everything after ``AIMOST_LINK_LOOP_LIMIT`` (6) agent posts in a row in a thread without a person — then the owner gets
+a card "N more / no limit in this thread / stop" (``loopcard``; not in ``LOOP_FREE_CHANNELS``).
 
 **Receipts** — reactions of the addressee's bot: 📬 in the inbox (⌨️ — the role is in CLI mode), 👀 read (inbox ack),
 ⚠️ an owner's post reached nobody where an agent was expected, or mentions a ``@name`` that does not exist.
@@ -55,7 +55,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from . import (activity, askstore, attest, commands, confirm, connections, heartbeat, hours, inbox, linkctx, mattermost, paths,
-               prefixsuggest, trace, waiting, ws, looparb)
+               prefixsuggest, trace, waiting, ws, looparb, loopcard)
 from .names import P
 
 Connection = connections.Connection
@@ -232,7 +232,8 @@ class Link:
         except OSError:
             pass
         self.threads: Dict[str, List[dict]] = {}
-        self.paused: Set[str] = set()
+        self.loop_state_path = state_dir() / f"{self.name}.loop-guard.json"
+        self.loop_tail = 0
         self.loop_free = {x.strip() for x in c.get("LOOP_FREE_CHANNELS", "").split(",") if x.strip()}
         self.routes, self.routes_src = load_routes(c)
         self.check_routes()
@@ -478,25 +479,26 @@ class Link:
         jsave(path, loops)
 
     def loop_guard(self, p: dict, who: str, ch: Optional[dict] = None) -> bool:
+        """True — the post is stopped: more than ``LOOP_LIMIT`` agent posts in a row without a person (``loopcard`` asks the
+        owner what next). ``loop_tail`` keeps the count for the warning on the last post let through."""
+        self.loop_tail = 0
         root = p.get("root_id")
-        if not root or (ch or {}).get("name") in self.loop_free:
+        if not root or (ch or {}).get("name") in self.loop_free or loopcard.is_free(self, root):
             return False
+        since = loopcard.reset_at(self, root)       # the owner's "N more": a person's word at that moment
         tail = 0
         thread = self.thread(root, who)
         for x in reversed([x for x in thread if x["create_at"] <= p["create_at"] and not x.get("type")
                            and not attest.is_edge_post(x, self.ctx.edge_id())]):
-            if self.role(x["user_id"]) == "peer" and not self.owner_touched(x, thread):
+            if x["create_at"] > since and self.role(x["user_id"]) == "peer" and not self.owner_touched(x, thread):
                 tail += 1
             else:
                 break
+        self.loop_tail = tail
         if tail <= LOOP_LIMIT:
+            loopcard.lift(self, root)        # a chain under the limit: whatever broke it, the pause is over
             return False
-        if root not in self.paused:
-            self.paused.add(root)
-            self.api("POST", "/posts", {"channel_id": p["channel_id"], "root_id": root,
-                                        "message": f"⏸ waiting for a person — {LOOP_LIMIT} agent posts in a row "
-                                                   "without one"}, who=who)
-            log(f"[{self.name}] thread {root[:6]}: loop guard")
+        loopcard.trip(self, p, who, root)
         return True
 
     # ── reactions ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -840,10 +842,14 @@ class Link:
             # names another bot is not ours
             if card["requester"] == self.ids[who] and card.get("kind") in ("ask", "confirm"):
                 sink = (props.get(P("ask")) or {}).get("sink") if props.get(P("answers")) else None
+                if (props.get(P("ask")) or {}).get("sink") == loopcard.SINK:
+                    sink = loopcard.SINK             # its "🚫 Decline" closes the card without an answer
                 if sink == COMMAND_SINK:
                     self.on_command_answer(p, who)
                 elif sink == prefixsuggest.SINK:
                     prefixsuggest.on_answer(self, p, who)
+                elif sink == loopcard.SINK:
+                    loopcard.on_answer(self, p, who)
                 else:
                     waiting.on_post(self.c, p, who)
                 if card.get("kind") == "confirm":
@@ -865,6 +871,8 @@ class Link:
                 self.on_command_answer(p, who)       # "the command is old — still needed?"
             elif sink == prefixsuggest.SINK:
                 prefixsuggest.on_answer(self, p, who)    # the prefix rename card: the owner's press only
+            elif sink == loopcard.SINK:
+                loopcard.on_answer(self, p, who)         # the loop guard's card: the owner's press only
             else:
                 waiting.on_post(self.c, p, who)      # answers, "not relevant", snoozes, discussions
             for fn in list(POST_HOOKS):
@@ -911,12 +919,15 @@ class Link:
             self.trace_post("not-routed", p, who, "edge-paused", role, ch, why=f"the edge paused the thread for {who}")
             return
         if self.loop_guard(p, who, ch):
+            loopcard.hold(self, p["root_id"], p["id"], who, role, "dm" if ch.get("type") == "D" else ch.get("name", ""))
             self.trace_post("not-routed", p, who, "loop-guard", role, ch,
                             why=f"more than {LOOP_LIMIT} agent posts in a row in the thread, no person in between")
             return
         chn = "dm" if ch.get("type") == "D" else ch.get("name", "")
         to = connections.thread_route(self.c, who, p.get("root_id") or "") or who
-        self.put(to, (p.get("message") or "") + mattermost.describe(p, lambda m, q: self.api(m, q, who=who)),
+        warn = loopcard.warning(getattr(self.ctx, "owner_login", "") or self.c.get("OWNER", "")) \
+            if role == "peer" and getattr(self, "loop_tail", 0) == LOOP_LIMIT else ""
+        self.put(to, (p.get("message") or "") + mattermost.describe(p, lambda m, q: self.api(m, q, who=who)) + warn,
                  sender=self.user(p["user_id"])["username"], kind="message", role=role, channel=chn,
                  thread=p.get("root_id") or p["id"], post=p["id"])
         self.trace_post("routed", p, who, why, role, ch, to=to, why=f"rule {why} matched for {who}")
@@ -925,6 +936,18 @@ class Link:
         st["got"] = got[-500:]
         log(f"[{self.name}] {to if to == who else who + ' → ' + to} ← @{self.user(p['user_id'])['username']} "
             f"({role}, {why}{', edit' if edit_mention else ''}, {chn})")
+
+    def release_held(self, h: dict) -> None:
+        """Hand over a post the loop guard stopped, once the owner let the thread go on (``loopcard``)."""
+        who = h["who"]
+        p = self.api("GET", f"/posts/{h['post']}", who=who)
+        if self.edge_paused(p, who):
+            return                           # the edge has paused the thread since: its mark wins
+        to = connections.thread_route(self.c, who, p.get("root_id") or "") or who
+        self.put(to, (p.get("message") or "") + mattermost.describe(p, lambda m, q: self.api(m, q, who=who)),
+                 sender=self.user(p["user_id"])["username"], kind="message", role=h.get("role") or "peer",
+                 channel=h.get("channel") or "", thread=p.get("root_id") or p["id"], post=p["id"])
+        self.react(p["id"], receipt(to), who)
 
     def trace_not_routed(self, p: dict, who: str, role: str, ch: dict) -> None:
         """``relevant`` found no route: record it where the code can tell why cheaply — a muted thread, or a post that names
