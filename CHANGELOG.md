@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.18 — 2026-12-14
+
+- A turn nobody typed needs a button for a dangerous command (#263): a turn started by a scheduled prompt (CronCreate, `/loop`), a cross-session delivery notice, `claude -p` or any unlisted origin was taken for the owner's own turn, so a command matching `confirm-patterns` ran without a confirmation. Now it needs `AIMOST_CONFIRM=<id>` as in a chat-started turn; `confirm-deny` never runs. Such a turn is not read-only. A role that deploys or merges through `claude -p` now waits for a press.
+- The life of a confirmation is a parameter (#263): `aimost confirm --ttl <seconds>` (or `ttl` in the spec) per card, `AIMOST_CONFIRM_TTL_S` (900) by default; each confirmation is checked against its own life, and the card names it. The default wait is at most 15 minutes, a later press arrives as an inbox event. An edge before 0.2.18 draws "15 minutes" and the bridge then holds the confirmation to 15 minutes; a longer life needs the new edge.
+
 ## 0.2.17 — 2026-12-14
 
 - The loop guard asks the owner what next instead of a bare "⏸ waiting for a person" (#260): after `AIMOST_LINK_LOOP_LIMIT` (6) agent posts in a row without a person, an edge card in the thread, to the owner and mentioning them — "▶️ 6 more posts" (the count starts again, the stopped posts are handed over), "♾️ no limit in this thread" (this thread only, kept across restarts), "⏹ stop the thread" (until a person writes). The sixth post reaches its addressee with a warning: the next post stops the thread — mention the owner and ask for a word. Bridge only; any edge from 0.2.0 draws the card.
