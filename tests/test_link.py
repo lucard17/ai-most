@@ -23,7 +23,8 @@ from itenv import IT, requires_mattermost
 
 from aimost import (askstore, cli_bot, commands, connections, dispatch, heartbeat, hours, inbox, link, linkctx, paths,
                     prefixsuggest, services, trace)
-from aimost import attest
+from aimost import attest, loopcard
+from aimost.names import P
 from aimost import mattermost as mm
 from aimost_admin import request
 
@@ -63,7 +64,9 @@ def fake_link(c=None, threads=None, humans=None):
     x.pressed = {}                    # post id → the edge's press records on it (what ``ctx.presses`` would read)
     x.ctx = types.SimpleNamespace(owner_ids=lambda role: {"OWN"}, edge="EDGE", edge_id=lambda: "EDGE",
                                   presses=lambda pid, who=None: x.pressed.get(pid, []))
-    x.paused, x.loop_free = set(), set()
+    x.loop_free = set()
+    x.loop_state_path, x.loop_tail = link.state_dir() / "t.loop-guard.json", 0
+    x.ctx.owner_login = "own"
     x.refused, x.alerted_ts = {}, 0.0
     x.sent = []
     x.api = lambda method, path, body=None, who=None: x.sent.append((method, path, body)) or {}
@@ -141,7 +144,7 @@ class Rules(IsolatedTest):
         p = {"id": "p7", "root_id": "R", "create_at": 7, "channel_id": "C"}
         self.assertTrue(x.loop_guard(p, "deployer", self.CH))
         self.assertTrue(x.loop_guard(p, "deployer", self.CH))
-        self.assertEqual(len([s for s in x.sent if "waiting for a person" in (s[2] or {}).get("message", "")]), 1,
+        self.assertEqual(len([s for s in x.sent if isinstance(s[2], dict) and "waiting for a person" in s[2].get("message", "")]), 1,
                          "said once per thread")
         self.assertFalse(x.loop_guard(dict(p, id="p6", create_at=6), "deployer", self.CH), "six in a row — fine")
         x.loop_free = {"agents"}
@@ -149,6 +152,102 @@ class Rules(IsolatedTest):
         posts[3]["props"] = {"aimost_answers": {"1": {"user_id": "OWN"}}}
         x = fake_link(threads={"R": posts})
         self.assertTrue(x.loop_guard(p, "deployer", self.CH), "a property a bot patched is no person taking part")
+
+    def _tripped(self, posts):
+        x = fake_link(threads={"R": posts})
+        p = {"id": "p7", "root_id": "R", "create_at": 7, "channel_id": "C"}
+        with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD"}) as ask:
+            self.assertTrue(x.loop_guard(p, "deployer", self.CH))
+            self.assertTrue(x.loop_guard(p, "deployer", self.CH))
+        self.assertEqual(ask.call_count, 1, "one card per pause")
+        return x, p, ask.call_args
+
+    def _press(self, x, option, uid="OWN", at=7.5):
+        q = loopcard.load(x)["R"]["q"]
+        x.pressed["CARD"] = [{"kind": "answer", "user_id": uid, "option": option, "at": at}]
+        loopcard.on_answer(x, {"id": "CARD", "channel_id": "C", "props": {P("question"): q}}, "deployer")
+
+    def test_the_loop_guard_asks_the_owner_with_three_buttons(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 8)]
+        x, p, call = self._tripped(posts)
+        payload = call.args[5]
+        self.assertEqual(payload["to"], ["own"])
+        self.assertEqual(payload["mention"], ["own"])
+        self.assertEqual(payload["spec"]["sink"], loopcard.SINK)
+        self.assertEqual(payload["spec"]["parts"][0]["options"],
+                         ["▶️ 6 more posts", "♾️ no limit in this thread", "⏹ stop the thread"])
+        self.assertEqual(call.kwargs["root_id"], "R")
+        self.assertFalse([s for s in x.sent if isinstance(s[2], dict) and "waiting for a person" in s[2].get("message", "")],
+                         "the card, not the line")
+
+    def test_more_counts_again_from_the_press(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 8)]
+        x, p, _ = self._tripped(posts)
+        self._press(x, 1, uid="H2")
+        self.assertTrue(x.loop_guard(p, "deployer", self.CH), "a press of someone who is not the owner changes nothing")
+        loopcard.hold(x, "R", "p7", "deployer", "peer", "random")
+        x.release_held = mock.Mock()
+        self._press(x, 1)
+        self.assertFalse(x.loop_guard(p, "deployer", self.CH), "the press is a person's word")
+        x.release_held.assert_called_once_with({"post": "p7", "who": "deployer", "role": "peer", "channel": "random"})
+        self.assertNotIn("held", loopcard.load(x)["R"])
+        posts += [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(8, 15)]
+        q = dict(p, id="p14", create_at=14)
+        with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD2"}) as ask:
+            self.assertFalse(x.loop_guard(dict(p, id="p13", create_at=13), "deployer", self.CH), "six after the press")
+            self.assertTrue(x.loop_guard(q, "deployer", self.CH), "the seventh after the press asks again")
+        self.assertEqual(ask.call_count, 1)
+
+    def test_no_limit_holds_for_this_thread_across_a_restart(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 30)]
+        x, p, _ = self._tripped(posts)
+        self._press(x, 2)
+        y = fake_link(threads={"R": posts, "S": [dict(r, id="S" if r["id"] == "R" else r["id"]) for r in posts]})
+        self.assertFalse(y.loop_guard(dict(p, id="p29", create_at=29), "deployer", self.CH))
+        with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD3"}):
+            self.assertTrue(y.loop_guard(dict(p, id="p29", root_id="S", create_at=29), "deployer", self.CH),
+                            "another thread keeps the guard")
+
+    def test_stop_keeps_the_thread_paused_without_a_new_card(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 10)]
+        x, p, _ = self._tripped(posts)
+        loopcard.hold(x, "R", "p7", "deployer", "peer", "random")
+        x.release_held = mock.Mock()
+        self._press(x, 3)
+        x.release_held.assert_not_called()
+        with mock.patch.object(loopcard.cardreq, "ask") as ask:
+            self.assertTrue(x.loop_guard(dict(p, id="p9", create_at=9), "deployer", self.CH))
+        ask.assert_not_called()
+        posts.append({"id": "h", "user_id": "H1", "create_at": 10})
+        self.assertFalse(x.loop_guard(dict(p, id="h", create_at=10), "deployer", self.CH), "a person's post lifts it")
+        self.assertFalse(loopcard.load(x)["R"]["paused"])
+
+    def test_the_edges_own_buttons_decline_stops_own_answer_goes_on(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 8)]
+        x, p, _ = self._tripped(posts)
+        q = loopcard.load(x)["R"]["q"]
+        x.pressed["CARD"] = [{"kind": "answer", "user_id": "OWN", "declined": True, "at": 7.5}]
+        loopcard.on_answer(x, {"id": "CARD", "props": {P("question"): q}}, "deployer")
+        self.assertTrue(loopcard.load(x)["R"]["paused"])
+        loopcard.save(x, {})
+        x, p, _ = self._tripped(posts)
+        q = loopcard.load(x)["R"]["q"]
+        x.pressed["CARD"] = [{"kind": "answer", "user_id": "OWN", "text": "go on, but sum up", "at": 7.5}]
+        loopcard.on_answer(x, {"id": "CARD", "props": {P("question"): q}}, "deployer")
+        self.assertFalse(x.loop_guard(p, "deployer", self.CH))
+
+    def test_the_last_post_let_through_carries_the_warning(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 7)]
+        x = fake_link(threads={"R": posts})
+        self.assertFalse(x.loop_guard({"id": "p6", "root_id": "R", "create_at": 6, "channel_id": "C"}, "deployer", self.CH))
+        self.assertEqual(x.loop_tail, link.LOOP_LIMIT)
+        self.assertIn("mention @own", loopcard.warning("own"))
 
     def test_a_forged_record_post_is_a_post_in_the_loop_guards_count(self):
         base = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
