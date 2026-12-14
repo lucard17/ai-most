@@ -241,6 +241,25 @@ class Rules(IsolatedTest):
         loopcard.on_answer(x, {"id": "CARD", "props": {P("question"): q}}, "deployer")
         self.assertFalse(x.loop_guard(p, "deployer", self.CH))
 
+    def test_a_person_post_no_bot_got_still_ends_the_pause(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 8)]
+        x, p, _ = self._tripped(posts)
+        posts.append({"id": "h", "user_id": "H2", "create_at": 7.2})      # a colleague, no mention: no bot gets it
+        posts += [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(8, 15)]
+        self.assertFalse(x.loop_guard(dict(p, id="p8", create_at=8), "deployer", self.CH))
+        self.assertFalse(loopcard.load(x)["R"]["paused"])
+        with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD2"}) as ask:
+            self.assertTrue(x.loop_guard(dict(p, id="p14", create_at=14), "deployer", self.CH))
+        self.assertEqual(ask.call_count, 1, "the next stop asks again, not silently")
+
+    def test_a_post_stopped_for_two_of_our_bots_is_handed_to_both(self):
+        x = fake_link()
+        loopcard.hold(x, "R", "p7", "deployer", "peer", "random")
+        loopcard.hold(x, "R", "p7", "reviewer", "peer", "random")
+        loopcard.hold(x, "R", "p7", "deployer", "peer", "random")
+        self.assertEqual([h["who"] for h in loopcard.load(x)["R"]["held"]], ["reviewer", "deployer"])
+
     def test_the_last_post_let_through_carries_the_warning(self):
         posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
                 [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 7)]

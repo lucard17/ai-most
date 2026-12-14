@@ -495,9 +495,8 @@ class Link:
             else:
                 break
         self.loop_tail = tail
-        if tail == 0:
-            loopcard.lift(self, root)
         if tail <= LOOP_LIMIT:
+            loopcard.lift(self, root)        # a chain under the limit: whatever broke it, the pause is over
             return False
         loopcard.trip(self, p, who, root)
         return True
@@ -843,6 +842,8 @@ class Link:
             # names another bot is not ours
             if card["requester"] == self.ids[who] and card.get("kind") in ("ask", "confirm"):
                 sink = (props.get(P("ask")) or {}).get("sink") if props.get(P("answers")) else None
+                if (props.get(P("ask")) or {}).get("sink") == loopcard.SINK:
+                    sink = loopcard.SINK             # its "🚫 Decline" closes the card without an answer
                 if sink == COMMAND_SINK:
                     self.on_command_answer(p, who)
                 elif sink == prefixsuggest.SINK:
@@ -940,6 +941,8 @@ class Link:
         """Hand over a post the loop guard stopped, once the owner let the thread go on (``loopcard``)."""
         who = h["who"]
         p = self.api("GET", f"/posts/{h['post']}", who=who)
+        if self.edge_paused(p, who):
+            return                           # the edge has paused the thread since: its mark wins
         to = connections.thread_route(self.c, who, p.get("root_id") or "") or who
         self.put(to, (p.get("message") or "") + mattermost.describe(p, lambda m, q: self.api(m, q, who=who)),
                  sender=self.user(p["user_id"])["username"], kind="message", role=h.get("role") or "peer",

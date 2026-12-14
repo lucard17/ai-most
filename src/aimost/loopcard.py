@@ -12,6 +12,8 @@ The edge adds its own "✍️ own answer" (taken as "N more": the owner's word) 
 
 The edge down — the old line "⏸ waiting for a person" with what to do in words (write in the thread).
 
+Settings: ``AIMOST_LINK_LOOP_LIMIT`` (6), ``AIMOST_LINK_LOOP_HELD_MAX`` (20) stopped posts kept per thread.
+
 State: ``<link state>/<connection>.loop-guard.json`` — per thread root: ``paused`` (the card or the line is out),
 ``reset_at`` (ms of the last "N more" press: posts up to it are not counted), ``free`` (no limit), ``q``/``post`` (the
 card), ``role`` (whose bot asked for it), ``held`` (the posts it stopped — handed over on "N more" and "no limit"). The
@@ -29,12 +31,18 @@ from . import cardreq, questions
 from .names import P
 
 SINK = "aimost:loop-guard"
-HELD_MAX = 20
 MORE, FREE, STOP = 1, 2, 3
 
 
 def limit() -> int:
     return int(os.environ.get("AIMOST_LINK_LOOP_LIMIT", "6"))
+
+
+def held_max() -> int:
+    return int(os.environ.get("AIMOST_LINK_LOOP_HELD_MAX", "20"))
+
+
+KEEP_S = 7 * 86400     # a thread's record without a pause, a limit off or held posts is dropped after this
 
 
 def log(m: str) -> None:
@@ -53,6 +61,10 @@ def load(link) -> dict:
 
 def save(link, st: dict) -> None:
     from .link import jsave
+    old = time.time() - KEEP_S
+    for r in [r for r, t in st.items() if not (t.get("paused") or t.get("free") or t.get("held"))
+              and (t.get("at") or 0) < old and (t.get("reset_at") or 0) / 1000 < old]:
+        del st[r]
     jsave(_path(link), st)
 
 
@@ -140,8 +152,8 @@ def hold(link, root: str, post: str, who: str, role: str, channel: str) -> None:
     """Remember a post the guard stopped: "N more" and "no limit" hand it over."""
     st = load(link)
     t = st.setdefault(root, {})
-    held = [h for h in t.get("held", []) if h.get("post") != post]
-    t["held"] = (held + [{"post": post, "who": who, "role": role, "channel": channel}])[-HELD_MAX:]
+    held = [h for h in t.get("held", []) if (h.get("post"), h.get("who")) != (post, who)]   # one post, several of our bots
+    t["held"] = (held + [{"post": post, "who": who, "role": role, "channel": channel}])[-held_max():]
     save(link, st)
 
 
@@ -154,7 +166,8 @@ def reset_at(link, root: str) -> int:
 
 
 def lift(link, root: str) -> None:
-    """A person wrote in the thread: the pause is over (the next trip asks again)."""
+    """The chain is broken — a person wrote in the thread, whether or not the post reached a bot: the pause is over (the
+    next trip asks again)."""
     st = load(link)
     t = st.get(root)
     if t and (t.get("paused") or t.get("held")):

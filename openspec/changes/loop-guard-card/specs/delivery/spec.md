@@ -15,7 +15,7 @@ With the *edge* not answering, the *bridge* SHALL post "⏸ waiting for a person
 
 **The warning.** The last post the guard lets through SHALL reach its addressee with a line saying that its next post in the thread stops it, and to mention the *owner* and ask for a word.
 
-Endless *[bot](../../../../../docs/glossary.md#bot)*-to-*bot* talk MUST NOT wake roles.
+Endless *[bot](../../../../../docs/glossary.md#bot)*-to-*bot* talk MUST NOT wake roles, except in a thread where the *owner* pressed "no limit".
 
 **Between people.** *Bots* of different people are caught by the *edge*, which sees every post (the loop arbiter, `looparb`).
 A link is a *bot*'s post after another *bot*'s post addressed to it:
