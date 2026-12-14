@@ -58,7 +58,7 @@ While the mark exists, the peer guard sees every tool call, and a tool nobody li
 - **Edit, Write and NotebookEdit** pass only for a file inside a scratch directory.
   The scratch directories are `/tmp` (or `AIMOST_PEER_TMP`), the directories in `AIMOST_PEER_WRITABLE` (separated by `:`) and the lines of `<config>/peer-writable`.
   A path is resolved to its real location first, so a link out of `/tmp` does not help.
-- A command that starts with `AIMOST_CONFIRM=<id>` passes when that confirmation is unused and at most 15 minutes old; see section 4.
+- A command that starts with `AIMOST_CONFIRM=<id>` passes when that confirmation is unused and within its life (15 minutes by default); see section 4.
 - **Tools that only read** (for Claude Code `Read`, `Grep`, `Glob`, `WebFetch` and the like) pass.
   Any other tool is refused with a reason that names it: an MCP tool, a subagent tool (`Task`, `Agent`), a tool the harness's adapter does not list.
   The owner adds the tools they know never to write in `<config>/peer-tools`, one name per line, blank lines and `#` comments ignored.
@@ -72,6 +72,11 @@ The mark also goes away at the end of a turn when nothing waits in the inbox.
 ## 4. Dangerous actions need a button
 
 A turn that starts from the owner's chat message has the mark `<role>.chat`, and the confirmation guard then looks at Bash commands.
+So does a turn that a scheduled prompt started — Claude Code's `CronCreate` or `/loop` — even with no mark: such a prompt is not the owner's word, whoever set the schedule, so a dangerous command in it needs a button as from chat.
+The guard learns it from the transcript, where the harness records a scheduled turn's start with `turnOrigin: scheduled` and no `origin`; the owner's typing of an earlier turn does not carry over into it.
+Any other prompt nobody typed — a cross-session delivery notice (`turnOrigin: system`), `claude -p` (`sdk`), a kind a later Claude Code adds — is held the same way; only a task notification and the "limit reset, continue" prompt go on with the turn they belong to, so a turn of the owner's stays the owner's.
+The owner typing into a scheduled turn does not lift the need of a button — strict on purpose; the owner's next turn of their own is theirs.
+A scheduled turn is not read-only: only a peer's post handed into it makes the rest of it so.
 
 - A command that matches `confirm-deny` never runs from chat; the built-in pattern is writing SQL through a database client.
   A line `# hint: <text>` right above a pattern, with no blank line between them, tells the session what to do instead, and the guard's refusal shows it; any other comment is free text, and `confirm-patterns` takes no hints.
@@ -94,11 +99,15 @@ The bot posts a short [card](glossary.md#card) request and calls the slash comma
 The card is a post of the [edge account](glossary.md#edge-account), never of the bot, and its first line names the bot that asks; the bridge takes it as its own only when its author is the edge account, it answers this request and it names this bot, then deletes the request and waits.
 When the wait ends with a press, `aimost confirm --json` prints who pressed — the login and id from the edge account's record, never from the card — so a tool that runs a step of a particular person checks it was that person; `--to` only mentions.
 With the edge down, the confirmation is refused with exit code 3 before anything is shown to the owner.
-A confirmation lives 15 minutes from the post of its card, and the default wait of `aimost confirm` is that life: when it ends with no press, the command ends with exit code 2 and closes the card as "⌛ expired without an answer".
+A confirmation lives from the post of its card for its life: `--ttl <seconds>`, else `ttl` in the spec, else `AIMOST_CONFIRM_TTL_S` (900 seconds — 15 minutes); a positive number of seconds, at most a week, or the command refuses with exit code 2 (`ttl` in the spec — code 4).
+The card's rule line names that life ("one action, 1 hour"), the record and the mark keep it, and every check of age — the guard, the bridge's reading of a late press and its closing of the card — uses that confirmation's own life; a record written by an older release lives the 15 minutes its card showed.
+The rule line the owner saw is part of what the edge records, so a mark file given a longer life than its card named is not attested.
+An edge older than this setting ignores the life and draws its own 15 minutes; the confirmation then lives the 15 minutes its card says, and `aimost confirm` says so.
+The default wait of `aimost confirm` is the life, at most 15 minutes: a longer life leaves the card open after the wait (exit code 2), and a later press comes as an event; when the wait reaches the end of the life with no press, the command ends with exit code 2 and closes the card as "⌛ expired without an answer".
 When a shorter `--timeout` runs out first (exit code 2), the card stays open for the rest of the life, and the session need not wait; at the end of the life the bridge closes the card on its next pass, after reading the presses on it first.
 When the edge does not answer a close, the bridge tries again on each pass, within a week.
 The session keeps a record of each confirmation from the post of its card, `pending/<id>.json` beside its marks, for a week; the record gets the outcome — the answer and who pressed, or the close — and the bridge reads only a record with no outcome whose wait has ended, so a press is told once.
-A later press reaches the session as an `answer` event that wakes it: after ✅ the bridge writes the mark from the edge's record, as the waiting command would have, and the event says to repeat the command with `AIMOST_CONFIRM=<id>`; after ❌ it says not to run it; a press later than 15 minutes writes no mark and says to ask again.
+A later press reaches the session as an `answer` event that wakes it: after ✅ the bridge writes the mark from the edge's record, as the waiting command would have, and the event says to repeat the command with `AIMOST_CONFIRM=<id>`; after ❌ it says not to run it; a press later than the life writes no mark and says to ask again.
 The event is only a notice: a command passes through the mark written from the record, never through the inbox, and a mark the session already has, spent or not, is not written again.
 
 **Closing a confirmation.** `aimost post --cancel <confirmation id|post id> "<why>"` closes the role's own confirmation card: the edge removes the buttons and adds "⏹ cancelled: <why>", and a waiting `aimost confirm` stops (exit code 2).
@@ -116,13 +125,14 @@ The session repeats the command with `AIMOST_CONFIRM=<id>` in front, and before 
 The card shows the `commands` of the spec in a code block, so the owner sees what will run.
 A dangerous command that is not a merge passes only when the text after the prefix is one of those commands as a whole, runs of spaces collapsed.
 A prefix or a chain does not match: `deploy.sh prod && rm -rf data` is not `deploy.sh prod`.
-A command that does not match is refused and the confirmation stays unspent, so the session can correct itself within the 15 minutes; a confirmation without `commands` covers no such command.
+A command that does not match is refused and the confirmation stays unspent, so the session can correct itself within the life; a confirmation without `commands` covers no such command.
 Each listed command goes through once, in any order, and the confirmation is spent when the last one has run: an action of four steps is one "yes".
-A second run of a listed command, or any use after 15 minutes, is refused; what has run is kept per command in a ledger of the bridge's state, so setting the mark's file back to unused does not give a command a second run.
-The hook checks the mark against the server: the record's author is the edge account, the pressing user is allowed, the id matches, the record is at most 15 minutes old, the card it names is a post of the edge account that names the role's bot as its requester and still has the text the edge read, and the commands and merges in the mark's file are exactly what the card showed.
+A second run of a listed command, or any use after the life, is refused; what has run is kept per command in a ledger of the bridge's state, so setting the mark's file back to unused does not give a command a second run.
+The hook checks the mark against the server: the record's author is the edge account, the pressing user is allowed, the id matches, the record is no older than the life its card named, the card it names is a post of the edge account that names the role's bot as its requester and still has the text the edge read, and the commands and merges in the mark's file are exactly what the card showed.
 A mark written by hand has no such record and is refused; with the chat server unreachable the command is refused after about five seconds with "chat unreachable, retry later".
 A card that is gone fails that check as not attested: the guard stays closed, but the session loses a ✅ it was given.
-So `/post delete` never takes a finished card younger than `EDGE_CARD_KEEP_MIN` minutes from its last edit, and the setting never goes under 15, the life of a confirmation: a deletion within that life could take a ✅ from a session that is about to spend it (see [admin relay](admin-relay.md#what-post-delete-takes-of-the-edges-own-posts)).
+So `/post delete` never takes a finished card younger than `EDGE_CARD_KEEP_MIN` minutes from its last edit, and the setting never goes under 15, the default life of a confirmation: a deletion within that life could take a ✅ from a session that is about to spend it (see [admin relay](admin-relay.md#what-post-delete-takes-of-the-edges-own-posts)).
+The edge does not know a longer life a card was asked for, so where confirmations live longer, set `EDGE_CARD_KEEP_MIN` on the edge to at least that life.
 
 A merge is stricter: `glab mr merge` and `gh pr merge` pass on `merges` only when the command is exactly one merge (optionally after `cd <dir> &&`) and the confirmation names that merge request in its `merges` field.
 A merge string inside a chain or a comment does not count, and a confirmation with no `merges` covers no merge; such a command is compared with `commands` like any other.
@@ -140,11 +150,11 @@ In a thread where another's *bot* of that role asked, a caller it does not list 
 The *bridge* refuses in the command post's thread, writing nothing:
 - a caller who is not the *owner*, a *[co-owner](glossary.md#co-owner)* or a *[confirmer](glossary.md#confirmer)* of the role;
 - a merge request a plugin's merge request card reports merged or closed (a draft is named in the answer, and one no plugin knows is not checked, which the answer says);
-- a command post older than 15 minutes by the server's time or by its own (`AIMOST_MERGE_TTL_S` may shorten it, a value that is not a finite number keeps 15 minutes) — an old `/merge` never gets the "still needed?"
+- a command post older than the life of a confirmation (`AIMOST_CONFIRM_TTL_S`, 15 minutes by default) by the server's time or by its own (`AIMOST_MERGE_TTL_S` may shorten it, a value that is not a finite number keeps that life) — an old `/merge` never gets the "still needed?"
   buttons of an old command, because a merge needs a fresh word.
 
 Otherwise it writes the role's mark — `merges` the one merge request, no `commands`, its record the command post — and puts one `answer` event: "merge ai-most#230 allowed by @ann with /merge — run it with `AIMOST_CONFIRM=<id>`".
-The guard spends it as any confirmation of a merge, once and within 15 minutes, and reads the command post from the server again: the *edge account* wrote it, the *owner*'s key signed it, it is addressed to the role's *bot* (and names this role, when it names one), its caller may confirm, it is young enough, and it names the mark's one merge request.
+The guard spends it as any confirmation of a merge, once and within that time, and reads the command post from the server again: the *edge account* wrote it, the *owner*'s key signed it, it is addressed to the role's *bot* (and names this role, when it names one), its caller may confirm, it is young enough, and it names the mark's one merge request.
 It covers that merge and nothing else: a deploy under its id is refused as a command it does not list, and a mark widened to a second merge request is not attested.
 When the guard refuses a merge, its hint names `/merge` beside `aimost confirm`.
 

@@ -47,3 +47,4 @@ An idea becomes a change only through its own proposal; rejected ideas are not k
 - 2026-12-12 — bot posts: a merge request announcement could expire "N days after the merge", which needs the bridge or the edge to learn the merge.
 - 2026-12-12 — bot posts: `aimost post --kind` and `--expire` with `--ask`, `--pin` and `--edit` (a question keeps its own `--ttl`).
 - 2026-12-12 — bot posts: the bridge could tell the edge which posts carry a term, so the expiry pass would not read every bot channel each night.
+- 2026-12-14 — the confirmation guard passes a dangerous command when the turn's start lies beyond the transcript tail (4000 records): the answer is `unknown`, fail-open like the peer guard; and the `codex` adapter has no `scheduled` or `system` kind of turn.

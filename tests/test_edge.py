@@ -573,6 +573,16 @@ class EdgeCards(World):
         self.assertIn("@alice-deployer", card["message"].splitlines()[0], "the first line names the bot that asks")
         self.assertIn("ansible-playbook deploy.yml", card["message"])
 
+    def test_the_card_names_the_life_the_request_asks(self):
+        """(edge, "The edge publishes a card on its bot's request") ``life_s`` beside the description: the rule line
+        names it; a request without it gets the default 15 minutes; one that is not a life is refused."""
+        e = self.edge()
+        self.assertTrue(self.card(e, self.confirm_payload(life_s=3600))["message"].endswith("one action, 1 hour._"))
+        self.assertTrue(self.card(e, self.confirm_payload(), rid="RQ2")["message"].endswith("one action, 15 minutes._"))
+        for i, bad in enumerate((0, -1, "3600", True, 8 * 24 * 3600)):
+            self.request(self.confirm_payload(life_s=bad), rid=f"RB{i}")
+            self.refused(self.serve(e, f"RB{i}"), "the life of the confirmation (life_s)")
+
     def test_the_card_is_drawn_in_the_requests_thread(self):
         e = self.edge()
         card = self.card(e, self.confirm_payload(), root="ROOT")

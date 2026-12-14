@@ -49,9 +49,11 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import attest, cardreq, connections, inbox, mattermost, paths, questions
 from . import names
+from .confirm_spec import LIFE_MAX_S, parse_life
 from .names import P
 
-TTL_S = 900
+TTL_S = 900                      # the default life of a confirmation; the setting is AIMOST_CONFIRM_TTL_S (``ttl_s``)
+WAIT_MAX_S = 900                 # the default wait of ``aimost confirm``: the life, but no longer than this
 MERGE_KIND = "merge-command"     # the ``kind`` of a mark the bridge writes for a ``/merge`` command post
 MERGE_REF = re.compile(r"[A-Za-z0-9._-]+[!#][0-9]+")
 PENDING_KEEP_S = 7 * 24 * 3600   # the session's record of a confirmation is kept a week (a late press is told "too old")
@@ -241,21 +243,49 @@ def merge_ref(command: str, cwd: str = "") -> Optional[str]:
     return f"{repo.rstrip('/').rsplit('/', 1)[-1]}{'!' if gl else '#'}{nums[0]}"
 
 
+def ttl_s() -> float:
+    """The default life of a confirmation, from the post of its card: ``AIMOST_CONFIRM_TTL_S``, 900 seconds when unset or
+    not a positive finite number of seconds up to a week (nan would pass every age check)."""
+    return parse_life(os.environ.get("AIMOST_CONFIRM_TTL_S") or TTL_S, text=True) or float(TTL_S)
+
+
+def life_of(rec: Optional[dict]) -> float:
+    """The life of one confirmation, as its record or mark carries it (``life``); a record of an older release, which
+    carries none, lives the 15 minutes its card showed (``TTL_S``), whatever the setting says now."""
+    return parse_life((rec or {}).get("life")) or float(TTL_S)
+
+
+def expired(life: float) -> str:
+    """The refusal of a confirmation used up or past its life."""
+    return f"used or older than {ttl_words(life)}"
+
+
 def merge_ttl_s() -> float:
     """How old a ``/merge`` command post may be when the bridge takes it and when the guard spends its mark:
-    ``AIMOST_MERGE_TTL_S``, by default the life of a confirmation (15 minutes), never longer."""
+    ``AIMOST_MERGE_TTL_S``, by default the life of a confirmation (``ttl_s``), never longer."""
+    cap = ttl_s()
     try:
-        v = float(os.environ.get("AIMOST_MERGE_TTL_S") or TTL_S)
+        v = float(os.environ.get("AIMOST_MERGE_TTL_S") or cap)
     except ValueError:
-        v = TTL_S
+        v = cap
     if not math.isfinite(v):
-        v = TTL_S                        # nan would pass every age check, inf would be clamped anyway
-    return min(max(v, 0.0), float(TTL_S))
+        v = cap                          # nan would pass every age check, inf would be clamped anyway
+    return min(max(v, 0.0), cap)
 
 
 def ttl_words(seconds: float) -> str:
-    mins = int(seconds // 60)
-    return f"{mins} minute{'' if mins == 1 else 's'}" if seconds >= 60 and seconds % 60 == 0 else f"{int(seconds)} s"
+    """A life in words: "7 days", "1 hour", "15 minutes", "90 s"."""
+    s = float(seconds)
+    if s >= 86400 and s % 86400 == 0:
+        d = int(s // 86400)
+        return f"{d} day{'' if d == 1 else 's'}"
+    if s >= 3600 and s % 3600 == 0:
+        h = int(s // 3600)
+        return f"{h} hour{'' if h == 1 else 's'}"
+    if s >= 60 and s % 60 == 0:
+        mins = int(s // 60)
+        return f"{mins} minute{'' if mins == 1 else 's'}"
+    return f"{s:g} s"
 
 
 def merge_state(ref: str, conn: dict) -> Optional[str]:
@@ -415,12 +445,15 @@ def verify(role: str, mark: dict, cid: str, now: float, budget_s: float = attest
         return "not attested"
     if isinstance((post.get("props") or {}).get(CLOSED), dict):
         return "withdrawn"                  # the card is closed: the confirmation was withdrawn after its ✅
-    if now * 1000 - float(rec.get("record_at") or 0) > TTL_S * 1000:
-        return "used or older than 15 minutes"
+    # the life is the mark's, and the rule line the presser saw must name that very life: a mark file given a longer
+    # life than its card showed does not check
+    life = life_of(mark)
+    if now * 1000 - float(rec.get("record_at") or 0) > life * 1000:
+        return expired(life)
     if rec.get("hash") != attest.text_hash(strip_outcome(post.get("message") or "")):
         return "not attested"
     if list(rec.get("block") or []) != listed_commands(mark.get("commands") or []) \
-            or rec.get("rule") != rule_line(mark.get("merges") or []):
+            or rec.get("rule") != rule_line(mark.get("merges") or [], life):
         return "not attested"
     allrecs = attest.records(posts, edge, pid)
     if any(r.get("kind") == "confirm" and r.get("id") == cid and r.get("answer") == "no" and r.get("user_id") in allowed
@@ -461,14 +494,14 @@ def _verify_merge_command(conn: dict, role: str, mark: dict, now: float, posts: 
             return "not attested"           # a shared bot's login or another role's name is not this role
     ttl_ms = merge_ttl_s() * 1000
     if now * 1000 - float(post.get("create_at") or 0) > ttl_ms or now * 1000 - float(payload.get("at") or 0) > ttl_ms:
-        return "used or older than 15 minutes"
+        return expired(merge_ttl_s())
     return None
 
 
 def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[str] = None,
           merge: Optional[str] = None) -> Optional[str]:
     """Use confirmation ``cid`` of the role. None — spent now (the command may run); otherwise why not: ``missing``,
-    ``withdrawn`` (``aimost post --cancel`` withdrew it, here or on its card), ``used or older than 15 minutes``, ``not attested`` (the mark has no press record on the chat server that checks, or
+    ``withdrawn`` (``aimost post --cancel`` withdrew it, here or on its card), ``used or older than <its life>`` (``expired``), ``not attested`` (the mark has no press record on the chat server that checks, or
     the file's commands are not what the owner saw), ``chat unreachable, retry later``, and with ``command`` also
     ``not covered`` (it is not one of the record's ``commands`` — the record is left as it was) and ``already run`` (it ran
     under this confirmation).
@@ -496,8 +529,8 @@ def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[st
             return "missing"
         if rec.get("withdrawn") or _withdrawn_key(cid) in ledger_read(role):
             return "withdrawn"
-        if rec.get("used") is not False or now - float(rec.get("at") or 0) > TTL_S:
-            return "used or older than 15 minutes"
+        if rec.get("used") is not False or now - float(rec.get("at") or 0) > life_of(rec):
+            return expired(life_of(rec))
         cmd = None if command is None else normalize_command(command)
         if command is not None:
             listed = [normalize_command(c) for c in rec.get("commands") or [] if isinstance(c, str)]
@@ -508,7 +541,7 @@ def spend(role: str, cid: str, now: Optional[float] = None, command: Optional[st
         ledger = ledger_read(role)
         done = [k for k in ledger.get(str(rec.get("record")), []) if isinstance(k, str)]
         if key in done:
-            return "used or older than 15 minutes" if cmd is None else "already run"
+            return expired(life_of(rec)) if cmd is None else "already run"
         why = verify(role, rec, cid, now)
         if why:
             return why
@@ -578,7 +611,7 @@ def _journal_withdrawal(role: str, cid: str, why: str) -> None:
 
 # ── the post ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 def render_confirm(cid: str, action: str, details: str, agent: Optional[str], url: str, auth: Dict[str, str],
-                   done: Optional[dict] = None, to: Optional[List[str]] = None) -> Tuple[str, list]:
+                   done: Optional[dict] = None, to: Optional[List[str]] = None, life: float = TTL_S) -> Tuple[str, list]:
     """Message and attachments of a confirmation post: ✅/❌ buttons, or the outcome once pressed. Shared with the edge,
     which re-renders the post on a press."""
     head = f"🛡 **Confirm?** {action}" + (f"\n{details}" if details else "")
@@ -588,7 +621,7 @@ def render_confirm(cid: str, action: str, details: str, agent: Optional[str], ur
     ctx = {"kind": "confirm", "id": cid, "action": action, "details": details, "agent": agent, **auth}
     if to:
         ctx["to"] = list(to)
-    return head + "\n_One “yes” — one action, 15 minutes._", [{"actions": [
+    return head + f"\n_{rule([], life)}_", [{"actions": [
         {"id": "yes", "name": "✅ Confirm", "type": "button", "style": "good",
          "integration": {"url": url, "context": dict(ctx, answer="yes")}},
         {"id": "no", "name": "❌ Cancel", "type": "button", "style": "danger",
@@ -599,14 +632,16 @@ TEMPLATE = ("🛡 **Confirm: {do}**\n{why}\n{cards}\n**What happens:**\n{steps}\
             "**Rollback:** {rollback}\n_{rule}_")
 CARD = "- **MR:** [{ref}]({url}) «{title}» · {state} · CI on `{sha}` — {ci}"
 CARD_UNKNOWN = "- **MR:** {ref} — not checked (no answer about it)"
-RULE = "One “yes” — one action, 15 minutes."
+RULE = "One “yes” — one action, 15 minutes."   # the rule line of a confirmation of the default life, no merges
 DONE = {"yes": "✅ confirmed", "no": "❌ declined"}
 
 
-def rule(merges: Sequence[str]) -> str:
+def rule(merges: Sequence[str], life: float = TTL_S) -> str:
     """The line under the buttons: a merge is promised only for the merge requests in ``merges`` — not for numbers found
-    in the text."""
-    return f"Merge of {', '.join(merges)} — once each; anything else — one “yes”, one action; 15 minutes." if merges else RULE
+    in the text — and the confirmation's life is named."""
+    if merges:
+        return f"Merge of {', '.join(merges)} — once each; anything else — one “yes”, one action; {ttl_words(life)}."
+    return f"One “yes” — one action, {ttl_words(life)}."
 
 
 def commands_block(commands: Sequence[str]) -> str:
@@ -631,13 +666,13 @@ def card_line(c: dict) -> str:
 
 
 def render_confirm_spec(cid: str, spec: dict, cards: Sequence[dict], agent: Optional[str], url: str,
-                        auth: Dict[str, str], to: Optional[List[str]] = None) -> Tuple[str, list]:
+                        auth: Dict[str, str], to: Optional[List[str]] = None, life: float = TTL_S) -> Tuple[str, list]:
     """A confirmation post from a described action: the text by ``TEMPLATE`` and ✅/❌. On a press the edge keeps the
     text the presser saw and adds the outcome (``confirm_done``) — it does not rebuild the post from fields."""
     lines = [card_line(c) for c in cards]
     msg = TEMPLATE.format(do=spec["do"], why=spec["why"], cards=("\n" + "\n".join(lines) + "\n") if lines else "",
                           steps="\n".join(f"{i}. {x}" for i, x in enumerate(spec["steps"], 1)), keeps=spec["keeps"],
-                          commands=commands_block(spec.get("commands") or []), rollback=spec["rollback"], rule=rule(spec.get("merges") or []))
+                          commands=commands_block(spec.get("commands") or []), rollback=spec["rollback"], rule=rule(spec.get("merges") or [], life))
     ctx = {"kind": "confirm", "v": 2, "id": cid, "agent": agent, **auth}
     if to:
         ctx["to"] = list(to)
@@ -686,9 +721,19 @@ def listed_commands(commands: Sequence[str]) -> List[str]:
     return [str(c) for c in commands if str(c).strip()]
 
 
-def rule_line(merges: Sequence[str]) -> str:
-    """The last line of a confirmation post for these ``merges``, as the template draws it."""
-    return f"_{rule(merges)}_"
+def rule_line(merges: Sequence[str], life: float = TTL_S) -> str:
+    """The last line of a confirmation post for these ``merges`` and this life, as the template draws it."""
+    return f"_{rule(merges, life)}_"
+
+
+def drawn_life(message: str, merges: Sequence[str], asked: float) -> float:
+    """The life a confirmation card shows in its rule line: the one asked for, or the default an edge older than the
+    life setting draws whatever is asked; a line naming neither — the one asked for (such a card never attests)."""
+    line = split_rule(message)[1]
+    for life in (asked, float(TTL_S)):
+        if line == rule_line(merges, life):
+            return life
+    return asked
 
 
 def strip_outcome(message: str) -> str:
@@ -738,16 +783,22 @@ def deny_refusal(hits: Sequence[Tuple[int, str, str, str]]) -> str:
 
 
 def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str = "",
-            to: Sequence[str] = (), timeout: float = TTL_S, log: Callable[[str], None] = lambda m: None,
-            pressed: Optional[dict] = None) -> str:
+            to: Sequence[str] = (), timeout: Optional[float] = None, log: Callable[[str], None] = lambda m: None,
+            pressed: Optional[dict] = None, life: Optional[float] = None) -> str:
     """Post a confirmation of a described action (``confirm_spec.check`` passed) and wait for an allowed press. Returns
     the confirmation id on ✅; raises ConfirmError with code 1 on ❌, 2 on timeout, on a card closed meanwhile or ``to``
     outside the allowed list (no post), 3 when the role may not post, 4 when a merge request in ``merges`` is already
     merged or closed or an entry of ``commands`` matches ``confirm-deny`` (no post).
 
     The session's record of the confirmation (``pending/<id>.json``) is written when the card is posted and settled with
-    the outcome. A wait that reaches the end of the confirmation's life (15 minutes from the post — the default wait)
-    closes the card as expired; a shorter one leaves it open, and the bridge closes it at the end of the life."""
+    the outcome. The confirmation's life is ``life``, else the description's ``ttl``, else ``AIMOST_CONFIRM_TTL_S`` (900
+    s); the card names it, and the record and the mark keep it. The default wait is that life, at most ``WAIT_MAX_S``.
+    A wait that reaches the end of the life (from the post) closes the card as expired; a shorter one leaves it open, a
+    later press comes as an event, and the bridge closes the card at the end of the life."""
+    asked = parse_life(spec.get("ttl") if life is None else life)
+    if asked is None and (life is not None or spec.get("ttl") is not None):
+        raise ConfirmError(f"the life of a confirmation is a positive number of seconds, at most {LIFE_MAX_S}", 2)
+    asked = asked or ttl_s()
     hits = denied_commands(spec.get("commands") or [])
     if hits:
         raise ConfirmError(deny_refusal(hits), 4)
@@ -793,8 +844,10 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
         if not to and thread:
             wrote = {p.get("user_id") for p in (api("GET", f"/posts/{thread}/thread").get("posts") or {}).values()}
             tag += [n for n in names[1:] if ids[n] in wrote]
-    payload = {"kind": "confirm", "id": cid, "spec": spec, "cards": cards, "to": names, "mention": tag,
-               "ask_button": cardreq.ask_button(conn)}
+    # the life goes beside the description, not in it: an edge older than the setting refuses a field it does not know
+    # in the description, and ignores one beside it (it then draws its own 15 minutes — ``drawn_life``)
+    payload = {"kind": "confirm", "id": cid, "spec": {k: v for k, v in spec.items() if k != "ttl"}, "cards": cards,
+               "to": names, "mention": tag, "ask_button": cardreq.ask_button(conn), "life_s": asked}
     try:
         card = cardreq.ask(api, conn, edge, me, channel_id, payload, thread, props={"agent": role})
     except cardreq.EdgeDown as e:
@@ -802,16 +855,21 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
     pid, msg = card["id"], card.get("message") or ""
     link = conn.get("URL", "").rstrip("/") + "/" + conn.get("TEAM", "") + "/pl/" + pid
     every = float(os.environ.get("AIMOST_CONFIRM_EVERY_S", "3"))
+    shown = drawn_life(msg, spec.get("merges") or [], asked)
+    if shown != asked:
+        log(f"the edge drew the card with a life of {ttl_words(shown)}, not the {ttl_words(asked)} asked (an edge older "
+            f"than this bridge draws its own) — the confirmation lives {ttl_words(shown)}, as the card says")
+    timeout = min(shown, float(WAIT_MAX_S)) if timeout is None else timeout
     posted = time.time()
     deadline = posted + timeout
     buttons = [[a["id"], a["name"]] for att in (card.get("props") or {}).get("attachments") or []
                for a in att.get("actions") or [] if a.get("id") in ("yes", "no")]
     seen = (attest.text_hash(without_rule(msg)), listed_commands(spec.get("commands") or []),
-            rule_line(spec.get("merges") or []), buttons)
+            rule_line(spec.get("merges") or [], shown), buttons)
     want = {"id": cid, "role": role, "owners": sorted(ids[n] for n in connections.owners(conn, role) if n in ids), "action": action, "details": details, "mrs": spec.get("mrs") or [],
             "merges": spec.get("merges") or [], "commands": spec.get("commands") or [], "post": pid,
             "via": conn["NAME"], "allowed": sorted(allowed), "edge": edge, "me": me, "seen": list(seen),
-            "posted": posted, "wait_end": deadline}
+            "posted": posted, "wait_end": deadline, "life": shown}
     # the record from the post on: ``aimost post --cancel <id>`` finds the card through it, and the bridge reads a press
     # on it once the wait has ended
     save_pending(role, want)
@@ -849,18 +907,19 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
     got = look(api, want)
     if got:
         return settled(got)
-    if timeout < TTL_S:
+    words = ttl_words(shown)
+    if timeout < shown:
         # the card stays open for the life of a confirmation: a later press reaches the session as an event, and the
         # bridge writes the mark from the edge's record (authority spec); at the end of the life the bridge closes it
-        raise ConfirmError("⌛ not pressed within the wait — the card stays open for 15 minutes from its post; a press on "
+        raise ConfirmError(f"⌛ not pressed within the wait — the card stays open for {words} from its post; a press on "
                            "it comes into the inbox as an event, and after ✅ the command with "
-                           f"AIMOST_CONFIRM={cid} passes; at the end of the 15 minutes the bridge closes the card", 2)
+                           f"AIMOST_CONFIRM={cid} passes; at the end of the {words} the bridge closes the card", 2)
     try:
         cardreq.change(api, conn, card, {"kind": "close", "outcome": "expired", "why": ""}, props={"agent": role})
     except cardreq.EdgeDown as e:
         if e.refused:
-            raise ConfirmError(f"⌛ not pressed within the life of the confirmation (15 minutes) — {e}", 2)
-        raise ConfirmError("⌛ not pressed within the life of the confirmation (15 minutes) — the edge did not answer the "
+            raise ConfirmError(f"⌛ not pressed within the life of the confirmation ({words}) — {e}", 2)
+        raise ConfirmError(f"⌛ not pressed within the life of the confirmation ({words}) — the edge did not answer the "
                            "close, so the bridge closes the card later; ask again if the action is still needed", 2)
     got = look(api, want)                    # a press just before the close: the edge kept the card as pressed
     if got and got[0] != "closed":
@@ -942,7 +1001,7 @@ def mark_of(want: dict, done: dict) -> dict:
     return {"id": want["id"], "action": want["action"], "details": want["details"], "by": done.get("by"),
             "at": time.time(), "used": False, "mrs": want["mrs"], "merges": want["merges"],
             "commands": want["commands"], "record": done["record"], "post": want["post"], "card": want["post"],
-            "via": want["via"]}
+            "via": want["via"], **({"life": want["life"]} if want.get("life") is not None else {})}
 
 
 # ── the session's record of a confirmation ───────────────────────────────────────────────────────────────────────────
@@ -1056,8 +1115,8 @@ def _tell(conn: dict, role: str, call: Callable[..., object], want: dict, put: C
     elif withdrawn(role, cid):
         settle(role, cid, {"closed": "withdrawn", "why": "", "at": time.time()})
         return cid                       # the session withdrew it itself: no mark, no event
-    elif time.time() - float(want.get("posted") or 0) > TTL_S:
-        text = f"{what}: ✅ by @{by}, but later than 15 minutes after the card — too old; ask again"
+    elif time.time() - float(want.get("posted") or 0) > life_of(want):
+        text = f"{what}: ✅ by @{by}, but later than {ttl_words(life_of(want))} after the card — too old; ask again"
     else:
         # a mark the session already has (spent, or the tombstone of a withdrawal) stays as it is
         if not save_new(role, mark_of(want, done)) and withdrawn(role, cid):
@@ -1089,7 +1148,7 @@ def late_presses(conn: dict, role: str, call: Callable[..., object], post_id: st
 
 def expire_pending(conn: dict, role: str, call: Callable[..., object], put: Callable[..., None],
                    now: Optional[float] = None, log: Optional[Callable[[str], None]] = None) -> List[str]:
-    """The bridge's pass over the role's confirmations of this connection past their life (15 minutes from the post)
+    """The bridge's pass over the role's confirmations of this connection past their life (each its own, from the post)
     with no outcome, within the record's week (authority spec): a press on the card is read first and told as before;
     otherwise the card is closed as expired and the close written into the record. With the edge not answering the
     record keeps no outcome, and the next pass tries again. → the ids settled."""
@@ -1097,7 +1156,7 @@ def expire_pending(conn: dict, role: str, call: Callable[..., object], put: Call
     out = []
     for want in _records(role):
         posted = float(want.get("posted") or 0)
-        if want.get("via") != conn.get("NAME") or want.get("outcome") or now < posted + TTL_S \
+        if want.get("via") != conn.get("NAME") or want.get("outcome") or now < posted + life_of(want) \
                 or now - posted > PENDING_KEEP_S:
             continue
         cid = want["id"]

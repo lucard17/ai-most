@@ -61,6 +61,13 @@ class Check(unittest.TestCase):
         self.assertEqual(self.errs(mrs=["web#7"]), [], "a GitHub pull request")
         self.assertIn("unknown fields: shell", self.errs(shell="x"))
 
+    def test_the_life_of_the_confirmation(self):
+        """(authority, "A confirmation lives its own life") ``ttl``: a positive number of seconds, at most a week."""
+        self.assertEqual(confirm_spec.check(dict(GOOD, ttl=3600))[0]["ttl"], 3600)
+        self.assertNotIn("ttl", confirm_spec.check(GOOD)[0])
+        for bad in (0, -1, "3600", True, None, 8 * 24 * 3600, float("nan")):
+            self.assertTrue(any(e.startswith("ttl:") for e in self.errs(ttl=bad)), bad)
+
 
 class Template(unittest.TestCase):
     def post(self, spec=None, cards=()):
@@ -199,6 +206,18 @@ class Cli(IsolatedTest):
         self.assertEqual(r.returncode, 4)
         r = self.aimost("confirm", "--spec", str(f), "extra", env={"AIMOST_ROLE": "deployer"})
         self.assertEqual((r.returncode, "takes no positional" in r.stderr), (2, True))
+
+    def test_a_ttl_that_is_not_a_life(self):
+        f = self.tmp / "a.json"
+        f.write_text(json.dumps(GOOD))
+        for bad in ("x", "0", "-60", "nan", "inf", "604801"):
+            r = self.aimost("confirm", "--spec", str(f), "--ttl", bad, env={"AIMOST_ROLE": "deployer"})
+            self.assertEqual(r.returncode, 2, (bad, r.stderr))
+            self.assertIn(f"--ttl {bad}: the life of a confirmation is a positive number of seconds", r.stderr)
+        f.write_text(json.dumps(dict(GOOD, ttl="an hour")))
+        r = self.aimost("confirm", "--spec", str(f), env={"AIMOST_ROLE": "deployer"})
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertIn("ttl: the life of the confirmation in seconds", r.stderr)
 
     def test_stdin_and_not_admitted(self):
         import os

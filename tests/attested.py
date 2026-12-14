@@ -178,14 +178,15 @@ class ChatWorld(EdgeHook):
     def confirmed(self, cid: str, commands: Sequence[str] = (), merges: Sequence[str] = (), uid: Optional[str] = None,
                   author: Optional[str] = None, at: Optional[int] = None, answer: str = "yes", save: bool = True,
                   mark: Optional[dict] = None, role: Optional[str] = None, card: bool = True,
-                  **override) -> dict:
+                  life: Optional[float] = None, **override) -> dict:
         """A confirmation card of the edge account (``card=False``: a post the role's bot drew itself), the edge's record of a
         press on it, and the mark ``request`` saves. The
         record carries what the edge reads from the server: the post's text without its rule line, the author, the block
         and the rule line. ``override`` changes record fields; ``mark`` changes the mark's."""
         spec = {"do": "deploy api", "why": "asked", "steps": ["one"], "keeps": "data", "rollback": "undo",
                 "commands": list(commands), "merges": list(merges), "mrs": list(merges)}
-        msg, _ = confirm.render_confirm_spec(cid, spec, [], self.role, "http://edge:1/action", {})
+        msg, _ = confirm.render_confirm_spec(cid, spec, [], self.role, "http://edge:1/action", {},
+                                             life=confirm.TTL_S if life is None else life)
         props = {"agent": self.role, P("confirm_request"): cid}
         if card:                                    # drawn by the edge account at the bot's request
             props[CARD] = {"kind": "confirm", "id": cid, "requester": self.bot, "request": "r-" + cid,
@@ -201,7 +202,7 @@ class ChatWorld(EdgeHook):
         self.chat.posts[pid]["message"] = confirm.confirm_done(msg, {"answer": answer, "by": "x"})
         row = {"id": cid, "action": "deploy api", "details": "one", "by": "ann", "at": time.time(), "used": False,
                "mrs": list(merges), "merges": list(merges), "commands": list(commands), "record": rid, "post": pid,
-               "via": "t"}
+               "via": "t", **({"life": life} if life is not None else {})}
         row.update(mark or {})
         if save:
             confirm.save(role or self.role, row)

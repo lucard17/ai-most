@@ -182,6 +182,15 @@ class PeerGuard(ChatWorld, HookTest):
     def test_no_mark_no_interference(self):
         self.assertPasses("git push origin main")
 
+    def test_a_scheduled_turn_is_not_read_only(self):
+        """(authority, "Dangerous actions in a chat-started turn need a button") a scheduled turn without a peer's post
+        writes as before; a peer's post handed into it makes the rest of it read-only."""
+        self.append(self.sid, self.user("human", "set up a loop", offset_s=-600), self.scheduled())
+        tp = str(self.transcript(self.sid))
+        self.assertPasses("git commit -am x", transcript_path=tp)
+        self.peer_post()
+        self.assertDenied("git commit -am x", transcript_path=tp)
+
     def test_who_sets_the_mark(self):
         self.box.put("@flags look", via="it", role="owner", kind="message")
         self.box.unread(ack=True)
@@ -549,6 +558,75 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertTrue(self.denied(r))
         self.assertIn("never allowed from chat", r.stdout)
         self.assertNotIn("Hint:", r.stdout, "a free comment is no hint: the refusal is the one it was")
+
+    def scheduled_turn(self) -> str:
+        """The owner typed a task, then a scheduled prompt (``CronCreate``, ``/loop``) started the current turn; no chat
+        mark. → the transcript path."""
+        self.append(self.sid, self.user("human", "loop every 10 minutes: deploy when green", offset_s=-600),
+                    self.scheduled("deploy when green", offset_s=-5))
+        return str(self.transcript(self.sid))
+
+    def test_a_scheduled_turn_needs_a_button(self):
+        """(authority, "Dangerous actions in a chat-started turn need a button") a scheduled turn does not inherit the
+        owner's earlier typing: a dangerous command needs a fresh confirmation, a denied one never runs."""
+        tp = self.scheduled_turn()
+        self.assertFalse(self.mark(".chat").exists())
+        r = self.guard(self.DEPLOY, transcript_path=tp)
+        self.assertTrue(self.denied(r), r)
+        self.assertIn("scheduled prompt", r.stdout)
+        self.assertIn("aimost confirm", r.stdout)
+        self.assertFalse(self.denied(self.guard("psql -c 'SELECT count(*) FROM t'", transcript_path=tp)), "a read")
+        r = self.guard("AIMOST_CONFIRM=deadbeef psql -c 'drop table x'", transcript_path=tp)
+        self.assertTrue(self.denied(r))
+        self.assertIn("never allowed in a scheduled turn", r.stdout)
+        self.confirmed("a1b2c3d4", commands=[self.DEPLOY])
+        self.assertFalse(self.denied(self.guard(f"AIMOST_CONFIRM=a1b2c3d4 {self.DEPLOY}", transcript_path=tp)))
+        self.assertTrue(self.denied(self.guard(f"AIMOST_CONFIRM=a1b2c3d4 {self.DEPLOY}", transcript_path=tp)), "once")
+
+    def test_a_turn_a_program_started_needs_a_button(self):
+        """A delivery notice (``turnOrigin: system``) or ``claude -p`` starting the turn is not the owner's word; a
+        "limit reset, continue" prompt goes on with the owner's turn."""
+        self.append(self.sid, self.user("human", "deploy web-6 in the window", offset_s=-600),
+                    self.harness_prompt("system", "[Cross-session delivery notice] held", offset_s=-5))
+        tp = str(self.transcript(self.sid))
+        r = self.guard(self.DEPLOY, transcript_path=tp)
+        self.assertTrue(self.denied(r), r)
+        self.assertIn("a prompt the harness or a program put in", r.stdout)
+        self.append(self.sid, self.user("human", "deploy web-6 now"),
+                    self.harness_prompt("auto_continuation", "Your claude.ai usage limit has reset. Continue",
+                                        origin_kind="auto-continuation"))
+        self.assertFalse(self.denied(self.guard(self.DEPLOY, transcript_path=tp)), "the owner's turn, continued")
+
+    def test_the_owner_typing_into_a_scheduled_turn_does_not_lift_the_card(self):
+        tp = self.scheduled_turn()
+        for at in (-2, 0):
+            self.append(self.sid, self.queued("human", at))
+            self.assertTrue(self.denied(self.guard(self.DEPLOY, transcript_path=tp)), f"strict on purpose ({at})")
+
+    def test_the_owners_turn_after_a_scheduled_one_is_the_owners(self):
+        tp = self.scheduled_turn()
+        self.append(self.sid, self.user("human", "deploy web-6 now"))
+        self.assertFalse(self.denied(self.guard(self.DEPLOY, transcript_path=tp)))
+
+    def test_a_scheduled_turn_in_cli_mode_asks_in_the_terminal(self):
+        inbox.set_mode(self.ROLE, "cli")
+        r = self.guard(self.DEPLOY, transcript_path=self.scheduled_turn())
+        self.assertTrue(self.denied(r))
+        self.assertIn("ask the owner in the terminal", r.stdout)
+        self.assertNotIn("handed out by /inbox", r.stdout)
+
+    def test_a_confirmation_of_its_own_life(self):
+        """(authority, "A confirmation lives its own life") a confirmation asked for an hour passes 20 minutes after
+        the press; one of the default life does not, and the refusal names that life."""
+        self.owner_message()
+        later = time.time() + 1200
+        self.confirmed("a1b2c3d4", commands=[self.DEPLOY], life=3600)
+        self.confirmed("b1b2c3d4", commands=[self.DEPLOY])
+        with mock.patch.object(confirm.time, "time", return_value=later):
+            self.assertFalse(self.denied(self.guard(f"AIMOST_CONFIRM=a1b2c3d4 {self.DEPLOY}")))
+            r = self.guard(f"AIMOST_CONFIRM=b1b2c3d4 {self.DEPLOY}")
+        self.assertTrue(self.denied(r))
+        self.assertIn("older than 15 minutes", r.stdout)
 
     def test_a_withdrawn_confirmation_does_not_pass(self):
         """(authority, "A session closes its confirmation card") after ``--cancel`` the mark stops passing."""
@@ -1072,6 +1150,16 @@ class Trace(HookTest):
         self.assertIn("a reply in the thread passes", out)
         self.assertNotIn("not given in this turn", out)
         self.assertIn("git push", self.ev("Stop", transcript_path=tp).stdout, "the wake turn hands the post at its end")
+
+    def test_peer_line_in_a_scheduled_turn_says_end_of_this_turn(self):
+        """(delivery, "Urgent mid-turn, the rest at the end of the turn") a turn a scheduled prompt started is not the
+        owner's, though the owner typed the turn before it: the post comes at its end."""
+        self.append(self.sid, self.user("human", "set up a loop", offset_s=-600), self.scheduled())
+        tp = str(self.transcript(self.sid))
+        self.peer_batch()
+        out = json.loads(self.ev("PostToolUse", transcript_path=tp).stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("at the end of this turn", out)
+        self.assertIn("git push", self.ev("Stop", transcript_path=tp).stdout, "the scheduled turn hands the post at its end")
 
     def test_peer_line_in_an_owner_turn_says_a_turn_of_its_own(self):
         self.append(self.sid, self.user("human", "check the tabs"))

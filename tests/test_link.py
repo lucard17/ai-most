@@ -402,7 +402,7 @@ class EdgeCards(ChatWorld, IsolatedTest):
         self.assertEqual(got, [("deployer", "K1"), ("deployer", "K1")])
 
     # ── the end of a confirmation's life ──
-    def expired_world(self, age=None):
+    def expired_world(self, age=None, life=None):
         """A confirmation whose short wait ended unpressed, ``age`` seconds after its post (default: past its life), and
         a Link of the connection: (the card, its id, the link, the events it put)."""
         from aimost import confirm
@@ -412,7 +412,8 @@ class EdgeCards(ChatWorld, IsolatedTest):
         self.addCleanup(os.environ.pop, "AIMOST_CONFIRM_EVERY_S", None)
         with self.assertRaises(confirm.ConfirmError):
             confirm.request("deployer", {"do": "deploy", "why": "asked", "steps": ["one"], "keeps": "data",
-                                         "rollback": "undo", "commands": ["deploy.sh prod"]}, via="t", timeout=0.1)
+                                         "rollback": "undo", "commands": ["deploy.sh prod"]}, via="t", timeout=0.1,
+                            life=life)
         (card,) = self.cards()
         cid = card["props"]["aimost_card"]["id"]
         self.age(cid, confirm.TTL_S + 60 if age is None else age)
@@ -449,6 +450,18 @@ class EdgeCards(ChatWorld, IsolatedTest):
         card, cid, x, events = self.expired_world(age=60)
         x.expire_confirmations()
         self.assertEqual(sorted(self.buttons(self.chat.posts[card["id"]])), ["✅ Confirm", "❌ Cancel"])
+
+    def test_a_card_closes_at_the_end_of_its_own_life(self):
+        """(authority, "A confirmation lives its own life") a card asked for an hour is open 20 minutes after its post,
+        and a ✅ then writes the mark; the bridge closes it after the hour."""
+        from aimost import confirm
+        card, cid, x, events = self.expired_world(age=1200, life=3600)
+        x.expire_confirmations()
+        self.assertEqual(sorted(self.buttons(self.chat.posts[card["id"]])), ["✅ Confirm", "❌ Cancel"])
+        self.age(cid, 3600 + 60)
+        x.expire_confirmations()
+        self.assertTrue(self.chat.posts[card["id"]]["message"].endswith("⌛ expired without an answer"))
+        self.assertEqual(confirm.pending_record("deployer", cid)["outcome"]["closed"], "expired")
 
     def test_a_pressed_confirmation_is_not_expired(self):
         from aimost import confirm

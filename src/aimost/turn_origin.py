@@ -1,8 +1,13 @@
 """Reading a Claude Code transcript: who started the current turn, whether the turn has ended, whether the owner typed
 into the terminal mid-turn. Used by the delivery hook, the peer guard, the stale-questions reminder and the dispatcher.
 
-Turn start — the last ``type=user`` record whose ``origin.kind`` is ``human`` or ``peer`` (tool results and task
-notifications do not start a turn):
+Turn start — the last ``type=user`` record whose ``origin.kind`` is ``human`` or ``peer``, or whose ``turnOrigin`` names a
+prompt nobody typed (a schedule, a program, the harness itself). Records that do not start a turn: tool results (no
+``turnOrigin``), and the ``turnOrigin`` values in ``CONTINUES`` without ``origin.kind`` human or peer — a task
+notification, the "limit reset, continue" prompt (``auto_continuation``: it goes on with the interrupted turn, so the
+turn stays whoever's it was, the owner's included), the output of the owner's ``!`` command and a compaction summary
+(``human`` or ``peer`` with no ``origin``). Any other ``turnOrigin`` — ``system``, ``sdk``, a value of a later release — is
+never silently the owner's:
 
     human  input typed into the session (by the owner, or an automatic prompt typed into the pane) — except a wake-up;
            it only ever *clears* a peer mark set before the turn, it grants nothing;
@@ -10,6 +15,10 @@ notifications do not start a turn):
            /ai-most:inbox`` writes it), or a message of another session whose body *starts* with ``aimost dispatch →``
            (a search anywhere in the text would let a pasted line turn the owner's turn into a wake-up);
     peer   a message of another session;
+    scheduled  a prompt the harness fired on a schedule (``CronCreate``, ``/loop``): not the owner's word, whoever set
+           the schedule;
+    system a prompt the harness or a program put in (``turnOrigin`` ``system`` — a cross-session delivery notice —,
+           ``sdk`` — ``claude -p`` —, or one not known here): not the owner's word either; ``/inbox`` from it is a wake;
     none   no transcript or no turn start.
 
 Only the tail of the transcript is read (transcripts can be hundreds of MB).
@@ -28,6 +37,8 @@ from . import claude_store, paths
 
 TAIL_LINES = 4000
 WAKE_PREFIX = "aimost dispatch →"
+# ``turnOrigin`` values whose record, without ``origin.kind`` human or peer, goes on with the turn instead of starting one
+CONTINUES = {"human", "peer", "task_notification", "auto_continuation"}
 # Records that do not tell whether a turn is running: queue bookkeeping of background work, metadata.
 _NOISE = {"queue-operation", "pr-link", "file-history-snapshot", "file-history-delta", "custom-title", "summary", "mode",
           "permission-mode", "atis-latch", "last-prompt", "tag", "agent-setting",
@@ -64,8 +75,15 @@ def _text(rec: dict) -> str:
 def _kind(rec: dict) -> Optional[str]:
     if rec.get("type") != "user":
         return None
+    t = rec.get("turnOrigin")
+    if t == "scheduled":   # before ``origin``: a scheduled prompt is never the owner's typing
+        return "scheduled"
     k = (rec.get("origin") or {}).get("kind")
-    return k if k in ("human", "peer") else None
+    if k in ("human", "peer"):
+        return k
+    if not t or t in CONTINUES:
+        return None
+    return "system"        # a prompt nobody typed, a future kind included: not the owner's
 
 
 def turn_start(recs: List[dict]) -> Optional[int]:
@@ -79,7 +97,7 @@ def turn_start(recs: List[dict]) -> Optional[int]:
 def classify(rec: dict) -> str:
     k = _kind(rec)
     t = _text(rec).strip()
-    if k == "human" and (t in ("/inbox", "/ai-most:inbox")
+    if k in ("human", "system") and (t in ("/inbox", "/ai-most:inbox")
                          or t.startswith(("<command-message>inbox</command-message>",
                                           "<command-message>ai-most:inbox</command-message>",
                                           "<command-name>/inbox</command-name>", "<command-name>/ai-most:inbox</command-name>"))):
@@ -87,11 +105,13 @@ def classify(rec: dict) -> str:
     if k == "peer":
         body = re.sub(r"^.*?<cross-session-message[^>]*>\s*", "", t, count=1, flags=re.S)
         return "wake" if body.startswith(WAKE_PREFIX) else "peer"
+    if k in ("scheduled", "system"):
+        return k
     return "human" if k == "human" else "none"
 
 
 def origin(path: str) -> Tuple[str, int]:
-    """(who started the current turn, its start time): human | wake | peer | none."""
+    """(who started the current turn, its start time): human | wake | peer | scheduled | system | none."""
     recs = tail(path)
     i = turn_start(recs)
     if i is None:

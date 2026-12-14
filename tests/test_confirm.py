@@ -310,7 +310,7 @@ class MergeCommand(ChatWorld, IsolatedTest):
         self.assertEqual(self.spend("b1b2c3d4"), "used or older than 15 minutes", "by the server's time")
         with mock.patch.dict(os.environ, {"AIMOST_MERGE_TTL_S": "60"}):
             self.merge_command("c1b2c3d4", age_s=120)
-            self.assertEqual(self.spend("c1b2c3d4"), "used or older than 15 minutes", "a shorter life by setting")
+            self.assertEqual(self.spend("c1b2c3d4"), "used or older than 1 minute", "a shorter life by setting, named")
 
     def test_a_setting_that_is_not_a_number_keeps_the_default(self):
         for bad in ("nan", "inf", "-inf", "x"):
@@ -444,6 +444,36 @@ class MoreAttacks(ChatWorld, IsolatedTest):
         self.assertIsNone(confirm.spend("deployer", "c1b2c3d4", command="a"))
 
 
+class Life(IsolatedTest):
+    """(authority, "A confirmation lives its own life") the setting, the words, and a record's own life."""
+
+    def test_the_setting_and_what_is_not_a_life(self):
+        self.assertEqual(confirm.ttl_s(), 900)
+        for raw, want in (("3600", 3600), ("90", 90), ("nan", 900), ("inf", 900), ("-60", 900), ("0", 900), ("x", 900),
+                          ("1e9", 900), ("", 900)):
+            with self.subTest(raw=raw), mock.patch.dict(os.environ, {"AIMOST_CONFIRM_TTL_S": raw}):
+                self.assertEqual(confirm.ttl_s(), want)
+
+    def test_a_merge_lives_no_longer_than_a_confirmation(self):
+        with mock.patch.dict(os.environ, {"AIMOST_CONFIRM_TTL_S": "3600"}):
+            self.assertEqual(confirm.merge_ttl_s(), 3600)
+            with mock.patch.dict(os.environ, {"AIMOST_MERGE_TTL_S": "7200"}):
+                self.assertEqual(confirm.merge_ttl_s(), 3600)
+        with mock.patch.dict(os.environ, {"AIMOST_CONFIRM_TTL_S": "300", "AIMOST_MERGE_TTL_S": "nan"}):
+            self.assertEqual(confirm.merge_ttl_s(), 300)
+
+    def test_words_and_a_records_life(self):
+        self.assertEqual([confirm.ttl_words(s) for s in (900, 3600, 7200, 5400, 60, 90, 86400, 604800, 90000)],
+                         ["15 minutes", "1 hour", "2 hours", "90 minutes", "1 minute", "90 s", "1 day", "7 days",
+                          "25 hours"])
+        self.assertEqual(confirm.life_of({"life": 3600}), 3600)
+        self.assertEqual(confirm.life_of({}), 900, "a record of an older release: the 15 minutes its card showed")
+        self.assertEqual(confirm.life_of({"life": "x"}), 900)
+        with mock.patch.dict(os.environ, {"AIMOST_CONFIRM_TTL_S": "1800"}):
+            self.assertEqual(confirm.life_of({}), 900, "whatever the setting says now")
+        self.assertEqual(confirm.rule_line([]), "_" + confirm.RULE + "_", "the default card reads as before")
+
+
 class RequestAttested(ChatWorld, IsolatedTest):
     """(authority) ``request`` counts only the edge's record of a press on the edge's card — never a property a bot patched, a
     typed yes or a reaction."""
@@ -546,6 +576,102 @@ class RequestAttested(ChatWorld, IsolatedTest):
         self.assertEqual((rec["user_id"], rec["props"][attest.PRESS]["user_id"], mark["post"], mark["via"]),
                          (self.edge, self.cathy, post["id"], "t"))
         self.assertIsNone(confirm.spend("deployer", out["id"], command="ansible-playbook deploy.yml"))
+
+    def pressed(self, **kw) -> dict:
+        """A confirmation asked with ``kw`` and pressed ✅ by the owner: its mark, with the card's text and the log."""
+        logged: list = []
+        before = {p["id"] for p in self.cards()}
+        t, out = self.run_request(timeout=20, log=logged.append, **kw)
+        for _ in range(200):
+            post = next((p for p in self.cards() if p["id"] not in before), None)
+            if post:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail("no confirmation card")
+        text = post["message"]                      # as the owner saw it: the press takes the rule line off
+        self.press(post, self.ann)
+        t.join(20)
+        self.assertIn("id", out, out)
+        return dict(confirm.peek("deployer", out["id"]), text=text, logged=logged)
+
+    def test_a_confirmation_of_an_hour_is_usable_after_twenty_minutes(self):
+        """(authority, "A confirmation lives its own life") ``--ttl 3600``: the card names an hour, the mark keeps it,
+        and 20 minutes after the press the command still passes; a confirmation of the default life does not."""
+        cmd, later = "ansible-playbook deploy.yml", time.time() + 1200
+        hour = self.pressed(life=3600)
+        self.assertIn("one action; 1 hour.", hour["text"])
+        self.assertEqual(hour["life"], 3600)
+        self.assertIsNone(confirm.spend("deployer", hour["id"], now=later, command=cmd))
+        default = self.pressed()
+        self.assertIn("15 minutes.", default["text"])
+        self.assertEqual(confirm.spend("deployer", default["id"], now=later, command=cmd), "used or older than 15 minutes")
+
+    def test_the_life_comes_from_the_description_and_the_setting(self):
+        self.assertEqual(self.pressed(**{})["life"], 900)
+        with mock.patch.dict(os.environ, {"AIMOST_CONFIRM_TTL_S": "1800"}):
+            self.assertEqual(self.pressed()["life"], 1800)
+        with mock.patch.dict(os.environ, {"AIMOST_CONFIRM_TTL_S": "nan"}):
+            self.assertEqual(self.pressed()["life"], 900, "a setting that is not a life keeps the default")
+        real = confirm.request
+        with mock.patch.object(confirm, "request", lambda role, spec, **kw: real(role, dict(spec, ttl=7200), **kw)):
+            self.assertEqual(self.pressed()["life"], 7200, "the description's ttl")
+            self.assertEqual(self.pressed(life=600)["life"], 600, "the parameter wins over the description")
+
+    def test_the_default_wait_is_at_most_fifteen_minutes(self):
+        """A confirmation of an hour does not hold ``aimost confirm`` for the hour: the wait ends at ``WAIT_MAX_S``,
+        the card stays open, and the answer says for how long."""
+        out = {}
+        with mock.patch.object(confirm, "WAIT_MAX_S", 0.5):
+            try:
+                confirm.request("deployer", SPEC, via="t", life=3600)
+            except confirm.ConfirmError as e:
+                out["code"], out["why"] = e.code, str(e)
+        self.assertEqual(out.get("code"), 2, out)
+        self.assertIn("the card stays open for 1 hour", out["why"])
+        card = self.cards()[-1]
+        self.assertNotIn("expired", card["message"])
+
+    def test_a_mark_of_an_older_release_lives_fifteen_minutes(self):
+        """A mark without ``life`` was pressed on a card that showed 15 minutes: a longer setting does not stretch it."""
+        mark = self.pressed()
+        confirm.save("deployer", {k: v for k, v in mark.items() if k not in ("text", "logged", "life")})
+        cmd = "ansible-playbook deploy.yml"
+        with mock.patch.dict(os.environ, {"AIMOST_CONFIRM_TTL_S": "3600"}):
+            self.assertEqual(confirm.spend("deployer", mark["id"], now=time.time() + 1200, command=cmd),
+                             "used or older than 15 minutes")
+            self.assertIsNone(confirm.spend("deployer", mark["id"], command=cmd))
+
+    def test_a_mark_given_a_longer_life_does_not_check(self):
+        """The life is bound to the card: a mark file set to an hour on a card that named 15 minutes is not attested."""
+        mark = self.pressed()
+        confirm.save("deployer", dict({k: v for k, v in mark.items() if k not in ("text", "logged")}, life=3600))
+        self.assertEqual(confirm.spend("deployer", mark["id"], now=time.time() + 1200, command="ansible-playbook deploy.yml"),
+                         "not attested")
+
+    def test_an_edge_that_takes_no_life_draws_fifteen_minutes(self):
+        """An edge older than the life setting ignores ``life_s`` and draws its 15 minutes: the confirmation lives what
+        the card says, the session is told, and a press passes within those 15 minutes only."""
+        real = confirm.cardreq.ask
+
+        def old_edge(api, conn, edge, me, channel_id, payload, *a, **kw):
+            return real(api, conn, edge, me, channel_id, {k: v for k, v in payload.items() if k != "life_s"}, *a, **kw)
+        with mock.patch.object(confirm.cardreq, "ask", old_edge):
+            mark = self.pressed(life=3600)
+        self.assertIn("15 minutes.", mark["text"])
+        self.assertEqual(mark["life"], 900)
+        self.assertTrue(any("life of 15 minutes, not the 1 hour asked" in m for m in mark["logged"]), mark["logged"])
+        cmd = "ansible-playbook deploy.yml"
+        self.assertEqual(confirm.spend("deployer", mark["id"], now=time.time() + 1200, command=cmd),
+                         "used or older than 15 minutes")
+        self.assertIsNone(confirm.spend("deployer", mark["id"], command=cmd))
+
+    def test_a_life_that_is_not_one_is_refused_before_the_post(self):
+        for bad in (0, -5, float("nan"), float("inf"), 8 * 24 * 3600, "x", True):
+            with self.subTest(bad=bad), self.assertRaises(confirm.ConfirmError) as e:
+                confirm.request("deployer", SPEC, via="t", timeout=1, life=bad)
+            self.assertEqual(e.exception.code, 2)
+        self.assertEqual(self.requests() + self.cards(), [])
 
     def test_a_record_in_the_card_confirms(self):
         self.edge_obj.press_posts = False                 # EDGE_PRESS_POSTS=off
