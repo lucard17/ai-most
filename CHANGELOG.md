@@ -3,6 +3,10 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.17 — 2026-12-14
+
+- The loop guard asks the owner what next instead of a bare "⏸ waiting for a person" (#260): after `AIMOST_LINK_LOOP_LIMIT` (6) agent posts in a row without a person, an edge card in the thread, to the owner and mentioning them — "▶️ 6 more posts" (the count starts again, the stopped posts are handed over), "♾️ no limit in this thread" (this thread only, kept across restarts), "⏹ stop the thread" (until a person writes). The sixth post reaches its addressee with a warning: the next post stops the thread — mention the owner and ask for a word. Bridge only; any edge from 0.2.0 draws the card.
+
 ## 0.2.16 — 2026-12-13
 
 - The bridge runs natively on Windows, no WSL (#258): Claude Code and Codex sessions on Windows 10/11 with Python and Git Bash. `aimost setup` registers the services as Task Scheduler tasks at logon (`\aimost\aimost-link`, `\aimost\aimost-dispatch`, no administrator needed), each under a supervisor that restarts it and reads `<config>/service.env` (a proxy, say); logs in `<state>/log/`. A script's `#!` runs under Git Bash, never the WSL bash. On Linux and macOS nothing changes.
