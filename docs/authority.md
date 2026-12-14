@@ -74,6 +74,8 @@ The mark also goes away at the end of a turn when nothing waits in the inbox.
 A turn that starts from the owner's chat message has the mark `<role>.chat`, and the confirmation guard then looks at Bash commands.
 So does a turn that a scheduled prompt started — Claude Code's `CronCreate` or `/loop` — even with no mark: such a prompt is not the owner's word, whoever set the schedule, so a dangerous command in it needs a button as from chat.
 The guard learns it from the transcript, where the harness records a scheduled turn's start with `turnOrigin: scheduled` and no `origin`; the owner's typing of an earlier turn does not carry over into it.
+Any other prompt nobody typed — a cross-session delivery notice (`turnOrigin: system`), `claude -p` (`sdk`), a kind a later Claude Code adds — is held the same way; only a task notification and the "limit reset, continue" prompt go on with the turn they belong to, so a turn of the owner's stays the owner's.
+The owner typing into a scheduled turn does not lift the need of a button — strict on purpose; the owner's next turn of their own is theirs.
 A scheduled turn is not read-only: only a peer's post handed into it makes the rest of it so.
 
 - A command that matches `confirm-deny` never runs from chat; the built-in pattern is writing SQL through a database client.
@@ -98,10 +100,10 @@ The card is a post of the [edge account](glossary.md#edge-account), never of the
 When the wait ends with a press, `aimost confirm --json` prints who pressed — the login and id from the edge account's record, never from the card — so a tool that runs a step of a particular person checks it was that person; `--to` only mentions.
 With the edge down, the confirmation is refused with exit code 3 before anything is shown to the owner.
 A confirmation lives from the post of its card for its life: `--ttl <seconds>`, else `ttl` in the spec, else `AIMOST_CONFIRM_TTL_S` (900 seconds — 15 minutes); a positive number of seconds, at most a week, or the command refuses with exit code 2 (`ttl` in the spec — code 4).
-The card's rule line names that life ("one action, 1 hour"), the record and the mark keep it, and every check of age — the guard, the bridge's reading of a late press and its closing of the card — uses that confirmation's own life; a record written by an older release lives `AIMOST_CONFIRM_TTL_S`.
+The card's rule line names that life ("one action, 1 hour"), the record and the mark keep it, and every check of age — the guard, the bridge's reading of a late press and its closing of the card — uses that confirmation's own life; a record written by an older release lives the 15 minutes its card showed.
 The rule line the owner saw is part of what the edge records, so a mark file given a longer life than its card named is not attested.
 An edge older than this setting ignores the life and draws its own 15 minutes; the confirmation then lives the 15 minutes its card says, and `aimost confirm` says so.
-The default wait of `aimost confirm` is the life: when it ends with no press, the command ends with exit code 2 and closes the card as "⌛ expired without an answer".
+The default wait of `aimost confirm` is the life, at most 15 minutes: a longer life leaves the card open after the wait (exit code 2), and a later press comes as an event; when the wait reaches the end of the life with no press, the command ends with exit code 2 and closes the card as "⌛ expired without an answer".
 When a shorter `--timeout` runs out first (exit code 2), the card stays open for the rest of the life, and the session need not wait; at the end of the life the bridge closes the card on its next pass, after reading the presses on it first.
 When the edge does not answer a close, the bridge tries again on each pass, within a week.
 The session keeps a record of each confirmation from the post of its card, `pending/<id>.json` beside its marks, for a week; the record gets the outcome — the answer and who pressed, or the close — and the bridge reads only a record with no outcome whose wait has ended, so a press is told once.

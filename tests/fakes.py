@@ -86,6 +86,18 @@ class SessionTest(IsolatedTest):
                 "scheduledTaskId": "3e56e4f5", "turnOrigin": "scheduled", "queuePriority": "later"}
 
     @staticmethod
+    def harness_prompt(turn_origin: str, text: str = "x", offset_s: float = 0, origin_kind: str = "") -> dict:
+        """A ``user`` record a harness writes for a prompt nobody typed, by ``turnOrigin`` as recorded live: ``system``
+        (a cross-session delivery notice), ``sdk`` (``claude -p``), ``auto_continuation`` (with ``origin.kind``
+        ``auto-continuation``)."""
+        rec = {"type": "user", "uuid": str(uuid.uuid4()), "timestamp": iso(offset_s), "isMeta": True,
+               "message": {"role": "user", "content": text}, "promptSource": "system", "turnOrigin": turn_origin,
+               "queuePriority": "later"}
+        if origin_kind:
+            rec["origin"] = {"kind": origin_kind}
+        return rec
+
+    @staticmethod
     def queued(kind: str, offset_s: float = 0) -> dict:
         return {"type": "attachment", "timestamp": iso(offset_s),
                 "attachment": {"type": "queued_command", "prompt": "do it", "origin": {"kind": kind}}}

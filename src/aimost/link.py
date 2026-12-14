@@ -1131,7 +1131,7 @@ def _merge(link: "Link", role: str, payload: dict, caller_role: str) -> str:
     cid = secrets.token_hex(4)
     confirm.save(role, {"id": cid, "kind": confirm.MERGE_KIND, "action": f"merge {ref}", "details": f"/merge by @{login}",
                         "by": login, "at": at / 1000, "used": False, "mrs": [ref], "merges": [ref], "commands": [],
-                        "record": post_id, "post": post_id, "via": link.name})
+                        "record": post_id, "post": post_id, "via": link.name, **({"life": ttl} if ttl > 0 else {})})
     draft = " (it is a draft)" if state == "draft" else ""
     waiting.put_event(role, f"merge {ref}{draft} allowed by @{login} with /merge — run it with `AIMOST_CONFIRM={cid}`",
                       sender=login, kind="answer", via=link.name, thread=str(payload.get("root_id") or post_id),

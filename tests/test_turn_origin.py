@@ -63,6 +63,25 @@ class Origin(SessionTest):
         rec = dict(self.scheduled(), origin={"kind": "human"})
         self.assertEqual(self.kind(rec), "scheduled", "a scheduled record is never the owner's typing")
 
+    def test_a_prompt_nobody_typed_is_never_the_owners(self):
+        """A ``turnOrigin`` the reader does not list as a continuation — a cross-session delivery notice (``system``),
+        ``claude -p`` (``sdk``), a value of a later release — starts a turn that is not the owner's."""
+        owner = self.user("human", "check the tabs", offset_s=-600)
+        notice = "[Cross-session delivery notice] Your message to another session was held by that session"
+        for t in ("system", "sdk", "some_future_kind"):
+            self.assertEqual(self.kind(owner, self.harness_prompt(t, notice)), "system", t)
+        self.assertEqual(self.kind(self.harness_prompt("sdk", "/ai-most:inbox")), "wake")
+
+    def test_a_continuation_stays_with_its_turn(self):
+        """"limit reset, continue", a task notification, the owner's ``!`` output and a compaction summary go on with
+        the turn they belong to: the owner's stays the owner's, a scheduled one stays scheduled."""
+        go_on = self.harness_prompt("auto_continuation", "Your claude.ai usage limit has reset. Continue the task",
+                                    origin_kind="auto-continuation")
+        notif = self.harness_prompt("task_notification", "<task-notification>", origin_kind="task-notification")
+        bang = {"type": "user", "turnOrigin": "human", "message": {"content": "<bash-stdout></bash-stdout>"}}
+        self.assertEqual(self.kind(self.user("human", "do X"), go_on, notif, bang), "human")
+        self.assertEqual(self.kind(self.scheduled(), go_on), "scheduled")
+
     def test_start_time(self):
         sid = self.session("s")
         self.append(sid, self.user("human", offset_s=-100))

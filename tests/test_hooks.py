@@ -583,6 +583,26 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertFalse(self.denied(self.guard(f"AIMOST_CONFIRM=a1b2c3d4 {self.DEPLOY}", transcript_path=tp)))
         self.assertTrue(self.denied(self.guard(f"AIMOST_CONFIRM=a1b2c3d4 {self.DEPLOY}", transcript_path=tp)), "once")
 
+    def test_a_turn_a_program_started_needs_a_button(self):
+        """A delivery notice (``turnOrigin: system``) or ``claude -p`` starting the turn is not the owner's word; a
+        "limit reset, continue" prompt goes on with the owner's turn."""
+        self.append(self.sid, self.user("human", "deploy web-6 in the window", offset_s=-600),
+                    self.harness_prompt("system", "[Cross-session delivery notice] held", offset_s=-5))
+        tp = str(self.transcript(self.sid))
+        r = self.guard(self.DEPLOY, transcript_path=tp)
+        self.assertTrue(self.denied(r), r)
+        self.assertIn("a prompt the harness or a program put in", r.stdout)
+        self.append(self.sid, self.user("human", "deploy web-6 now"),
+                    self.harness_prompt("auto_continuation", "Your claude.ai usage limit has reset. Continue",
+                                        origin_kind="auto-continuation"))
+        self.assertFalse(self.denied(self.guard(self.DEPLOY, transcript_path=tp)), "the owner's turn, continued")
+
+    def test_the_owner_typing_into_a_scheduled_turn_does_not_lift_the_card(self):
+        tp = self.scheduled_turn()
+        for at in (-2, 0):
+            self.append(self.sid, self.queued("human", at))
+            self.assertTrue(self.denied(self.guard(self.DEPLOY, transcript_path=tp)), f"strict on purpose ({at})")
+
     def test_the_owners_turn_after_a_scheduled_one_is_the_owners(self):
         tp = self.scheduled_turn()
         self.append(self.sid, self.user("human", "deploy web-6 now"))

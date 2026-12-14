@@ -53,6 +53,7 @@ from .confirm_spec import LIFE_MAX_S, parse_life
 from .names import P
 
 TTL_S = 900                      # the default life of a confirmation; the setting is AIMOST_CONFIRM_TTL_S (``ttl_s``)
+WAIT_MAX_S = 900                 # the default wait of ``aimost confirm``: the life, but no longer than this
 MERGE_KIND = "merge-command"     # the ``kind`` of a mark the bridge writes for a ``/merge`` command post
 MERGE_REF = re.compile(r"[A-Za-z0-9._-]+[!#][0-9]+")
 PENDING_KEEP_S = 7 * 24 * 3600   # the session's record of a confirmation is kept a week (a late press is told "too old")
@@ -250,8 +251,8 @@ def ttl_s() -> float:
 
 def life_of(rec: Optional[dict]) -> float:
     """The life of one confirmation, as its record or mark carries it (``life``); a record of an older release, which
-    carries none, lives the default life (``ttl_s``)."""
-    return parse_life((rec or {}).get("life")) or ttl_s()
+    carries none, lives the 15 minutes its card showed (``TTL_S``), whatever the setting says now."""
+    return parse_life((rec or {}).get("life")) or float(TTL_S)
 
 
 def expired(life: float) -> str:
@@ -273,8 +274,11 @@ def merge_ttl_s() -> float:
 
 
 def ttl_words(seconds: float) -> str:
-    """A life in words: "1 hour", "15 minutes", "90 s"."""
+    """A life in words: "7 days", "1 hour", "15 minutes", "90 s"."""
     s = float(seconds)
+    if s >= 86400 and s % 86400 == 0:
+        d = int(s // 86400)
+        return f"{d} day{'' if d == 1 else 's'}"
     if s >= 3600 and s % 3600 == 0:
         h = int(s // 3600)
         return f"{h} hour{'' if h == 1 else 's'}"
@@ -788,9 +792,9 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
 
     The session's record of the confirmation (``pending/<id>.json``) is written when the card is posted and settled with
     the outcome. The confirmation's life is ``life``, else the description's ``ttl``, else ``AIMOST_CONFIRM_TTL_S`` (900
-    s); the card names it, and the record and the mark keep it. A wait that reaches the end of that life (from the post
-    — the default wait) closes the card as expired; a shorter one leaves it open, and the bridge closes it at the end of
-    the life."""
+    s); the card names it, and the record and the mark keep it. The default wait is that life, at most ``WAIT_MAX_S``.
+    A wait that reaches the end of the life (from the post) closes the card as expired; a shorter one leaves it open, a
+    later press comes as an event, and the bridge closes the card at the end of the life."""
     asked = parse_life(spec.get("ttl") if life is None else life)
     if asked is None and (life is not None or spec.get("ttl") is not None):
         raise ConfirmError(f"the life of a confirmation is a positive number of seconds, at most {LIFE_MAX_S}", 2)
@@ -855,7 +859,7 @@ def request(role: str, spec: dict, via: str = "", channel: str = "", thread: str
     if shown != asked:
         log(f"the edge drew the card with a life of {ttl_words(shown)}, not the {ttl_words(asked)} asked (an edge older "
             f"than this bridge draws its own) — the confirmation lives {ttl_words(shown)}, as the card says")
-    timeout = shown if timeout is None else timeout
+    timeout = min(shown, float(WAIT_MAX_S)) if timeout is None else timeout
     posted = time.time()
     deadline = posted + timeout
     buttons = [[a["id"], a["name"]] for att in (card.get("props") or {}).get("attachments") or []

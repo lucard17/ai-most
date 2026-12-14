@@ -1025,6 +1025,8 @@ class GuardFacts(SessionTest):
         self.assertEqual(m.turn_origin({"transcript_path": tp}, 0), "unknown")
         self.append(sid, self.queued("human", 1))
         self.assertEqual(m.turn_origin({"transcript_path": tp}, time.time() - 60), "owner")
+        self.append(sid, self.harness_prompt("system", "[Cross-session delivery notice] held", offset_s=2))
+        self.assertEqual(m.turn_origin({"transcript_path": tp}, time.time() + 5), "system")
 
     def test_claude_answers_owner_for_the_owner_typing_after_the_mark(self):
         m = self.facts("claude")

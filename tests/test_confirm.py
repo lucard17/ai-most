@@ -463,13 +463,14 @@ class Life(IsolatedTest):
             self.assertEqual(confirm.merge_ttl_s(), 300)
 
     def test_words_and_a_records_life(self):
-        self.assertEqual([confirm.ttl_words(s) for s in (900, 3600, 7200, 5400, 60, 90)],
-                         ["15 minutes", "1 hour", "2 hours", "90 minutes", "1 minute", "90 s"])
+        self.assertEqual([confirm.ttl_words(s) for s in (900, 3600, 7200, 5400, 60, 90, 86400, 604800, 90000)],
+                         ["15 minutes", "1 hour", "2 hours", "90 minutes", "1 minute", "90 s", "1 day", "7 days",
+                          "25 hours"])
         self.assertEqual(confirm.life_of({"life": 3600}), 3600)
-        self.assertEqual(confirm.life_of({}), 900, "a record of an older release: the default life")
+        self.assertEqual(confirm.life_of({}), 900, "a record of an older release: the 15 minutes its card showed")
         self.assertEqual(confirm.life_of({"life": "x"}), 900)
         with mock.patch.dict(os.environ, {"AIMOST_CONFIRM_TTL_S": "1800"}):
-            self.assertEqual(confirm.life_of({}), 1800)
+            self.assertEqual(confirm.life_of({}), 900, "whatever the setting says now")
         self.assertEqual(confirm.rule_line([]), "_" + confirm.RULE + "_", "the default card reads as before")
 
 
@@ -616,6 +617,30 @@ class RequestAttested(ChatWorld, IsolatedTest):
         with mock.patch.object(confirm, "request", lambda role, spec, **kw: real(role, dict(spec, ttl=7200), **kw)):
             self.assertEqual(self.pressed()["life"], 7200, "the description's ttl")
             self.assertEqual(self.pressed(life=600)["life"], 600, "the parameter wins over the description")
+
+    def test_the_default_wait_is_at_most_fifteen_minutes(self):
+        """A confirmation of an hour does not hold ``aimost confirm`` for the hour: the wait ends at ``WAIT_MAX_S``,
+        the card stays open, and the answer says for how long."""
+        out = {}
+        with mock.patch.object(confirm, "WAIT_MAX_S", 0.5):
+            try:
+                confirm.request("deployer", SPEC, via="t", life=3600)
+            except confirm.ConfirmError as e:
+                out["code"], out["why"] = e.code, str(e)
+        self.assertEqual(out.get("code"), 2, out)
+        self.assertIn("the card stays open for 1 hour", out["why"])
+        card = self.cards()[-1]
+        self.assertNotIn("expired", card["message"])
+
+    def test_a_mark_of_an_older_release_lives_fifteen_minutes(self):
+        """A mark without ``life`` was pressed on a card that showed 15 minutes: a longer setting does not stretch it."""
+        mark = self.pressed()
+        confirm.save("deployer", {k: v for k, v in mark.items() if k not in ("text", "logged", "life")})
+        cmd = "ansible-playbook deploy.yml"
+        with mock.patch.dict(os.environ, {"AIMOST_CONFIRM_TTL_S": "3600"}):
+            self.assertEqual(confirm.spend("deployer", mark["id"], now=time.time() + 1200, command=cmd),
+                             "used or older than 15 minutes")
+            self.assertIsNone(confirm.spend("deployer", mark["id"], command=cmd))
 
     def test_a_mark_given_a_longer_life_does_not_check(self):
         """The life is bound to the card: a mark file set to an hour on a card that named 15 minutes is not attested."""

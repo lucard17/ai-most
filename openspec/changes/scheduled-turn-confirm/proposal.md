@@ -14,11 +14,14 @@ The maintainer decided on 14.12 to make it a setting, and to let one confirmatio
 - A scheduled prompt starts a turn of its own kind, `scheduled`; the *owner*'s typing of an earlier turn no longer becomes its start.
 - In a scheduled turn a command matching `confirm-patterns` needs a fresh confirmation, and one matching `confirm-deny` never runs, as in a turn started by the *owner*'s chat message.
   A scheduled turn is not read-only: only a peer's post handed into it makes the rest of it so.
-- The `turn_origin` answer of an *[adapter](../../../docs/glossary.md#adapter)* gains `scheduled`; the bundled `claude` *adapter* answers it from the transcript.
+- Any other prompt nobody typed — a cross-session delivery notice (`turnOrigin: system`), `claude -p` (`sdk`), a kind of a later release — starts a turn of kind `system`, held the same way; only the listed continuations (a task notification, "limit reset, continue") go on with the turn they belong to.
+- The *owner* typing into a scheduled turn does not lift the need of a button: strict on purpose.
+- The `turn_origin` answer of an *[adapter](../../../docs/glossary.md#adapter)* gains `scheduled` and `system`; the bundled `claude` *adapter* answers it from the transcript.
   The confirmation guard asks only for a command that matches a pattern, so the transcript's tail is read only then.
 - A peer's post that arrives during a scheduled turn comes at the end of that turn, as in a *[wake](../../../docs/glossary.md#wake)*, instead of waiting for a turn of its own.
 - The life of a confirmation is the setting `AIMOST_CONFIRM_TTL_S` (900 seconds by default), or `aimost confirm --ttl <seconds>`, or `ttl` in the description.
   The *card* names that life, the session's record and mark keep it, and every check of age uses it; every message names the actual life.
+  The default wait of `aimost confirm` is the life, at most 15 minutes; a record of an older release lives the 15 minutes its *card* showed.
 - The *[bridge](../../../docs/glossary.md#bridge)* sends the life to the *[edge](../../../docs/glossary.md#edge)* beside the description (`life_s`); the confirmation lives what the drawn *card* names.
 - `AIMOST_MERGE_TTL_S` stays capped by the life setting.
 

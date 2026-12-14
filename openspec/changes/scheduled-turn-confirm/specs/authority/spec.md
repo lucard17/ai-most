@@ -9,12 +9,15 @@ Who started the turn is a fact of the harness, answered by the bundled *[adapter
 - `owner_chat` — the *owner*'s chat message started it;
 - `peer` — a peer's post started it;
 - `scheduled` — a prompt the harness fired on a schedule started it, and the *owner* has not typed into it at or after `since`;
+- `system` — a prompt the harness or a program put in started it (a cross-session delivery notice, `claude -p`, a kind of prompt the *adapter* does not know), and the *owner* has not typed into it at or after `since`;
 - `unknown`.
 
 The *[bridge](../../../../../docs/glossary.md#bridge)*'s marks decide when the answer is `unknown` or the *adapter* has no such function, exactly as they do for a turn without a record.
 An answer `peer` MUST hold the guard even when the *peer mark* is gone, and an answer `owner` MUST clear the mark.
 For Codex the record is a label of the turn that the *bridge*'s own prompt hook writes at the turn's start (the next requirement), and the bundled `codex` *adapter* answers from the label whose `turn_id` equals the input's.
-The bundled `claude` *adapter* answers `scheduled` when the turn's start in the transcript is a record with `turnOrigin: scheduled`; with `since` 0 it reads no transcript and answers `unknown`.
+
+The bundled `claude` *adapter* answers `scheduled` when the turn's start in the transcript is a record with `turnOrigin: scheduled`, and `system` for a record whose `turnOrigin` is any other value it does not list; with `since` 0 it reads no transcript and answers `unknown`.
+It lists as going on with the turn, not starting one: a task notification, the "limit reset, continue" prompt (`auto_continuation`, so a turn of the *owner*'s stays the *owner*'s), and a record of `human` or `peer` without that `origin.kind`.
 
 #### Scenario: the owner types into the terminal mid-turn
 - **WHEN** the *peer mark* is set, and the *owner* types into the session's terminal
@@ -56,6 +59,9 @@ A turn is chat-started when the chat mark is set or the *adapter* answers `owner
 
 **A scheduled turn.** A turn is scheduled when the *adapter* answers `scheduled` for it: a prompt the harness fired on a schedule (Claude Code's `CronCreate` or `/loop`) started it.
 Such a prompt is not the *owner*'s word, whoever set the schedule, and the *owner*'s typing of an earlier turn MUST NOT carry over into it.
+
+A turn the *adapter* answers `system` for is held the same way: a prompt nobody typed is never the *owner*'s word.
+The *owner* typing into such a turn MUST NOT lift the need of a button: the guard asks who started the turn, not who typed last, and the *owner*'s next turn of their own is theirs.
 A scheduled turn is not read-only for that: only a peer's post handed into it makes the rest of it read-only, as in any turn.
 The guard asks who started the turn only for a command that matches `confirm-deny` or `confirm-patterns`.
 
@@ -81,6 +87,16 @@ Test: `tests/test_hooks.py` (ConfirmGuard.test_a_scheduled_turn_needs_a_button, 
 - **WHEN** a scheduled turn ended, and the *owner* types "deploy web-6 now" into the terminal
 - **THEN** the deploy goes through without a confirmation, and a writing command in a scheduled turn with no peer's post passes the peer guard
 Test: `tests/test_hooks.py` (ConfirmGuard.test_the_owners_turn_after_a_scheduled_one_is_the_owners, PeerGuard.test_a_scheduled_turn_is_not_read_only)
+
+#### Scenario: the owner types into a scheduled turn
+- **WHEN** a `/loop` prompt started the turn, the *owner* types into it, and the session calls a deploy without `AIMOST_CONFIRM`
+- **THEN** refused: the turn is still the schedule's
+Test: `tests/test_hooks.py` (ConfirmGuard.test_the_owner_typing_into_a_scheduled_turn_does_not_lift_the_card)
+
+#### Scenario: a turn a delivery notice started, and a continued one
+- **WHEN** a cross-session delivery notice (`turnOrigin: system`) started the turn after the *owner*'s earlier task, and the session calls a deploy; later the *owner* asks for the deploy and the turn is continued by "limit reset, continue"
+- **THEN** the first deploy is refused; the second goes through, as in the *owner*'s turn
+Test: `tests/test_hooks.py` (ConfirmGuard.test_a_turn_a_program_started_needs_a_button), `tests/test_turn_origin.py` (Origin.test_a_prompt_nobody_typed_is_never_the_owners, Origin.test_a_continuation_stays_with_its_turn)
 
 ### Requirement: A confirmation describes the action
 `aimost confirm` SHALL take the action as fields (`--spec <action.json>`):
@@ -219,7 +235,7 @@ Test: NEW — `tests/test_hooks.py` (ConfirmGuard.test_a_merge_command_mark_cove
 
 ### Requirement: A confirmation card closes at the end of its life
 When the life of a confirmation, its own life counted from the post of its *card*, is over with no press, the *card* SHALL be closed with "⌛ expired without an answer" by a request of kind `close`.
-`aimost confirm` SHALL send it when its wait reaches the end of the life; its default wait is the life, measured from the post.
+`aimost confirm` SHALL send it when its wait reaches the end of the life; its default wait is the life, at most 15 minutes, measured from the post.
 When the *edge* does not answer that request, the record SHALL stay with no outcome and `aimost confirm` SHALL say that the *bridge* closes the *card* later.
 For a shorter wait the *bridge* SHALL send it on its first pass after the end of the life, for the confirmations of its connection.
 
@@ -261,7 +277,9 @@ The life of a confirmation SHALL be counted from the post of its *[card](../../.
 
 The *card*'s rule line SHALL name that life in words ("one action, 1 hour"), and the session's record of the confirmation and its mark SHALL keep it.
 Every check of age SHALL use that confirmation's own life: the guard's spend, the *[bridge](../../../../../docs/glossary.md#bridge)*'s reading of a late press, its close of the *card* at the end of the life and the default wait of `aimost confirm`.
-A record or a mark written by an older release, which carries no life, SHALL live the default life.
+
+A record or a mark written by an older release, which carries no life, SHALL live 15 minutes, what its *card* showed, whatever the setting says now.
+The default wait of `aimost confirm` SHALL be the life, at most 15 minutes: a longer life leaves the *card* open after the wait, and a later press comes as an event.
 The refusals and the notices of age SHALL name the life they apply ("used or older than 1 hour").
 
 **The life is bound to the *card*.** The *bridge* SHALL send the life beside the description in its *card* request (`life_s`), never inside it, and SHALL take as the confirmation's life the one the drawn *card* names.
@@ -282,6 +300,16 @@ Test: `tests/test_confirm.py` (RequestAttested.test_the_life_comes_from_the_desc
 - **WHEN** a session runs `aimost confirm --ttl x`, or a description carries `"ttl": "an hour"`
 - **THEN** exit code 2 for the option and 4 for the description, and nothing is posted
 Test: `tests/test_confirm_spec.py` (Cli.test_a_ttl_that_is_not_a_life, Check.test_the_life_of_the_confirmation), `tests/test_confirm.py` (RequestAttested.test_a_life_that_is_not_one_is_refused_before_the_post)
+
+#### Scenario: a long life does not hold the command
+- **WHEN** a session runs `aimost confirm --ttl 604800`, and nobody presses within 15 minutes
+- **THEN** the command ends with exit code 2 saying the *card* stays open for 7 days, and the *card* keeps its buttons
+Test: `tests/test_confirm.py` (RequestAttested.test_the_default_wait_is_at_most_fifteen_minutes, Life.test_words_and_a_records_life)
+
+#### Scenario: a mark of an older release
+- **WHEN** `AIMOST_CONFIRM_TTL_S` is 3600, and a mark written before this change, on a *card* that showed 15 minutes, is spent 20 minutes after the press
+- **THEN** refused as "used or older than 15 minutes"
+Test: `tests/test_confirm.py` (RequestAttested.test_a_mark_of_an_older_release_lives_fifteen_minutes)
 
 #### Scenario: a mark given a longer life
 - **WHEN** the *owner* pressed ✅ on a *card* that named 15 minutes, and the session sets the life in its mark file to an hour and runs the command 20 minutes later

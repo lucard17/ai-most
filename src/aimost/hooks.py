@@ -53,7 +53,7 @@ def _json(obj: dict) -> Result:
 # ── the harness facts the guards rest on: read from the bundled adapter of the harness whose hook asks ───────────────────
 HARNESS_KEY = "_aimost_harness"   # set by ``run`` from the hook command's ``--harness``; never taken from the input
 FACT_TIMEOUT_S = 1.0              # a fact function that does not answer within this is missing for that call
-ORIGINS = ("owner", "owner_chat", "peer", "scheduled", "unknown")
+ORIGINS = ("owner", "owner_chat", "peer", "scheduled", "system", "unknown")
 
 
 def harness_of(inp: dict) -> str:
@@ -377,7 +377,7 @@ def inbox_hook(inp: dict) -> Result:
                 started = "owner" if label == "owner" else ("other" if label else "")
             else:
                 o = turn_origin.origin(tp)[0] if tp else "none"
-                started = "owner" if o == "human" else ("other" if o in ("wake", "peer", "scheduled") else "")
+                started = "owner" if o == "human" else ("other" if o in ("wake", "peer", "scheduled", "system") else "")
             head_ = f"📭 {pp[0]} more from peers ({', '.join(pp[1])}) — in the inbox"
             if ev == "PostToolUse" and started == "other":
                 note = (f"{head_}; their text comes at the end of this turn, and the turn that reads it is read-only, yet "
@@ -602,17 +602,20 @@ def confirm_guard(inp: dict) -> Result:
     hit = denied or confirm.match(cmd, confirm.patterns("patterns"))
     if not hit:
         return PASS   # before the turn's origin: reading a transcript's tail is paid only for a dangerous command
-    scheduled = False
+    scheduled = ""
     if not _mark(name, ".chat").exists():
-        # a harness may know the turn is the owner's chat message, or that a scheduled prompt started it; ``since`` is
-        # now — the guard asks who started the turn, not whether the owner typed before this call
-        ok, answer = fact(inp, "turn_origin", hook_input(inp), time.time())
-        if not (ok and answer in ("owner_chat", "scheduled")):
+        # a harness may know the turn is the owner's chat message, or that a prompt nobody typed started it. ``since`` is
+        # a day ahead: the guard asks who started the turn, and no typing is that late, so the owner typing into a
+        # scheduled turn does not lift the card (strict on purpose — the owner's next turn of their own is theirs)
+        ok, answer = fact(inp, "turn_origin", hook_input(inp), time.time() + 86400)
+        if not (ok and answer in ("owner_chat", "scheduled", "system")):
             return PASS
-        scheduled = answer == "scheduled"
+        scheduled = "" if answer == "owner_chat" else answer
     if scheduled:
-        pre, where = ("🛡 aimost confirm-guard: the turn was started by a scheduled prompt (CronCreate, /loop), not by "
-                      "the owner's word", "in a scheduled turn")
+        what = ("a scheduled prompt (CronCreate, /loop)" if scheduled == "scheduled" else
+                "a prompt the harness or a program put in (a delivery notice, claude -p)")
+        pre, where = (f"🛡 aimost confirm-guard: the turn was started by {what}, not by the owner's word",
+                      f"in a {'scheduled' if scheduled == 'scheduled' else 'harness-started'} turn")
     else:
         pre, where = "🛡 aimost confirm-guard: the turn was started by the owner's chat message", "from chat"
     if denied:

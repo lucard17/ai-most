@@ -19,8 +19,9 @@ entry, the pattern and the pattern's hint — a line ``# hint: <text>`` right ab
 
 A confirmation lives from the post of its card for its life: ``--ttl <seconds>``, else the description's ``ttl``, else
 AIMOST_CONFIRM_TTL_S (900 — 15 minutes); a positive number of seconds, at most a week. The card names that life. The
-default wait is that life: at its end the card is closed as "⌛ expired without an answer". A shorter ``--timeout``
-leaves the card open, and the bridge closes it at the end of the life. ``aimost post --cancel <confirmation id|post id> "<why>"`` closes the card earlier, and after ✅ withdraws the
+default wait is that life, at most 15 minutes: at the end of the life the card is closed as "⌛ expired without an
+answer". A wait shorter than the life leaves the card open, a later press comes into the inbox as an event, and the
+bridge closes the card at the end of the life. ``aimost post --cancel <confirmation id|post id> "<why>"`` closes the card earlier, and after ✅ withdraws the
 confirmation; a waiting ``aimost confirm`` whose card was closed stops with code 2.
 
 The first form, two free strings ``"<what I do>" "<scope>"``, is refused (code 2): such posts did not tell the owner what
@@ -54,7 +55,7 @@ def main(argv: List[str]) -> int:
     p.add_argument("--channel", default="", help="channel name, or dm (default)")
     p.add_argument("--thread", default="", help="thread root post id")
     p.add_argument("--to", default="", help="logins to mention, comma-separated (only allowed confirmers)")
-    p.add_argument("--timeout", type=float, default=None, help="seconds to wait from the post (default: the life of the confirmation, then the card is closed)")
+    p.add_argument("--timeout", type=float, default=None, help="seconds to wait from the post (default: the life of the confirmation, at most 900; at the end of the life the card is closed)")
     p.add_argument("--ttl", default=None, help="the life of this confirmation in seconds (default: the description's ttl, "
                                                "else AIMOST_CONFIRM_TTL_S, 900)")
     p.add_argument("--json", action="store_true",
