@@ -2,7 +2,7 @@
 
 A [reminder](glossary.md#reminder) is a time and a text for one role, kept by the [bridge](glossary.md#bridge).
 When it is due, the dispatcher puts one event of kind `reminder` into the role's inbox and wakes the role, the same way it wakes it for a message of another session.
-The behaviour is specified in `openspec/changes/reminders/specs/reminders/spec.md` (after its archive: `openspec/specs/reminders/spec.md`).
+The behaviour is specified in `openspec/specs/reminders/spec.md`.
 
 Example: at 21:00 the role `deployer` runs `aimost remind add 08:40 "morning window: the list and the card"`.
 The command prints the id and `next 2026-12-11 08:40 Fri`.

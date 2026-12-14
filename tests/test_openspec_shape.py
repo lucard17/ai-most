@@ -15,7 +15,6 @@ SPECS = os.path.join(ROOT, "openspec", "specs")
 
 # frozen: canon requirements without a Test:/Oracle: line (port era). Remove entries as they are backfilled.
 CANON_UNKEPT = {
-    ("openspec/specs/admin/spec.md", "Retiring a bot revokes its tokens first"),
     ("openspec/specs/commands/spec.md", "Authority is checked by the core, not by the command"),
     ("openspec/specs/delivery/spec.md", "Working hours of a role"),
     ("openspec/specs/delivery/spec.md", "Outbound connections only"),
