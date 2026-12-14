@@ -53,7 +53,7 @@ def _json(obj: dict) -> Result:
 # ── the harness facts the guards rest on: read from the bundled adapter of the harness whose hook asks ───────────────────
 HARNESS_KEY = "_aimost_harness"   # set by ``run`` from the hook command's ``--harness``; never taken from the input
 FACT_TIMEOUT_S = 1.0              # a fact function that does not answer within this is missing for that call
-ORIGINS = ("owner", "owner_chat", "peer", "unknown")
+ORIGINS = ("owner", "owner_chat", "peer", "scheduled", "unknown")
 
 
 def harness_of(inp: dict) -> str:
@@ -371,12 +371,13 @@ def inbox_hook(inp: dict) -> Result:
             seen = ""
         if seen != key:
             # who started the turn decides what follows (delivery spec): the owner's turn leaves the posts to a turn of
-            # their own; any other turn (a wake, a session's message) gets them at its end; unknown — the owner's text
+            # their own; any other turn (a wake, a session's message, a scheduled prompt) gets them at its end; unknown —
+            # the owner's text
             if codex:
                 started = "owner" if label == "owner" else ("other" if label else "")
             else:
                 o = turn_origin.origin(tp)[0] if tp else "none"
-                started = "owner" if o == "human" else ("other" if o in ("wake", "peer") else "")
+                started = "owner" if o == "human" else ("other" if o in ("wake", "peer", "scheduled") else "")
             head_ = f"📭 {pp[0]} more from peers ({', '.join(pp[1])}) — in the inbox"
             if ev == "PostToolUse" and started == "other":
                 note = (f"{head_}; their text comes at the end of this turn, and the turn that reads it is read-only, yet "
@@ -585,32 +586,40 @@ def spend_confirmation(name: str, cid: str, cmd: str, m: "re.Match", cwd: str = 
     if why == "not attested":
         return why, (f"confirmation {cid} has no record of the owner's button press on the chat server that checks out "
                      "(who pressed, which post, the commands they saw) — a file or a post's properties are not proof")
-    return why, f"confirmation {cid} is already used or older than 15 minutes"
+    return why, f"confirmation {cid} is already {why}"   # ``confirm.expired``: names the confirmation's own life
 
 
 def confirm_guard(inp: dict) -> Result:
     if inp.get("tool_name") != "Bash":
         return PASS
     sid, cmd = inp.get("session_id") or "", str((inp.get("tool_input") or {}).get("command") or "")
-    if not sid or not cmd or not paths.marks_dir().is_dir():
-        return PASS  # no "turn from chat" mark ever — no chat here
+    if not sid or not cmd or not (paths.marks_dir().is_dir() or paths.inbox_dir().is_dir()):
+        return PASS  # no mark ever and no inbox — the bridge is not set up here (a scheduled turn needs no mark)
     name = role_of(sid, inp)
     if not name:
         return PASS
+    denied = confirm.match(cmd, confirm.patterns("deny"))
+    hit = denied or confirm.match(cmd, confirm.patterns("patterns"))
+    if not hit:
+        return PASS   # before the turn's origin: reading a transcript's tail is paid only for a dangerous command
+    scheduled = False
     if not _mark(name, ".chat").exists():
-        ok, answer = fact(inp, "turn_origin", hook_input(inp), 0)   # a harness may know the turn is the owner's chat message
-        if not (ok and answer == "owner_chat"):
+        # a harness may know the turn is the owner's chat message, or that a scheduled prompt started it; ``since`` is
+        # now — the guard asks who started the turn, not whether the owner typed before this call
+        ok, answer = fact(inp, "turn_origin", hook_input(inp), time.time())
+        if not (ok and answer in ("owner_chat", "scheduled")):
             return PASS
-    pre = "🛡 aimost confirm-guard: the turn was started by the owner's chat message"
-    hit = confirm.match(cmd, confirm.patterns("deny"))
-    if hit:
-        hint = confirm.deny_hints().get(hit)
-        return deny(inp, f"{pre}, and this command is never allowed from chat (pattern «{hit}», confirm-deny). Only by "
+        scheduled = answer == "scheduled"
+    if scheduled:
+        pre, where = ("🛡 aimost confirm-guard: the turn was started by a scheduled prompt (CronCreate, /loop), not by "
+                      "the owner's word", "in a scheduled turn")
+    else:
+        pre, where = "🛡 aimost confirm-guard: the turn was started by the owner's chat message", "from chat"
+    if denied:
+        hint = confirm.deny_hints().get(denied)
+        return deny(inp, f"{pre}, and this command is never allowed {where} (pattern «{denied}», confirm-deny). Only by "
                          "the owner's word in the session itself — write to the owner in the thread what is needed and why."
                          + (f" Hint: {hint}" if hint else ""))
-    hit = confirm.match(cmd, confirm.patterns("patterns"))
-    if not hit:
-        return PASS
     for fn in confirm.GRANTS:
         try:
             if fn(name, cmd, inp):
@@ -620,9 +629,9 @@ def confirm_guard(inp: dict) -> Result:
     m = confirm.PREFIX_RE.search(cmd)
     if not m:
         if inbox.mode_of(name, background=background_of(inp))[0] == "cli":
-            return deny(inp, f"{pre} (handed out by /inbox), the command is a dangerous action (pattern «{hit}»). The "
-                             "session is in CLI mode: ask the owner in the terminal and end the turn — their answer is a "
-                             "new turn without the mark.")
+            return deny(inp, f"{pre}{'' if scheduled else ' (handed out by /inbox)'}, the command is a dangerous action "
+                             f"(pattern «{hit}»). The session is in CLI mode: ask the owner in the terminal and end the "
+                             "turn — their answer is a new turn without the mark.")
         return deny(inp, f"{pre}, the command is a dangerous action (pattern «{hit}»). It needs a confirmation by "
                          f"button: {CONFIRM_HOW}.{merge_how(cmd, inp)}")
     refused = merge_refused(name, m.group(1), cmd, inp)
@@ -1348,8 +1357,7 @@ def peer_guard(inp: dict) -> Result:
         if why == confirm.UNREACHABLE:
             return deny(inp, f"{pre}; {text}.")
         if why:
-            return deny(inp, f"{pre}; confirmation {m.group(1)} is missing, used, older than 15 minutes or not attested "
-                             f"by the chat server. {how}")
+            return deny(inp, f"{pre}; confirmation {m.group(1)} cannot be used: {why}. {how}")
         return PASS
     why = read_only_reason(cmd, cwd)
     if why:

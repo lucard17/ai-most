@@ -1013,6 +1013,19 @@ class GuardFacts(SessionTest):
         self.assertEqual(m.turn_origin({"transcript_path": ""}, 0), "unknown")
         self.assertEqual(m.turn_origin({}, 5), "unknown")
 
+    def test_claude_answers_scheduled_for_a_scheduled_turn(self):
+        """(authority, "Dangerous actions in a chat-started turn need a button") a turn a scheduled prompt started is
+        ``scheduled``, not the turn of the owner who typed before it; the owner typing into it after ``since`` makes it
+        ``owner``; ``since`` 0 reads nothing."""
+        m = self.facts("claude")
+        sid = self.session("flags")
+        tp = str(self.transcript(sid))
+        self.append(sid, self.user("human", "set up a loop", offset_s=-600), self.scheduled(offset_s=-5))
+        self.assertEqual(m.turn_origin({"transcript_path": tp}, time.time()), "scheduled")
+        self.assertEqual(m.turn_origin({"transcript_path": tp}, 0), "unknown")
+        self.append(sid, self.queued("human", 1))
+        self.assertEqual(m.turn_origin({"transcript_path": tp}, time.time() - 60), "owner")
+
     def test_claude_answers_owner_for_the_owner_typing_after_the_mark(self):
         m = self.facts("claude")
         sid = self.session("flags")

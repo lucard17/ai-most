@@ -4,21 +4,23 @@ The action is described by fields (``aimost.confirm_spec``):
 
     {"do": "what I do — one sentence", "why": "why, and at whose request", "steps": ["what happens — a step", …],
      "keeps": "what does not change", "rollback": "how to undo it | irreversible: …",
-     "mrs": ["repo!N", …], "merges": ["repo!N", …], "commands": ["command", …]}
+     "mrs": ["repo!N", …], "merges": ["repo!N", …], "commands": ["command", …], "ttl": 3600}
 
 do, why, steps, keeps, rollback are required; ``merges`` — the merge requests the action merges (only their merge is
 covered by the "yes"); ``mrs`` — the ones it is about (a card each in the post); ``commands`` — the commands
 the "yes" covers, shown on the card in a code block: a dangerous command that is not a merge goes through only when it
-equals one of them as a whole, each once. A bare command in a meaning field, a missing field, an already merged or closed merge request
-in ``merges`` — code 4, nothing is posted. ``--spec -`` reads the description from stdin.
+equals one of them as a whole, each once; ``ttl`` — the life of this confirmation in seconds (``--ttl`` wins over it).
+A bare command in a meaning field, a missing field, an already merged or closed merge request in ``merges`` — code 4,
+nothing is posted. ``--spec -`` reads the description from stdin.
 
 An entry of ``commands`` that matches a pattern of ``<config>/confirm-deny`` is refused with code 4 before anything is
 posted: such a command never runs from a chat-started turn, so a "yes" could not let it through. The refusal names the
 entry, the pattern and the pattern's hint — a line ``# hint: <text>`` right above the pattern in ``confirm-deny``.
 
-A confirmation lives 15 minutes from the post of its card. The default wait is that life: at its end the card is closed
-as "⌛ expired without an answer". A shorter ``--timeout`` leaves the card open, and the bridge closes it at the end of
-the life. ``aimost post --cancel <confirmation id|post id> "<why>"`` closes the card earlier, and after ✅ withdraws the
+A confirmation lives from the post of its card for its life: ``--ttl <seconds>``, else the description's ``ttl``, else
+AIMOST_CONFIRM_TTL_S (900 — 15 minutes); a positive number of seconds, at most a week. The card names that life. The
+default wait is that life: at its end the card is closed as "⌛ expired without an answer". A shorter ``--timeout``
+leaves the card open, and the bridge closes it at the end of the life. ``aimost post --cancel <confirmation id|post id> "<why>"`` closes the card earlier, and after ✅ withdraws the
 confirmation; a waiting ``aimost confirm`` whose card was closed stops with code 2.
 
 The first form, two free strings ``"<what I do>" "<scope>"``, is refused (code 2): such posts did not tell the owner what
@@ -52,7 +54,9 @@ def main(argv: List[str]) -> int:
     p.add_argument("--channel", default="", help="channel name, or dm (default)")
     p.add_argument("--thread", default="", help="thread root post id")
     p.add_argument("--to", default="", help="logins to mention, comma-separated (only allowed confirmers)")
-    p.add_argument("--timeout", type=float, default=confirm.TTL_S, help="seconds to wait from the post (default 900, the life of a confirmation: then the card is closed)")
+    p.add_argument("--timeout", type=float, default=None, help="seconds to wait from the post (default: the life of the confirmation, then the card is closed)")
+    p.add_argument("--ttl", default=None, help="the life of this confirmation in seconds (default: the description's ttl, "
+                                               "else AIMOST_CONFIRM_TTL_S, 900)")
     p.add_argument("--json", action="store_true",
                    help='print the press as JSON: {"id","answer","by","user_id","record"} on a yes, '
                         '{"id","answer","by","user_id"} on a no (exit 1); who pressed comes from the edge\'s record')
@@ -67,6 +71,12 @@ def main(argv: List[str]) -> int:
                      "the two-string form «what I do» «scope» is no longer accepted — " + SPEC_HINT), 2)
     if not a.spec:
         return fail(SPEC_HINT, 2)
+    life = None
+    if a.ttl is not None:
+        life = confirm.parse_life(a.ttl, text=True)
+        if life is None:
+            return fail(f"--ttl {a.ttl}: the life of a confirmation is a positive number of seconds, at most "
+                        f"{confirm.LIFE_MAX_S}", 2)
     try:
         raw = json.load(sys.stdin if a.spec == "-" else open(a.spec, encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -81,7 +91,7 @@ def main(argv: List[str]) -> int:
     try:
         cid = confirm.request(role, spec, via=a.via, channel=a.channel, thread=a.thread,
                               to=a.to.split(",") if a.to else (), timeout=a.timeout,
-                              log=lambda m: print(f"aimost confirm: {m}", file=sys.stderr), pressed=pressed)
+                              log=lambda m: print(f"aimost confirm: {m}", file=sys.stderr), pressed=pressed, life=life)
     except confirm.ConfirmError as e:
         if a.json and e.code == 1 and e.press:
             print(json.dumps(e.press, ensure_ascii=False))

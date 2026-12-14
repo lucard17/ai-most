@@ -394,8 +394,12 @@ def _confirm(edge: "Edge", req: dict, body: dict, bot: dict) -> str:
         raise Refused("the description does not pass: " + "; ".join(errs[:3]))
     to = _people(edge, body.get("to"), "who may press", need=True)
     mention = _people(edge, body.get("mention"), "mentioned person")
+    life = body.get("life_s", confirm.TTL_S)   # a bridge older than the life setting sends none: the default life
+    if not isinstance(life, (int, float)) or confirm.parse_life(life) is None:
+        raise Refused(f"the life of the confirmation (life_s) is a positive number of seconds, at most {confirm.LIFE_MAX_S}")
     agent, nonce = _label(req, bot), secrets.token_hex(8)
-    msg, atts = confirm.render_confirm_spec(cid, spec, _cards(body.get("cards")), agent, edge.action_url, {}, to=to)
+    msg, atts = confirm.render_confirm_spec(cid, spec, _cards(body.get("cards")), agent, edge.action_url, {}, to=to,
+                                            life=float(life))
     ctx = {"kind": "confirm", "v": 2, "id": cid, "agent": agent, "to": to}
     atts += _extra_buttons(edge, ctx, False, bool(body.get("ask_button")))
     atts = seal(edge, atts, nonce)

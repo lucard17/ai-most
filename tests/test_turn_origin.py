@@ -51,6 +51,18 @@ class Origin(SessionTest):
         self.assertEqual(to.origin(str(self.tmp / "none.jsonl")), ("none", 0))
         self.assertEqual(self.kind(), "none")
 
+    def test_a_scheduled_prompt_starts_a_turn_of_its_own(self):
+        """(authority, "Dangerous actions in a chat-started turn need a button") the record Claude Code writes for a
+        ``CronCreate`` or ``/loop`` prompt has no ``origin``: it still starts the turn, and the owner's earlier typing
+        does not become its start."""
+        tool_result = {"type": "user", "message": {"content": [{"type": "tool_result"}]}}
+        self.assertEqual(self.kind(self.user("human", "set up a loop", offset_s=-600), self.scheduled(), tool_result),
+                         "scheduled")
+        self.assertEqual(self.kind(self.scheduled(offset_s=-60), self.user("human", "now this")), "human",
+                         "the owner's next turn is the owner's")
+        rec = dict(self.scheduled(), origin={"kind": "human"})
+        self.assertEqual(self.kind(rec), "scheduled", "a scheduled record is never the owner's typing")
+
     def test_start_time(self):
         sid = self.session("s")
         self.append(sid, self.user("human", offset_s=-100))
@@ -137,6 +149,13 @@ class TypedInTurn(SessionTest):
         self.assertEqual(self.at(self.user("human", "do X", offset_s=-600), self.user("peer", "from a session")), 0,
                          "typing of an earlier turn does not count")
         self.assertEqual(self.at(self.user("peer"), self.queued("peer", -5)), 0)
+
+    def test_a_scheduled_turn_without_typing_is_zero(self):
+        self.assertEqual(self.at(self.user("human", "set up a loop", offset_s=-600), self.scheduled()), 0,
+                         "the owner's typing of the turn that set the schedule is not this turn's")
+        import time
+        self.assertAlmostEqual(self.at(self.scheduled(offset_s=-60), self.queued("human", -30)), time.time() - 30,
+                               delta=3)
 
     def test_typed_into_a_wake_turn(self):
         import time

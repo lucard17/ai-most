@@ -200,7 +200,7 @@ Outside the log, a post of the *[edge account](glossary.md#edge-account)* is del
 Any other post of the *edge account* is refused, so a kind a later release adds is protected until that release names it.
 A root takes its thread replies, so a person's post whose thread holds a live *card* is refused too.
 A refusal names the post and its kind, for example "post <id> is a confirmation card that still waits for a press"; the asker gets it at once, and the *journal* gets a `refused` line.
-`EDGE_CARD_KEEP_MIN` is 15 by default and never less: a *[bridge](glossary.md#bridge)* checks a ✅ against its *card* for 15 minutes (see [authority](authority.md)).
+`EDGE_CARD_KEEP_MIN` is 15 by default and never less: a *[bridge](glossary.md#bridge)* checks a ✅ against its *card* for the life of the confirmation, 15 minutes by default (see [authority](authority.md)); where a *bridge* asks for longer lives (`AIMOST_CONFIRM_TTL_S`, `aimost confirm --ttl`), set it to at least the longest.
 
 **A request post left behind.** A role's *bot* asks with a post in its direct message with the *edge account*, and its *bridge* deletes the post once the *edge* answered.
 When that delete failed, the post stays; `/post delete` takes it when it is that *bot*'s card request or admin request and finished — served, or older than the 60 seconds within which the *edge* serves a request.

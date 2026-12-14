@@ -1,8 +1,8 @@
 """Reading a Claude Code transcript: who started the current turn, whether the turn has ended, whether the owner typed
 into the terminal mid-turn. Used by the delivery hook, the peer guard, the stale-questions reminder and the dispatcher.
 
-Turn start — the last ``type=user`` record whose ``origin.kind`` is ``human`` or ``peer`` (tool results and task
-notifications do not start a turn):
+Turn start — the last ``type=user`` record whose ``origin.kind`` is ``human`` or ``peer``, or that Claude Code wrote for a
+scheduled prompt (``turnOrigin: scheduled``, no ``origin``); tool results and task notifications do not start a turn:
 
     human  input typed into the session (by the owner, or an automatic prompt typed into the pane) — except a wake-up;
            it only ever *clears* a peer mark set before the turn, it grants nothing;
@@ -10,6 +10,8 @@ notifications do not start a turn):
            /ai-most:inbox`` writes it), or a message of another session whose body *starts* with ``aimost dispatch →``
            (a search anywhere in the text would let a pasted line turn the owner's turn into a wake-up);
     peer   a message of another session;
+    scheduled  a prompt the harness fired on a schedule (``CronCreate``, ``/loop``): not the owner's word, whoever set
+           the schedule;
     none   no transcript or no turn start.
 
 Only the tail of the transcript is read (transcripts can be hundreds of MB).
@@ -64,6 +66,8 @@ def _text(rec: dict) -> str:
 def _kind(rec: dict) -> Optional[str]:
     if rec.get("type") != "user":
         return None
+    if rec.get("turnOrigin") == "scheduled":   # before ``origin``: a scheduled prompt is never the owner's typing
+        return "scheduled"
     k = (rec.get("origin") or {}).get("kind")
     return k if k in ("human", "peer") else None
 
@@ -87,11 +91,13 @@ def classify(rec: dict) -> str:
     if k == "peer":
         body = re.sub(r"^.*?<cross-session-message[^>]*>\s*", "", t, count=1, flags=re.S)
         return "wake" if body.startswith(WAKE_PREFIX) else "peer"
+    if k == "scheduled":
+        return "scheduled"
     return "human" if k == "human" else "none"
 
 
 def origin(path: str) -> Tuple[str, int]:
-    """(who started the current turn, its start time): human | wake | peer | none."""
+    """(who started the current turn, its start time): human | wake | peer | scheduled | none."""
     recs = tail(path)
     i = turn_start(recs)
     if i is None:

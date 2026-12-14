@@ -12,11 +12,14 @@ of their own, shown in a code block and compared with the command that runs, and
      "mrs": ["repo!N", …],                          merge requests the action is about (a card each in the post)
      "merges": ["repo!N", …],                       merge requests the action MERGES (also in mrs): only their merge is
                                                     covered by the "yes"
-     "commands": ["…", …]}                          the commands the "yes" covers: shown on the card, each runs once
+     "commands": ["…", …],                          the commands the "yes" covers: shown on the card, each runs once
+     "ttl": 3600}                                   the life of this confirmation in seconds (by default
+                                                    ``AIMOST_CONFIRM_TTL_S``, 900): a positive number, at most a week
 """
 
 from __future__ import annotations
 
+import math
 import re
 from typing import List, Optional, Tuple
 
@@ -33,6 +36,19 @@ EXE = (r"glab|gh|git|ssh|scp|rsync|docker|podman|ansible-playbook|ansible|system
 CMD = re.compile(r"(?:^|[;`]\s*|&&\s*|\|\|?\s*|\$\(\s*)((?:" + EXE + r")|(?:[\w./~-]*/)?bin/[\w.-]+)(?=[ \t]+[^\s`])")
 FLAG = re.compile(r"(?<![\w/.-])(--[a-z][\w-]+|-[a-zA-Z])(?=[\s`=]|$)")
 CHAIN = re.compile(r"&&")
+LIFE_MAX_S = 7 * 24 * 3600   # a confirmation's life at most: the session keeps its record of a confirmation a week
+
+
+def parse_life(v, text: bool = False) -> Optional[float]:
+    """A confirmation's life in seconds — a positive finite number up to ``LIFE_MAX_S``; None — not one. A string is
+    read only with ``text`` (a setting, a command-line value); in a description the life is a JSON number."""
+    if isinstance(v, bool) or (isinstance(v, str) and not text):
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) and 0 < x <= LIFE_MAX_S else None
 
 
 def _as_list(v, name: str, err: List[str]) -> list:
@@ -95,7 +111,13 @@ def check(spec) -> Tuple[Optional[dict], List[str]]:
     if len(out["mrs"]) > MRS_MAX:
         err.append(f"mrs: {len(out['mrs'])} merge requests, limit {MRS_MAX}")
     out["commands"] = [str(x) for x in _as_list(spec.get("commands"), "commands", err)]
-    unknown = sorted(set(spec) - set(REQUIRED) - {"steps", "mrs", "merges", "commands"})
+    if "ttl" in spec:
+        life = parse_life(spec["ttl"])
+        if life is None:
+            err.append(f"ttl: the life of the confirmation in seconds — a positive number, at most {LIFE_MAX_S}")
+        else:
+            out["ttl"] = life
+    unknown = sorted(set(spec) - set(REQUIRED) - {"steps", "mrs", "merges", "commands", "ttl"})
     if unknown:
         err.append("unknown fields: " + ", ".join(unknown))
     return out, err

@@ -78,6 +78,14 @@ class SessionTest(IsolatedTest):
                 "message": {"role": "user", "content": text}}
 
     @staticmethod
+    def scheduled(text: str = "check the queue", offset_s: float = 0) -> dict:
+        """The turn start Claude Code writes for a scheduled prompt (``CronCreate``, ``/loop``), as recorded live: a
+        ``user`` record with ``turnOrigin: scheduled``, ``promptSource: system`` and no ``origin``."""
+        return {"type": "user", "uuid": str(uuid.uuid4()), "timestamp": iso(offset_s), "isMeta": True,
+                "message": {"role": "user", "content": text}, "promptSource": "system", "wakeupSource": "schedule_wakeup",
+                "scheduledTaskId": "3e56e4f5", "turnOrigin": "scheduled", "queuePriority": "later"}
+
+    @staticmethod
     def queued(kind: str, offset_s: float = 0) -> dict:
         return {"type": "attachment", "timestamp": iso(offset_s),
                 "attachment": {"type": "queued_command", "prompt": "do it", "origin": {"kind": kind}}}
