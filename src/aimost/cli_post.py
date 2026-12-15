@@ -124,6 +124,12 @@ def main(argv: List[str]) -> int:
         if is_ask and files:
             return die("--file with --ask: a question card carries no text or files, so the file would be lost — "
                        "post it as a separate post first (`aimost post --file x.md`), then the short --ask")
+        if is_ask and (opts.get("pin") or flags & {"attach", "plain"}):
+            return die("--pin / --attach / --plain — not with --ask: a question card is buttons only; "
+                       "post the text separately")
+        if opts.get("pin") and files and not (len(files) == 1 and files[0].endswith(".md") and not a):
+            return die("--pin with --file: a pin is one text post — either \"<text>\" or one .md file as its text, "
+                       "no attachments (they would be lost)")
         if "open-asks" in flags and (a or files):
             return die("--open-asks — no text or files")
         if "blocking" in flags and not is_ask:

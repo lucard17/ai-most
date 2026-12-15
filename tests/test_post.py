@@ -109,6 +109,16 @@ class Offline(IsolatedTest):
                         env={"AIMOST_ROLE": "nobody"})
         self.assertEqual(r.returncode, 2, "--file after --ask too: " + r.stderr)
 
+    def test_what_a_card_or_a_pin_would_drop_is_refused(self):
+        for args in (["--pin", "k", "--ask", "Q?", "yes", "no"], ["--attach", "--ask", "Q?", "yes", "no"],
+                     ["--ask", "Q?", "yes", "no", "--plain"], ["--channel", "c", "--pin", "k", "--file", "a.png", "x"],
+                     ["--channel", "c", "--pin", "k", "--file", "a.md", "--file", "b.md"],
+                     ["--channel", "c", "--pin", "k", "--file", "a.md", "text"]):
+            r = self.aimost("post", *args, env={"AIMOST_ROLE": "nobody"})
+            self.assertEqual(r.returncode, 2, (args, r.stderr))
+        r = self.aimost("post", "--channel", "c", "--pin", "k", "--file", "a.md", env={"AIMOST_ROLE": "nobody"})
+        self.assertNotEqual(r.returncode, 2, "one .md as the pin's text stays allowed: " + r.stderr)
+
     def test_dash_reads_the_text_from_stdin(self):
         r = self.aimost("post", "--invite", "-", env={"AIMOST_ROLE": "nobody"}, input="   \n")
         self.assertEqual(r.returncode, 2, r.stderr)
