@@ -268,7 +268,12 @@ class Link:
             if not open_:
                 kw["held"] = True
                 self.trace_held(to, kw, nxt)
-        inbox.Inbox(to).put(text, via=self.name, **kw)
+        try:
+            inbox.Inbox(to).put(text, via=self.name, **kw)
+        except inbox.InboxError as err:
+            if err.code != inbox.FORWARD_FAILED:    # a remote role the far side did not take: in forward.log, the link goes on
+                raise
+            log(f"{to}: {err}")
 
     def trace_held(self, to: str, kw: dict, next_open: Optional[int]) -> None:
         try:

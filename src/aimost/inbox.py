@@ -9,6 +9,7 @@ session. Storage, all under ``paths.inbox_dir()`` (mode 0700, the trust boundary
     <role>.mode     "auto|chat|cli <epoch>" — the session mode the owner set; a missing file reads as auto
     <role>.mute     thread ids that do not wake the role (a mention still does)
     <role>.follow   foreign thread ids the role gets in full
+    <role>.ids      ids of forwarded events already taken (a repeated send is not stored twice)
     <role>.held     line numbers of held events the cursor passed while the hours were closed (bot-hours spec)
     <role>.released the last range of held lines told as released in the decision log (told once)
 
@@ -26,12 +27,13 @@ import json
 import os
 import re
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from . import claude_store, connections, hours, paths, trace
+from . import claude_store, connections, forward, hours, paths, trace
 
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 THREAD_RE = re.compile(r"^[a-z0-9]{20,32}$")
@@ -40,6 +42,9 @@ DEFAULT_EVENT_MAX = 1000
 # Marker the questions module puts into a free-text answer; such an answer counts as the owner's words.
 FREE_TEXT_MARK = "↩️ free-text answer"
 BOT_CACHE_S = 600
+IDS_KEEP = 2000   # forwarded event ids remembered per role, to take a repeated send once
+
+FORWARD_FAILED = 4   # exit code of a send to a remote role the far side did not take
 
 Event = Dict[str, object]
 
@@ -174,13 +179,47 @@ class Inbox:
             e["declined"] = True        # an ``answer`` of the owner's "🚫 Decline": no option, the question is closed
         for k, v in (extra or {}).items():
             e.setdefault(k, v)
+        try:
+            cfg = forward.config(self.name)
+            if cfg:
+                # a remote role: the event goes to its own machine and is not kept here (delivery spec)
+                e["id"] = uuid.uuid4().hex
+                forward.send(self.name, e, cfg)
+                return e
+        except forward.ForwardError as err:
+            raise InboxError(str(err), code=FORWARD_FAILED)
+        self.append(e)
+        return e
+
+    def append(self, e: Event) -> bool:
+        """Write a ready event into this machine's inbox. An event with an ``id`` (a forwarded one) already taken is not
+        written again — False. The ids taken are the last IDS_KEEP, in ``<role>.ids``."""
         with self._locked():
+            eid = str(e.get("id") or "")
+            if eid:
+                taken = self._taken_ids()
+                if eid in taken:
+                    return False
             with open(self._f(".jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
+            if eid:                         # after the write: a failed write must not leave the id taken
+                taken.append(eid)
+                self._save_ids(taken[-IDS_KEEP:])
             line = self._line_count()
         os.chmod(self._f(".jsonl"), 0o600)
         self._trace_written(e, line)
-        return e
+        return True
+
+    def _taken_ids(self) -> List[str]:
+        try:
+            return self._f(".ids").read_text().split()
+        except FileNotFoundError:
+            return []
+
+    def _save_ids(self, ids: List[str]) -> None:
+        tmp = self._f(".ids.tmp")
+        tmp.write_text("".join(f"{i}\n" for i in ids))
+        paths.replace(tmp, self._f(".ids"))
 
     def _line_count(self) -> Optional[int]:
         """Lines in the file — the number of the event just written, which the lock keeps ours. Only for the decision log:
