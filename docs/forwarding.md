@@ -22,3 +22,8 @@ The sender gets a message and exit code 4, and nothing is stored here: repeat th
 `<state>/forward.log` has one JSON line per send (id, role, sender, kind, result, size) and never the text.
 A repeat after a lost answer is safe: the far side takes an event `id` once.
 A remote config that cannot be used refuses the send; it never falls back to a local inbox.
+
+## Trust
+
+`put-json` takes the event as it comes, its `role` and `held` fields included: whoever can run it on the far machine can write an event of any weight into that inbox.
+The boundary is the access to the far machine (the `ssh` key in `cmd`), not the command.

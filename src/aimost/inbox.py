@@ -200,10 +200,11 @@ class Inbox:
                 taken = self._taken_ids()
                 if eid in taken:
                     return False
-                taken.append(eid)
-                self._save_ids(taken[-IDS_KEEP:])
             with open(self._f(".jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
+            if eid:                         # after the write: a failed write must not leave the id taken
+                taken.append(eid)
+                self._save_ids(taken[-IDS_KEEP:])
             line = self._line_count()
         os.chmod(self._f(".jsonl"), 0o600)
         self._trace_written(e, line)

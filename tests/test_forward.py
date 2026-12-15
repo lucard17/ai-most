@@ -119,6 +119,21 @@ class Forwarding(ForwardCase):
         self.assertEqual(len(lines), 1)
         self.assertEqual(self.calls(), 0)
 
+    def test_a_failed_write_does_not_leave_the_id_taken(self):
+        e = {"text": "hi", "from": "alice", "id": "b" * 16}
+        box = inbox.Inbox("builder")
+        target = paths.inbox_dir() / "builder.jsonl"
+        target.mkdir(parents=True)          # the write fails (a directory is in the way), the id file is writable
+        with self.assertRaises(OSError):
+            box.append(dict(e))
+        target.rmdir()
+        self.assertTrue(box.append(dict(e)), "the retry after a failed write must store the event, not call it a duplicate")
+        self.assertFalse(box.append(dict(e)))
+
+    def test_put_json_takes_what_the_config_may_let_through(self):
+        e = json.dumps({"text": "x" * 300_000, "from": "alice", "id": "c" * 16})
+        self.assertEqual(self.aimost("inbox", "put-json", "builder", input=e).returncode, 0)
+
     def test_put_json_refuses_bad_events(self):
         for bad in ("not json", "[]", json.dumps({"text": ""}), json.dumps({"text": "x", "role": "root"}),
                     json.dumps({"text": "x", "from": 5}), json.dumps({"text": "x", "id": "../x"})):

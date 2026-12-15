@@ -24,6 +24,7 @@ from . import paths
 
 DEFAULT_TIMEOUT_S = 20.0
 DEFAULT_MAX_BYTES = 65536
+MAX_BYTES_CAP = 4_000_000          # most a config may allow; the far side reads up to this
 DEFAULT_ATTEMPTS = 2
 LOG_MAX_BYTES = 1_000_000
 
@@ -55,7 +56,7 @@ def config(role: str) -> Optional[dict]:
                "timeout_s": float(c.get("timeout_s", DEFAULT_TIMEOUT_S)),
                "max_bytes": int(c.get("max_bytes", DEFAULT_MAX_BYTES)),
                "attempts": int(c.get("attempts", DEFAULT_ATTEMPTS))}
-        if not (0 < out["timeout_s"] <= 300 and 0 < out["max_bytes"] <= 4_000_000 and 1 <= out["attempts"] <= 5):
+        if not (0 < out["timeout_s"] <= 300 and 0 < out["max_bytes"] <= MAX_BYTES_CAP and 1 <= out["attempts"] <= 5):
             raise ValueError("limits")
     except (ValueError, KeyError, TypeError, AttributeError):
         raise ForwardError(f"{role} is remote but {p} is not a valid forward config "
@@ -103,4 +104,4 @@ def send(role: str, event: Dict[str, object], cfg: dict) -> None:
             break
     _note(role, event, False, n, why, len(data))
     raise ForwardError(f"{role} is a remote role and the forward failed ({why}); nothing was delivered or kept here — "
-                       f"send it again when the far side is reachable (journal: forward.log)")
+                       f"send it again when the far side is reachable (see forward.log)")

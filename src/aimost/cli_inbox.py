@@ -129,7 +129,7 @@ def main(argv: List[str]) -> int:
 def _put_json(box: "inbox.Inbox") -> int:
     """Take a forwarded event (JSON on stdin) into the local inbox; never forwards on, so two machines cannot loop. Only
     the fields ``put`` itself writes are taken, their types checked; a repeated ``id`` is accepted and not stored."""
-    limit = forward.DEFAULT_MAX_BYTES * 4
+    limit = forward.MAX_BYTES_CAP + 4096          # what a config may let through, plus the JSON frame
     raw = sys.stdin.buffer.read(limit + 1)
     try:
         if len(raw) > limit:
