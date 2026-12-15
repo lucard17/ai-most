@@ -127,6 +127,8 @@ def main(argv: List[str]) -> int:
         if is_ask and (opts.get("pin") or flags & {"attach", "plain"}):
             return die("--pin / --attach / --plain — not with --ask: a question card is buttons only; "
                        "post the text separately")
+        if opts.get("pin") and "attach" in flags:
+            return die("--pin with --attach: a pin is one text post, nothing is attached to it")
         if opts.get("pin") and files and not (len(files) == 1 and files[0].endswith(".md") and not a):
             return die("--pin with --file: a pin is one text post — either \"<text>\" or one .md file as its text, "
                        "no attachments (they would be lost)")

@@ -113,7 +113,8 @@ class Offline(IsolatedTest):
         for args in (["--pin", "k", "--ask", "Q?", "yes", "no"], ["--attach", "--ask", "Q?", "yes", "no"],
                      ["--ask", "Q?", "yes", "no", "--plain"], ["--channel", "c", "--pin", "k", "--file", "a.png", "x"],
                      ["--channel", "c", "--pin", "k", "--file", "a.md", "--file", "b.md"],
-                     ["--channel", "c", "--pin", "k", "--file", "a.md", "text"]):
+                     ["--channel", "c", "--pin", "k", "--file", "a.md", "text"],
+                     ["--channel", "c", "--pin", "k", "--file", "a.md", "--attach"]):
             r = self.aimost("post", *args, env={"AIMOST_ROLE": "nobody"})
             self.assertEqual(r.returncode, 2, (args, r.stderr))
         r = self.aimost("post", "--channel", "c", "--pin", "k", "--file", "a.md", env={"AIMOST_ROLE": "nobody"})
