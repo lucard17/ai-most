@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from typing import List
 
-from . import inbox
+from . import forward, inbox
 
 
 def main(argv: List[str]) -> int:
@@ -26,6 +27,9 @@ def main(argv: List[str]) -> int:
     put.add_argument("--channel", default="")
     put.add_argument("--thread", default="")
     put.add_argument("--post", default="", help="chat post id; on --ack the role's bot marks it 👀")
+
+    pj = sub.add_parser("put-json", help="the far side of a forward: take one event as JSON on stdin into this machine's inbox")
+    pj.add_argument("role")
 
     un = sub.add_parser("unread", help="unread events")
     un.add_argument("role")
@@ -80,6 +84,8 @@ def main(argv: List[str]) -> int:
             print(inbox.mode_line(a.role, background=dispatch.is_background(a.role)))
             return 0
         box = inbox.Inbox(a.role)
+        if a.cmd == "put-json":
+            return _put_json(box)
         if a.cmd == "put":
             # without --from — the sending session's own name (AIMOST_ROLE or its title), not an anonymous «?»
             box.put(a.text, sender=a.sender or inbox.session_name() or "", kind=a.kind, via=a.via, role=a.sender_role, channel=a.channel,
@@ -118,6 +124,40 @@ def main(argv: List[str]) -> int:
     except inbox.InboxError as err:
         print(f"aimost inbox: {err}", file=sys.stderr)
         return err.code
+
+
+def _put_json(box: "inbox.Inbox") -> int:
+    """Take a forwarded event (JSON on stdin) into the local inbox; never forwards on, so two machines cannot loop. Only
+    the fields ``put`` itself writes are taken, their types checked; a repeated ``id`` is accepted and not stored."""
+    limit = forward.DEFAULT_MAX_BYTES * 4
+    raw = sys.stdin.buffer.read(limit + 1)
+    try:
+        if len(raw) > limit:
+            raise ValueError("too large")
+        d = json.loads(raw.decode("utf-8"))
+        if not isinstance(d, dict) or not isinstance(d.get("text"), str) or not d["text"]:
+            raise ValueError("no text")
+        e = {"at": str(d.get("at") or inbox.now_iso())}
+        for k in ("from", "kind", "text", "thread", "channel", "via", "role", "post", "id", "reminder", "fire", "peers"):
+            v = d.get(k)
+            if v is None:
+                continue
+            if not isinstance(v, str):
+                raise ValueError(f"{k} is not a string")
+            e[k] = v
+        for k in ("held", "declined"):
+            if d.get(k) is True:
+                e[k] = True
+        e.setdefault("kind", "message")
+        if e.get("role", "") not in ("", "owner", "peer", "person"):
+            raise ValueError("bad role")
+        if e.get("id") and not re.fullmatch(r"[A-Za-z0-9]{8,64}", e["id"]):
+            raise ValueError("bad id")
+    except (ValueError, UnicodeDecodeError) as err:
+        print(f"aimost inbox: put-json: bad event ({err})", file=sys.stderr)
+        return 2
+    box.append(e)
+    return 0
 
 
 def _why(k: dict) -> List[str]:
