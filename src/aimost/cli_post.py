@@ -10,7 +10,8 @@
       an option is "<label> :: <meaning>" (or a bare label): the label, at most 40 characters, is the button, and the card
       shows one line per button above them — the label in bold, then its meaning (markdown); --rec N marks one with ⭐.
       Several questions: a press is a choice that can change, "📨 Send answers" sends them all as one answer event.
-      Output adds the card as the person sees it
+      Output adds the card as the person sees it. No --file: the card carries no text, so the command refuses — the
+      long text is a post of its own first, then the short question
   aimost post [--via …] [--channel …|--thread …] --ask <spec>.json
       {"context": "…", "parts": [{"title": "<question>", "text": "…", "options": [{"label": "✅ Merge", "text": "<what it
       does>"}, "⏳ Wait"], "rec": 1}]}; bare numbered buttons "1" "2" take their meanings from a numbered list only when it
@@ -120,6 +121,17 @@ def main(argv: List[str]) -> int:
             return die('--cancel <ask-id|confirmation id|post_id> "<why>" — the reason is required, no buttons or files')
         if "conclude" in opts and (len(a) != 1 or files or is_ask):
             return die('--conclude <DM thread root> "<outcome>" — the outcome in one line')
+        if is_ask and files:
+            return die("--file with --ask: a question card carries no text or files, so the file would be lost — "
+                       "post it as a separate post first (`aimost post --file x.md`), then the short --ask")
+        if is_ask and (opts.get("pin") or flags & {"attach", "plain"}):
+            return die("--pin / --attach / --plain — not with --ask: a question card is buttons only; "
+                       "post the text separately")
+        if opts.get("pin") and "attach" in flags:
+            return die("--pin with --attach: a pin is one text post, nothing is attached to it")
+        if opts.get("pin") and files and not (len(files) == 1 and files[0].endswith(".md") and not a):
+            return die("--pin with --file: a pin is one text post — either \"<text>\" or one .md file as its text, "
+                       "no attachments (they would be lost)")
         if "open-asks" in flags and (a or files):
             return die("--open-asks — no text or files")
         if "blocking" in flags and not is_ask:
