@@ -100,6 +100,15 @@ class Offline(IsolatedTest):
             r = self.aimost("post", *args, env={"AIMOST_ROLE": "nobody" if args != ["x"] else ""})
             self.assertEqual(r.returncode, code, (args, r.stderr))
 
+    def test_a_file_with_a_question_is_refused_not_dropped(self):
+        r = self.aimost("post", "--file", "retelling.md", "--ask", "Understood right?", "1 :: yes", "2 :: no",
+                        "--rec", "1", env={"AIMOST_ROLE": "nobody"})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("separate post", r.stderr)
+        r = self.aimost("post", "--ask", "Understood right?", "yes", "no", "--file", "retelling.md",
+                        env={"AIMOST_ROLE": "nobody"})
+        self.assertEqual(r.returncode, 2, "--file after --ask too: " + r.stderr)
+
     def test_dash_reads_the_text_from_stdin(self):
         r = self.aimost("post", "--invite", "-", env={"AIMOST_ROLE": "nobody"}, input="   \n")
         self.assertEqual(r.returncode, 2, r.stderr)
