@@ -79,7 +79,7 @@ class HooksFile(McodeSetupTest):
         self.assertEqual(matchers, {"peer-guard": None, "confirm-guard": "bash|run_code", "quote-guard": "bash|run_code"})
 
     def test_owner_entries_kept(self):
-        self.write({"hooks": {"PreToolUse": [OWNER_PRE], "Stop": [OWNER_STOP]}, "other": {"keep": 1}})
+        self.write({"enabled": True, "hooks": {"PreToolUse": [OWNER_PRE], "Stop": [OWNER_STOP]}, "other": {"keep": 1}})
         before = self.file.read_text()
         self.assertEqual(self.setup(), 0, self.out)
         doc = self.doc()
@@ -101,6 +101,18 @@ class HooksFile(McodeSetupTest):
         self.assertEqual(self.remove(), 0)
         self.assertEqual(self.doc()["enabled"], False, "remove restores nothing it did not change")
 
+    def test_owner_hooks_without_the_switch_stay_dormant(self):
+        self.write({"hooks": {"Stop": [OWNER_STOP]}})
+        before = self.file.read_text()
+        self.assertEqual(self.setup(), 1, "turning the switch on would start hooks the owner never saw run")
+        self.assertIn('"enabled"', self.said())
+        self.assertEqual((self.file.read_text(), self.backups()), (before, []))
+
+    def test_a_missing_switch_without_owner_hooks_is_set(self):
+        self.write({"other": 1})
+        self.assertEqual(self.setup(), 0, self.out)
+        self.assertIs(self.doc()["enabled"], True)
+
     def test_a_file_of_an_odd_shape_is_refused_not_crashed_on(self):
         for odd in ({"hooks": "x"}, {"hooks": {"Stop": {"hooks": []}}}, {"hooks": {"Stop": ["x"]}}):
             self.write(odd)
@@ -110,7 +122,7 @@ class HooksFile(McodeSetupTest):
             self.assertIn("fix it by hand", self.said())
 
     def test_twice_is_a_no_op(self):
-        self.write({"hooks": {"Stop": [OWNER_STOP]}})
+        self.write({"enabled": True, "hooks": {"Stop": [OWNER_STOP]}})
         self.setup()
         text, mtime, baks = self.file.read_text(), self.file.stat().st_mtime_ns, self.backups()
         self.assertEqual(self.setup(), 0)
@@ -118,7 +130,7 @@ class HooksFile(McodeSetupTest):
         self.assertIn("current", self.said())
 
     def test_stale_block_rewritten_in_place(self):
-        self.write({"hooks": {"Stop": [OWNER_STOP]}})
+        self.write({"enabled": True, "hooks": {"Stop": [OWNER_STOP]}})
         self.setup()
         doc = self.doc()
         doc["hooks"]["PreToolUse"][0]["matcher"] = "bash"            # the guards' matcher narrowed: run_code slips by
@@ -240,6 +252,12 @@ class Check(McodeSetupTest):
         self.assertEqual(bad, 1)
         self.assertIn('"enabled": false', text)
         self.assertNotIn("aimost setup --mcode", text.split('"enabled"')[1].split("\n")[0], "setup would refuse: no fix named")
+
+    def test_a_switched_off_file_with_no_role_is_not_needed_yet(self):
+        self.write({"enabled": False, "hooks": {"Stop": [OWNER_STOP]}})
+        bad, text = self.lines()
+        self.assertEqual(bad, 0, text)
+        self.assertIn("not needed yet", text)
 
     def test_an_entry_without_an_adapter_follows_the_default(self):
         (self.tmp / "wake.list").write_text(f'version = 1\n\n[[entry]]\nname = "d"\nargs = {json.dumps(["--cwd", str(self.tmp)])}\n')

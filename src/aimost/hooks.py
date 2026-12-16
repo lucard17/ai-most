@@ -555,6 +555,10 @@ def ask_guard(inp: dict) -> Result:
 CONFIRM_HOW = ("first `aimost confirm --via <via> --thread <thread> --spec <action.json>` (fields do, why, steps, keeps, "
                "rollback, merges, commands — `aimost confirm --help`), then repeat the command with the prefix `AIMOST_CONFIRM=<id> `")
 
+# A confirmation covers a command that runs once, not a script that holds it: the prefix cannot go in front of code.
+CODE_HOW = (CONFIRM_HOW + "; the confirmation covers a command, not a script, so run the command itself through the shell "
+            "tool, not inside the script")
+
 
 def merge_how(cmd: str, inp: dict) -> str:
     """For a merge, the other way to the owner's word: the owner types ``/merge <ref>`` in the thread where the bot asked
@@ -619,6 +623,8 @@ def confirm_guard(inp: dict) -> Result:
     if not is_shell(inp) and not code_text(inp):
         return PASS
     sid = inp.get("session_id") or ""
+    via_code = bool(code_text(inp))
+    how = CODE_HOW if via_code else CONFIRM_HOW
     cmd = code_text(inp) or str((inp.get("tool_input") or {}).get("command") or "")
     if not sid or not cmd or not (paths.marks_dir().is_dir() or paths.inbox_dir().is_dir()):
         return PASS  # no mark ever and no inbox — the bridge is not set up here (a scheduled turn needs no mark)
@@ -663,19 +669,19 @@ def confirm_guard(inp: dict) -> Result:
                              f"(pattern «{hit}»). The session is in CLI mode: ask the owner in the terminal and end the "
                              "turn — their answer is a new turn without the mark.")
         return deny(inp, f"{pre}, the command is a dangerous action (pattern «{hit}»). It needs a confirmation by "
-                         f"button: {CONFIRM_HOW}.{merge_how(cmd, inp)}")
+                         f"button: {how}.{merge_how(cmd, inp)}")
     refused = merge_refused(name, m.group(1), cmd, inp)
     if refused:
-        return deny(inp, f"🛡 aimost confirm-guard: {refused}: {CONFIRM_HOW}.{merge_how(cmd, inp)}")
+        return deny(inp, f"🛡 aimost confirm-guard: {refused}: {how}.{merge_how(cmd, inp)}")
     why, text = spend_confirmation(name, m.group(1), cmd, m, str(inp.get("cwd") or ""))
     if why == "missing":
-        return deny(inp, f"🛡 aimost confirm-guard: session {name} has no confirmation {m.group(1)} — {CONFIRM_HOW}.")
+        return deny(inp, f"🛡 aimost confirm-guard: session {name} has no confirmation {m.group(1)} — {how}.")
     if why in ("not covered", "already run"):
-        return deny(inp, f"🛡 aimost confirm-guard: {text}. {CONFIRM_HOW}.")
+        return deny(inp, f"🛡 aimost confirm-guard: {text}. {how}.")
     if why == confirm.UNREACHABLE:
         return deny(inp, f"🛡 aimost confirm-guard: {text}.")
     if why:
-        return deny(inp, f"🛡 aimost confirm-guard: {text} — a new one is needed: {CONFIRM_HOW}.")
+        return deny(inp, f"🛡 aimost confirm-guard: {text} — a new one is needed: {how}.")
     return PASS
 
 

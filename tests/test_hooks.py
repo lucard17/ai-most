@@ -629,6 +629,7 @@ class ConfirmGuard(ChatWorld, HookTest):
         r = self.mcode_guard(proj, "run_code", js, field="code")
         self.assertEqual(r.code, 2, "a merge batched through run_code is refused like the same command in bash")
         self.assertIn("confirmation", r.stderr)
+        self.assertIn("through the shell tool", r.stderr, "a confirmation does not cover a script: run the command itself")
         ok = self.mcode_guard(proj, "run_code", 'return await tools.bash({ command: "ls" });', field="code")
         self.assertEqual(ok.code, 0, "a batch that is no danger")
         tick = self.mcode_guard(proj, "run_code", "return `a ${1}`;", name="quote-guard", field="code")

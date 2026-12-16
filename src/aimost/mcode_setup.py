@@ -79,6 +79,20 @@ def _is_bridge(group: object) -> bool:
                                         and "aimost-hook" in str(h.get("command", "")) for h in hs)
 
 
+def _owner_groups(doc: dict) -> bool:
+    return any(not _is_bridge(g) for gs in (doc.get("hooks") or {}).values() for g in gs)
+
+
+def switch_refusal(doc: dict) -> Optional[str]:
+    """Why the file's switch stops the bridge, None when it may set ``"enabled": true``. mcode reads the file only with
+    the switch on, so the owner's own groups are dormant while it is off or missing; turning it on would start them."""
+    if doc.get("enabled") is False:
+        return 'has "enabled": false'
+    if doc.get("enabled") is not True and _owner_groups(doc):
+        return 'holds hooks of the owner but no "enabled": true, so they are dormant now'
+    return None
+
+
 def merged(doc: dict) -> dict:
     new = dict(doc)
     new["enabled"] = True
@@ -132,9 +146,10 @@ def install(out: Out = print, root: Optional[Path] = None) -> int:
     except ValueError as e:
         out(f"✗ {e}")
         return 1
-    if doc.get("enabled") is False:
-        out(f'✗ {hooks_file()} has "enabled": false — the owner switched the hooks of mcode off, and the bridge does not '
-            'turn them on; set it to true by hand, then run aimost setup --mcode again')
+    why = switch_refusal(doc)
+    if why:
+        out(f"✗ {hooks_file()} {why} — the bridge does not turn the owner's hooks of mcode on; set \"enabled\" to true "
+            "by hand, then run aimost setup --mcode again")
         return 1
     write_shim(root)
     new = merged(doc)
@@ -206,14 +221,15 @@ def check(out: Out = print) -> int:
         return 1
     roles = _roles()
     st, evs = state(doc)
-    if doc.get("enabled") is False:
-        out(f'  ✗ mcode: {f} has "enabled": false — every hook of mcode, the bridge\'s too, is switched off; the owner '
-            'sets it to true by hand (the bridge does not)')
-        return 1
     if st == "missing" and not roles and (os.environ.get("AIMOST_DEFAULT_ADAPTER") or "").strip() != "mcode":
         out("  ✓ mcode: installed, but no role of the wake list runs on it — its hooks are not needed yet "
             "(aimost setup --mcode before the first mcode role)")
         return 0
+    why = switch_refusal(doc)
+    if why:
+        out(f"  ✗ mcode: {f} {why} — every hook of mcode, the bridge's too, stays off until the owner sets "
+            '"enabled" to true by hand (the bridge does not)')
+        return 1
     if st == "current":
         out(f"  ✓ mcode: the bridge's hooks in {f} are current")
     elif st == "missing":

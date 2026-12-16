@@ -21,6 +21,7 @@ It writes the *[bridge](glossary.md#bridge)*'s hooks into the user hooks file of
 
 Every handler carries `--harness mcode`, so the guards read the mcode *[adapter](glossary.md#adapter)*'s facts, a `name` (`aimost: inbox`, `aimost: peer guard`, …) and a `timeout` of 10 seconds, the most `mcode` allows.
 `mcode` names its tools in lower case (`bash`, `write`, `edit`, `read`, `run_code`), and the guards that look at a shell command recognise the shell by what the *adapter* marks, not by the name `Bash`.
+The confirmation guard also reads the script of `run_code`; a confirmation covers a command, not a script, so the refusal tells the session to run that command through the shell tool.
 
 The handlers call a *[shim](glossary.md#shim)* of their own, `~/.config/aimost/mcode/aimost-hook`, whose content never changes; it runs the code named in the `code-root` next to it.
 It is not the *shim* of Codex: the plugin's start-of-session hook points Codex's `code-root` at the released code, which would leave mcode's hooks on code that has no `mcode` *adapter*.
@@ -30,7 +31,9 @@ Your own hooks in the file are kept in their place: the *bridge*'s groups are ap
 Before every write the old file is copied to `hooks.json.aimost-<UTC time>.bak`; a file that is not valid JSON is never rewritten.
 A second run that finds the block current writes nothing and says so; a changed block is taken out and its groups are appended again after yours, so a group of yours that follows the old block moves up.
 `aimost setup --mcode --remove` takes out only the *bridge*'s handlers.
-A file with `"enabled": false` is your own switch: `setup` does not write it, says why, and `--remove` leaves the key as it is.
+Only a file with your own switch off is refused: `"enabled": false`, or groups of yours with no `"enabled": true` (`mcode` reads them only with the switch on, so they are dormant now).
+`setup` does not write it, says why, and `--remove` leaves the key as it is.
+A file with no key and none of your groups gets `"enabled": true`.
 
 ## 2. Check
 
