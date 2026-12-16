@@ -40,7 +40,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from .. import inbox
 
-BUNDLED = ("claude", "codex")
+BUNDLED = ("claude", "codex", "mcode")
 KIND = "adapter"
 
 

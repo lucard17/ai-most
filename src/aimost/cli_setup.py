@@ -313,6 +313,12 @@ def main(argv: List[str]) -> int:
             print(__doc__)
             return 2
         return codex_setup.remove() if "--remove" in argv else codex_setup.install()
+    if "--mcode" in argv:
+        from . import mcode_setup
+        if any(a not in ("--mcode", "--remove") for a in argv):
+            print(__doc__)
+            return 2
+        return mcode_setup.remove() if "--remove" in argv else mcode_setup.install()
     if any(a not in ("--check", "--fix", "--no-services") for a in argv):
         print(__doc__)
         return 2

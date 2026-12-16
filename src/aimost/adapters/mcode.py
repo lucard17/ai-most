@@ -1,0 +1,150 @@
+"""PROTOTYPE of the ``mcode`` adapter (MiniMax Code): ``mcode exec --session <id> <prompt>``, fire-and-forget.
+
+Modelled on the ``codex`` adapter: mcode's hook input and output are the same shape (``turn_id``, ``session_id``,
+``additionalContext``, ``decision: block`` all verified live on 0.8.8, 16.12), so the codex flow of ``hooks`` serves it
+with ``--harness mcode``. The session map is the adapter's own, written by the session's first hook."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Dict, Iterator, List, Optional, Tuple
+
+from .. import oslock, paths
+
+NAME = "mcode"
+MODEL_FLAG = "--model"
+LIFECYCLE = ("compact", "wake-up", "self-compact")
+
+LABEL_ORIGIN = {"owner": "owner", "chat": "owner_chat", "peer": "peer"}
+
+
+def _tool_path(key: str):
+    def fn(tool_input: object, cwd: Optional[str]) -> Optional[List[str]]:
+        p = tool_input.get(key) if isinstance(tool_input, dict) else None
+        if not isinstance(p, str) or not p:
+            return None
+        return [os.path.join(cwd, p) if cwd and not os.path.isabs(p) else p]
+    return fn
+
+
+# Recorded on 0.8.8: ``write`` carries ``path``, ``edit`` carries ``file_path``; ``run_code`` (programmatic tool calling)
+# runs code that can do anything, so its paths cannot be read — the guard refuses it in a peer's turn.
+WRITE_TOOLS = {"bash": "shell", "write": _tool_path("path"), "edit": _tool_path("file_path"), "run_code": lambda ti, cwd: None}
+READ_TOOLS = ("read", "glob", "grep")
+
+
+def roles_file() -> Path:
+    return paths.config_dir() / "mcode-roles.json"
+
+
+def role_of(hook_input: dict) -> Optional[str]:
+    """mcode runs a hook with a scrubbed environment (probe 16.12: no ``AIMOST_*`` variable reaches it), so the role
+    is found by the session's directory: ``<config>/mcode-roles.json`` maps a directory to a role. ``AIMOST_ROLE`` still
+    wins where a future version passes it."""
+    if os.environ.get("AIMOST_ROLE"):
+        return os.environ["AIMOST_ROLE"]
+    try:
+        cwd = os.path.realpath(str(hook_input.get("cwd") or ""))
+        m = json.loads(roles_file().read_text(encoding="utf-8"))
+        return next((str(r) for d, r in m.items() if os.path.realpath(os.path.expanduser(d)) == cwd), None)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def turn_origin(hook_input: dict, since: float) -> str:
+    try:
+        role, tid = role_of(hook_input), hook_input.get("turn_id")
+        if not role or not isinstance(tid, str) or not tid or "/" in role:
+            return "unknown"
+        d = json.loads((paths.marks_dir() / f"{role}.turn").read_text(encoding="utf-8"))
+        if not isinstance(d, dict) or d.get("turn_id") != tid:
+            return "unknown"
+        return LABEL_ORIGIN.get(d.get("source"), "unknown")   # type: ignore[arg-type]
+    except Exception:
+        return "unknown"
+
+
+def refuse(reason: str) -> Tuple[str, str, int]:
+    return "", reason + "\n", 2   # exit 2 denies a PreToolUse and the model sees stderr (verified live)
+
+
+def mcode_bin() -> str:
+    return os.environ.get("AIMOST_MCODE_BIN") or "mcode"
+
+
+def map_file() -> Path:
+    return paths.state_dir() / "adapters" / "mcode-sessions.json"
+
+
+def _read() -> Dict[str, str]:
+    try:
+        d = json.loads(map_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {}
+
+
+@contextmanager
+def _locked() -> Iterator[None]:
+    d = paths.private_dir(map_file().parent)
+    with open(d / "mcode-sessions.lock", "a") as lf:
+        oslock.flock(lf, oslock.LOCK_EX)
+        yield
+
+
+def note_session(role: str, session_id: str) -> None:
+    """The first session that names a role to the bridge keeps the entry. Never raises."""
+    if not role or not session_id:
+        return
+    try:
+        if role in _read():
+            return
+        with _locked():
+            m = _read()
+            if role in m:
+                return
+            m[role] = session_id
+            f = map_file()
+            tmp = f.with_name(f.name + ".tmp")
+            tmp.write_text(json.dumps(m, sort_keys=True), encoding="utf-8")
+            tmp.replace(f)
+    except OSError:
+        pass
+
+
+def find(name: str) -> Optional[str]:
+    return _read().get(name)
+
+
+def hint(name: str) -> str:
+    return (f"`mcode` in its directory with `AIMOST_ROLE={name}` set so its hook names the role, and "
+            f"`aimost wake add {name} --adapter mcode --args --cwd --args <dir>`")
+
+
+def _pinned_dir(args: List[str]) -> Optional[str]:
+    for i, a in enumerate(args):
+        if a in ("--cwd", "-C") and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith("--cwd="):
+            return a[6:]
+    return None
+
+
+def wake(name: str, *, model: Optional[str], args: List[str], flags: dict, unread: int) -> Optional[Tuple[List[str], str]]:
+    sid = find(name)
+    d = _pinned_dir([str(x) for x in args])
+    if not sid or not d:
+        return None
+    binary = mcode_bin()
+    if shutil.which(binary) is None:
+        raise RuntimeError(f"the mcode binary {binary!r} is not on PATH")
+    from .. import dispatch
+    argv = [binary, "exec"] + [str(x) for x in args]
+    if model:
+        argv += [MODEL_FLAG, model]
+    argv += ["--session", sid, dispatch.wake_prompt(name, unread)]
+    return argv, os.path.expanduser(d)

@@ -65,8 +65,11 @@ def harness_of(inp: dict) -> str:
     return "codex" if "turn_id" in inp else "claude"
 
 
+CODEX_FAMILY = ("codex", "mcode")   # harnesses whose hooks carry ``turn_id`` and answer in Codex's shapes
+
+
 def is_codex(inp: dict) -> bool:
-    return harness_of(inp) == "codex"
+    return harness_of(inp) in CODEX_FAMILY
 
 
 def facts(inp: dict):
@@ -308,8 +311,8 @@ def inbox_hook(inp: dict) -> Result:
         claude_store.note_role(name, sid, inp.get("transcript_path") or None, inp.get("cwd") or None)
     tid, label = "", None
     if codex:   # the first event of a codex session that names its role joins the codex adapter's map
-        from .adapters import codex as codex_adapter
-        codex_adapter.note_session(name, sid)
+        import importlib
+        importlib.import_module(f"{__package__}.adapters.{harness_of(inp)}").note_session(name, sid)
         tid = str(inp.get("turn_id") or "")
         label = label_prompt(name, tid, inp.get("prompt")) if ev == "UserPromptSubmit" else turn_label(name, tid)
     if ev == "PostToolUse":
