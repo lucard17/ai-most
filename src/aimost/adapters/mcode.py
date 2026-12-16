@@ -81,9 +81,12 @@ def role_of(hook_input: dict) -> Optional[str]:
                 m[os.path.realpath(os.path.expanduser(str(d)))] = str(r)
         except (OSError, ValueError, AttributeError):
             pass
+        if cwd in m:
+            return m[cwd]
+        broad = {os.path.realpath(os.path.expanduser("~")), os.sep}   # a role there must not swallow the whole tree
         d = cwd
         while True:   # a subdirectory of a role's directory belongs to the role: the nearest owner wins
-            if d in m:
+            if d in m and d not in broad:
                 return m[d]
             parent = os.path.dirname(d)
             if parent == d:

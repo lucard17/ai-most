@@ -13,7 +13,7 @@ The *adapter* is a bundled module with the same table of methods as `codex`, and
 
 A hook of `mcode` runs with a cleaned environment, so no variable of ours reaches it; the one thing its input does carry is the session's `cwd`.
 A role's directory is therefore its identity for hooks: the *adapter* reads the *[wake registry](../../../docs/glossary.md#wake-registry)* and takes the `--cwd` argument of every entry whose *adapter* is `mcode`.
-A hand-kept map `<config>/mcode-roles.json` (directory to role) may add or override a directory; a directory that names no role leaves the session without one, and every guard passes it, as for any session that is not a role.
+A hand-kept map `<config>/mcode-roles.json` (directory to role) may add or override a directory; a directory that names no role, and has none above it, leaves the session without one, and every guard passes it, as for any session that is not a role.
 Two entries with one directory are a conflict the *adapter* does not resolve: the first in registry order wins, and `aimost setup --check` names the pair.
 
 | working directory | answer |
