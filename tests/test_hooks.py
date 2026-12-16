@@ -189,6 +189,13 @@ class RoleOf(HookTest):
         self.assertEqual(self.role(self.proj), "ops")
         self.assertEqual(self.role(str(self.proj) + "/"), "ops")
 
+    def test_mcode_subdirectory(self):
+        self.registry(("ops", "mcode", ["--cwd", str(self.proj)]))
+        sub = self.proj / "a" / "b"
+        sub.mkdir(parents=True)
+        self.assertEqual(self.role(sub), "ops")
+        self.assertIsNone(self.role(self.proj.parent))
+
     def test_the_equals_form_and_the_first_entry_of_a_directory(self):
         self.registry(("first", "mcode", [f"--cwd={self.proj}"]), ("second", "mcode", ["--cwd", str(self.proj)]))
         self.assertEqual(self.role(self.proj), "first")

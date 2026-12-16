@@ -67,7 +67,7 @@ def _registry_dirs() -> dict:
 
 def role_of(hook_input: dict) -> Optional[str]:
     """mcode runs a hook with a scrubbed environment (no ``AIMOST_*`` variable reaches it), so the role is found by the
-    session's directory: the ``--cwd`` of an mcode entry of the wake registry, then the optional hand-kept
+    session's directory or the nearest directory above it: the ``--cwd`` of an mcode entry of the wake registry, then the optional hand-kept
     ``<config>/mcode-roles.json`` (directory → role), which wins on a clash. ``AIMOST_ROLE`` wins over both."""
     if os.environ.get("AIMOST_ROLE"):
         return os.environ["AIMOST_ROLE"]
@@ -81,7 +81,14 @@ def role_of(hook_input: dict) -> Optional[str]:
                 m[os.path.realpath(os.path.expanduser(str(d)))] = str(r)
         except (OSError, ValueError, AttributeError):
             pass
-        return m.get(cwd)
+        d = cwd
+        while True:   # a subdirectory of a role's directory belongs to the role: the nearest owner wins
+            if d in m:
+                return m[d]
+            parent = os.path.dirname(d)
+            if parent == d:
+                return None
+            d = parent
     except (OSError, ValueError, AttributeError, TypeError):
         return None
 
@@ -100,7 +107,7 @@ def turn_origin(hook_input: dict, since: float) -> str:
 
 
 def refuse(reason: str) -> Tuple[str, str, int]:
-    return "", reason + "\n", 2   # exit 2 denies a PreToolUse and the model sees stderr (verified live)
+    return "", reason + "\n", 2   # exit 2 denies a PreToolUse and the model sees stderr
 
 
 def mcode_bin() -> str:

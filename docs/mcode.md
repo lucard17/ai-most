@@ -54,7 +54,7 @@ aimost wake add <role> --adapter mcode --args --cwd --args <dir> --args --no-ptc
 ```
 
 - `--cwd <dir>` is the directory the session runs in.
-  The *adapter* takes the role of a hook from the `--cwd` of the entry of this *adapter*; of two entries on one directory the first keeps it.
+  The *adapter* takes the role of a hook from the `--cwd` of the entry of this *adapter*, or of the nearest directory above the hook's own; of two entries on one directory the first keeps it.
   A hand-kept map `~/.config/aimost/mcode-roles.json` (`{"<dir>": "<role>"}`) may add or override a directory, and wins on a clash.
   A directory that names no role leaves the session without one, and every guard passes it, as it passes any session that is not a role.
 - `--no-ptc` turns programmatic tool calling off.
