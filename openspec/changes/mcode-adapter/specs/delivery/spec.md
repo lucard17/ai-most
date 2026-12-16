@@ -56,6 +56,10 @@ A run that finds the handlers present and current SHALL write nothing and say so
 Every write SHALL be preceded by a backup copy and done by atomic replace, and a file that is not valid JSON MUST NOT be rewritten.
 `aimost setup --mcode --remove` SHALL remove only the *bridge*'s handlers and the groups that leaves empty.
 
+Where `mcode` is on `PATH` and a role has an `mcode` entry in the *[wake registry](../../../../../docs/glossary.md#wake-registry)*, `aimost setup --check` SHALL report the block as missing, stale or partly present with the command that fixes it, and a *shim* that names code which is gone.
+
+It SHALL warn, without refusing, about an `mcode` entry that has no `--cwd`, none of `--no-ptc`, or a directory another entry also names.
+
 **The *shim*.** The handlers SHALL call a *[shim](../../../../../docs/glossary.md#shim)* of their own with its own `code-root`, apart from the one written for Codex.
 A rewrite of the Codex *shim* then cannot point `mcode`'s hooks at code that has no `mcode` *adapter*.
 
@@ -85,6 +89,11 @@ Test: `tests/test_mcode_setup.py` (HooksFile.test_remove_keeps_owner_entries) �
 - **WHEN** the Codex setup rewrites its *shim*'s `code-root`
 - **THEN** the `mcode` *shim* and its `code-root` are as they were
 Test: `tests/test_mcode_setup.py` (Shim.test_apart_from_codex) — NEW
+
+#### Scenario: an entry the hooks cannot serve
+- **WHEN** an `mcode` entry has no `--no-ptc`, and the *owner* runs `aimost setup --check`
+- **THEN** a warning line names the entry and the flag, and the exit code is as without the entry
+Test: `tests/test_mcode_setup.py` (Check.test_an_entry_without_no_ptc_or_cwd_or_a_shared_directory_is_a_warning) — NEW
 
 ### Requirement: A role on `mcode` is seen live through its terminal window
 Where a window of the terminal multiplexer carries the role's name in the configured session, the *adapter*'s `live` SHALL answer `busy` while the screen's footer offers to stop a running turn, `idle` while the input line is free, and `none` with no window; anything else SHALL be no answer.
