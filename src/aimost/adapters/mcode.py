@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
@@ -148,3 +150,53 @@ def wake(name: str, *, model: Optional[str], args: List[str], flags: dict, unrea
         argv += [MODEL_FLAG, model]
     argv += ["--session", sid, dispatch.wake_prompt(name, unread)]
     return argv, os.path.expanduser(d)
+
+
+# ── a live TUI in a tmux window named like the role: liveness and the nudge ─────────────────────────────────────────────
+def tmux_session() -> str:
+    return os.environ.get("AIMOST_MCODE_TMUX_SESSION") or "agents"
+
+
+def _tmux(*args: str) -> Optional[str]:
+    try:
+        r = subprocess.run(["tmux", *args], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def _pane(name: str) -> Optional[str]:
+    """The pane id of the tmux window named like the role, in the session ``tmux_session()``; None where there is none."""
+    out = _tmux("list-windows", "-t", tmux_session() + ":", "-F", "#{window_name}\t#{pane_id}")
+    for line in (out or "").splitlines():
+        w, _, pane = line.partition("\t")
+        if w == name and pane:
+            return pane
+    return None
+
+
+BUSY_RE = re.compile(r"Esc stop|(Running|Loading|Thinking)\s+\d+s")
+PROMPT_RE = re.compile(r"Ask Mcode to do anything|^\s*›", re.M)
+
+
+def live(name: str) -> Optional[str]:
+    """``none`` (no window), ``busy`` (a turn runs: its footer offers ``Esc stop``), ``idle`` (the input line is free)."""
+    pane = _pane(name)
+    if not pane:
+        return "none"
+    text = _tmux("capture-pane", "-p", "-t", pane)
+    if text is None:
+        return None
+    if BUSY_RE.search(text):
+        return "busy"
+    return "idle" if PROMPT_RE.search(text) else None
+
+
+def nudge(name: str, text: str, *, fallback: bool = False):
+    """Type the line into the role's window as the person would: the TUI runs it as a turn and its own hooks hand the inbox."""
+    pane = _pane(name)
+    if not pane:
+        return "target", f"no tmux window named {name} in the session {tmux_session()}"
+    if _tmux("send-keys", "-t", pane, "-l", " ".join(str(text).split())) is None or _tmux("send-keys", "-t", pane, "Enter") is None:
+        return "fault", "tmux send-keys failed"
+    return "ok"
