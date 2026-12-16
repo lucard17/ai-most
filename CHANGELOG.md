@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.20 — 2026-12-16
+
+- `mcode` (MiniMax Code) is a bundled adapter (#269, #270): `aimost setup --mcode` wires its hooks to the bridge, the dispatcher wakes a role with `mcode exec --session` and nudges a live window, and a hook finds its role by the session's directory — the `--cwd` of the role's entry in the wake registry, or any directory below it (a role at the home directory or at `/` owns only that directory). The guards (peer, confirm, quote) run on `mcode` tools too, `run_code` included. See `docs/mcode.md`.
+- Bridge only; no edge change.
+
 ## 0.2.19 — 2026-12-16
 
 - `aimost post` refuses what a question card or a pin would silently drop (#265): `--file` with `--ask` (a card carries no text or files — post it as a separate post first), `--pin`, `--attach` or `--plain` with `--ask`, `--attach` with `--pin`, and files to a pin other than one `.md` without a text argument. Exit code 2; before, the file or flag was lost without a word.
