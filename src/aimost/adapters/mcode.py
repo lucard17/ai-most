@@ -1,8 +1,9 @@
-"""PROTOTYPE of the ``mcode`` adapter (MiniMax Code): ``mcode exec --session <id> <prompt>``, fire-and-forget.
+"""The ``mcode`` adapter (MiniMax Code): ``mcode exec --session <id> <prompt>``, fire-and-forget, and a live window.
 
 Modelled on the ``codex`` adapter: mcode's hook input and output are the same shape (``turn_id``, ``session_id``,
-``additionalContext``, ``decision: block`` all verified live on 0.8.8, 16.12), so the codex flow of ``hooks`` serves it
-with ``--harness mcode``. The session map is the adapter's own, written by the session's first hook."""
+``additionalContext``, ``decision: block``), so the codex flow of ``hooks`` serves it with ``--harness mcode``. A hook
+runs with a scrubbed environment, so the role comes from the session's directory (``role_of``). The session map is the
+adapter's own, written by the session's first hook (delivery spec: "``mcode`` is a bundled adapter in the Codex family")."""
 
 from __future__ import annotations
 
@@ -33,8 +34,8 @@ def _tool_path(key: str):
     return fn
 
 
-# Recorded on 0.8.8: ``write`` carries ``path``, ``edit`` carries ``file_path``; ``run_code`` (programmatic tool calling)
-# runs code that can do anything, so its paths cannot be read — the guard refuses it in a peer's turn.
+# ``write`` carries ``path``, ``edit`` carries ``file_path``; ``run_code`` (programmatic tool calling) runs code that can
+# do anything, so its paths cannot be read — the guard refuses it in a peer's turn. The tool names are lower case.
 WRITE_TOOLS = {"bash": "shell", "write": _tool_path("path"), "edit": _tool_path("file_path"), "run_code": lambda ti, cwd: None}
 READ_TOOLS = ("read", "glob", "grep")
 
@@ -44,30 +45,34 @@ def roles_file() -> Path:
 
 
 def _registry_dirs() -> dict:
-    """directory → role, from the wake registry: an mcode entry launched with ``--cwd <dir>`` owns that directory."""
+    """directory → role, from the wake registry: an mcode entry launched with ``--cwd <dir>`` owns that directory; of two
+    entries with one directory the first in registry order keeps it."""
     from .. import wake_registry
-    out = {}
+    out: dict = {}
     for role, e in wake_registry.load(paths.wake_list()).entries.items():
-        args = [str(a) for a in (e.get("args") or [])]
-        if e.get("adapter") == NAME and "--cwd" in args[:-1]:
-            out[args[args.index("--cwd") + 1]] = role
+        d = _pinned_dir([str(a) for a in (e.get("args") or [])]) if e.get("adapter") == NAME else None
+        if d:
+            out.setdefault(os.path.realpath(os.path.expanduser(d)), role)
     return out
 
 
 def role_of(hook_input: dict) -> Optional[str]:
-    """mcode runs a hook with a scrubbed environment (probe 16.12: no ``AIMOST_*`` variable reaches it), so the role
-    is found by the session's directory: the wake registry's ``--cwd`` of an mcode entry, then the optional hand-kept
-    ``<config>/mcode-roles.json`` (directory → role). ``AIMOST_ROLE`` still wins where a future version passes it."""
+    """mcode runs a hook with a scrubbed environment (no ``AIMOST_*`` variable reaches it), so the role is found by the
+    session's directory: the ``--cwd`` of an mcode entry of the wake registry, then the optional hand-kept
+    ``<config>/mcode-roles.json`` (directory → role), which wins on a clash. ``AIMOST_ROLE`` wins over both."""
     if os.environ.get("AIMOST_ROLE"):
         return os.environ["AIMOST_ROLE"]
     try:
-        cwd = os.path.realpath(str(hook_input.get("cwd") or ""))
-        m = dict(_registry_dirs())
+        if not hook_input.get("cwd"):
+            return None   # no directory is no role: realpath("") would be the hook's own
+        cwd = os.path.realpath(str(hook_input["cwd"]))
+        m = _registry_dirs()
         try:
-            m.update(json.loads(roles_file().read_text(encoding="utf-8")))
-        except (OSError, ValueError):
+            for d, r in json.loads(roles_file().read_text(encoding="utf-8")).items():
+                m[os.path.realpath(os.path.expanduser(str(d)))] = str(r)
+        except (OSError, ValueError, AttributeError):
             pass
-        return next((str(r) for d, r in m.items() if os.path.realpath(os.path.expanduser(d)) == cwd), None)
+        return m.get(cwd)
     except (OSError, ValueError, AttributeError, TypeError):
         return None
 
@@ -138,13 +143,19 @@ def find(name: str) -> Optional[str]:
 
 
 def hint(name: str) -> str:
-    return (f"`mcode` in its directory with `AIMOST_ROLE={name}` set so its hook names the role, and "
-            f"`aimost wake add {name} --adapter mcode --args --cwd --args <dir>`")
+    """What the owner does to make the role wakeable, naming the one thing that is missing: a directory in the role's
+    entry, or a session that has not yet run a hook in it."""
+    add = (f"`aimost wake add {name} --adapter mcode --args --cwd --args <dir> --args --no-ptc` (without `--no-ptc` a "
+           "turn's commands reach the guards as one `run_code` call that the peer guard refuses whole)")
+    d = next((d for d, r in _registry_dirs().items() if r == name), None)
+    if d and not find(name):
+        return f"`mcode` once in {d}, the directory of its entry (its first hook then joins the map this adapter resumes by)"
+    return f"`mcode` once in the directory its entry names, and {add}" if not d else add
 
 
 def _pinned_dir(args: List[str]) -> Optional[str]:
     for i, a in enumerate(args):
-        if a in ("--cwd", "-C") and i + 1 < len(args):
+        if a == "--cwd" and i + 1 < len(args):
             return args[i + 1]
         if a.startswith("--cwd="):
             return a[6:]
@@ -163,14 +174,7 @@ def wake(name: str, *, model: Optional[str], args: List[str], flags: dict, unrea
     argv = [binary, "exec"] + [str(x) for x in args]
     if model:
         argv += [MODEL_FLAG, model]
-    rec = shutil.which("mcode-usage")
-    if rec:   # the turn's usage goes to the journal of ``mcode-usage``; the run's output passes through
-        argv += ["--output-format", "stream-json"]
     argv += ["--session", sid, dispatch.wake_prompt(name, unread)]
-    if rec:
-        used = next((str(args[i + 1]) for i, a in enumerate(args) if a == "--model" and i + 1 < len(args)), model or "")
-        argv = ["/bin/sh", "-c", 'role=$1; model=$2; rec=$3; shift 3; "$@" | "$rec" record "$role" "$model" >/dev/null',
-                "aimost-mcode-wake", name, used, rec] + argv
     return argv, os.path.expanduser(d)
 
 

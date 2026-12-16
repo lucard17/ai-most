@@ -163,6 +163,69 @@ class RoleName(HookTest):
         self.assertEqual(list((paths.inbox_dir() / ".names").glob("*.tmp")), [], "no temporary file is left behind")
 
 
+class RoleOf(HookTest):
+    """The role of an ``mcode`` hook comes from the session's directory (delivery spec: "An ``mcode`` hook finds its
+    role by the session's directory")."""
+
+    def setUp(self):
+        super().setUp()
+        self.proj = self.tmp / "ops-dir"
+        self.proj.mkdir()
+        self.wl = self.tmp / "wake.list"
+        os.environ["AIMOST_WAKE_LIST"] = str(self.wl)
+        os.environ.pop("AIMOST_ROLE", None)
+        paths.config_dir().mkdir(parents=True, exist_ok=True)
+
+    def registry(self, *entries):
+        self.wl.write_text("version = 1\n" + "".join(
+            f'\n[[entry]]\nname = "{n}"\nadapter = "{a}"\nargs = {json.dumps(args)}\n' for n, a, args in entries))
+
+    def role(self, cwd):
+        from aimost.adapters import mcode
+        return mcode.role_of({"cwd": str(cwd), "session_id": "mvs_1"})
+
+    def test_mcode_registry_directory(self):
+        self.registry(("ops", "mcode", ["--cwd", str(self.proj), "--no-ptc"]), ("cx", "codex", ["-C", str(self.proj)]))
+        self.assertEqual(self.role(self.proj), "ops")
+        self.assertEqual(self.role(str(self.proj) + "/"), "ops")
+
+    def test_the_equals_form_and_the_first_entry_of_a_directory(self):
+        self.registry(("first", "mcode", [f"--cwd={self.proj}"]), ("second", "mcode", ["--cwd", str(self.proj)]))
+        self.assertEqual(self.role(self.proj), "first")
+
+    def test_mcode_unknown_directory(self):
+        self.registry(("ops", "mcode", ["--cwd", str(self.proj)]))
+        other = self.tmp / "other"
+        other.mkdir()
+        self.assertIsNone(self.role(other))
+        self.assertIsNone(self.role(""), "no directory is no role")
+        r = hooks.run("peer-guard", json.dumps({"session_id": "mvs_1", "turn_id": "t", "cwd": str(other),
+                                               "tool_name": "bash", "tool_input": {"command": "rm -rf /"}}),
+                      harness="mcode")
+        self.assertEqual((r.stdout, r.code), ("", 0), "a session that is no role is passed")
+
+    def test_mcode_unreadable_registry(self):
+        self.wl.write_text("version = 1\n[[entry\nname = \n")
+        self.assertIsNone(self.role(self.proj))
+        self.wl.unlink()
+        self.assertIsNone(self.role(self.proj))
+
+    def test_the_hand_kept_map_wins_on_a_clash_and_the_variable_wins_over_both(self):
+        self.registry(("ops", "mcode", ["--cwd", str(self.proj)]))
+        (paths.config_dir() / "mcode-roles.json").write_text(json.dumps({str(self.proj): "mapped"}))
+        self.assertEqual(self.role(self.proj), "mapped")
+        os.environ["AIMOST_ROLE"] = "from-env"
+        self.addCleanup(os.environ.pop, "AIMOST_ROLE", None)
+        self.assertEqual(self.role(self.proj), "from-env")
+
+    def test_a_broken_map_is_ignored(self):
+        self.registry(("ops", "mcode", ["--cwd", str(self.proj)]))
+        (paths.config_dir() / "mcode-roles.json").write_text("[1, 2")
+        self.assertEqual(self.role(self.proj), "ops")
+        (paths.config_dir() / "mcode-roles.json").write_text("[1, 2]")
+        self.assertEqual(self.role(self.proj), "ops")
+
+
 # ── peer guard ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 class PeerGuard(ChatWorld, HookTest):
     def setUp(self):
@@ -525,6 +588,40 @@ class ConfirmGuard(ChatWorld, HookTest):
     def owner_message(self):
         self.box.put("deploy web-6 in the window", via="it", role="owner", kind="message")
         self.box.unread(ack=True)
+
+    def mcode_world(self, args=None):
+        """The role runs on mcode: its directory is in the wake registry and a hook names no variable of the bridge."""
+        proj = self.tmp / "mcode-dir"
+        proj.mkdir()
+        wl = self.tmp / "wake.list"
+        wl.write_text(f'version = 1\n\n[[entry]]\nname = "{self.ROLE}"\nadapter = "mcode"\n'
+                      f'args = {json.dumps(args or ["--cwd", str(proj)])}\n')
+        os.environ["AIMOST_WAKE_LIST"] = str(wl)
+        return proj
+
+    def mcode_guard(self, proj, tool, cmd, name="confirm-guard"):
+        inp = dict(session_id="mvs_1", turn_id="t1", cwd=str(proj), hook_event_name="PreToolUse", tool_name=tool,
+                   tool_input={"command": cmd})
+        return hooks.run(name, json.dumps(inp), harness="mcode")
+
+    def test_mcode_lower_case_shell(self):
+        proj = self.mcode_world()
+        self.owner_message()
+        r = self.mcode_guard(proj, "bash", "glab mr merge 46 --repo g/api --yes")
+        self.assertEqual(r.code, 2, "mcode refuses with exit 2")
+        self.assertIn("confirmation", r.stderr)
+        self.assertEqual(self.mcode_guard(proj, "bash", "ls -la").code, 0, "a command that is no danger")
+        self.assertEqual(self.mcode_guard(proj, "read", "glab mr merge 46").code, 0, "a tool that is not the shell")
+
+    def test_no_mapping_means_bash_only(self):
+        self.owner_message()
+        StandIn(WRITE_TOOLS=None, role_of=lambda hi: self.ROLE).install(self)
+        inp = dict(session_id="s-1", cwd="/x", tool_name="bash", tool_input={"command": self.DEPLOY})
+        self.assertFalse(self.denied(hooks.run("confirm-guard", json.dumps(inp), harness="standin")),
+                         "a harness with no mapping: a lower-case bash is not the shell")
+        inp["tool_name"] = "Bash"
+        self.assertTrue(self.denied(hooks.run("confirm-guard", json.dumps(inp), harness="standin")),
+                        "Claude Code's Bash still is")
 
     def test_mark_set_by_owner_chat_message_only(self):
         self.assertFalse(self.denied(self.guard(self.DEPLOY)), "a turn from the session itself")
