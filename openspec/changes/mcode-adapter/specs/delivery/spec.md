@@ -28,13 +28,24 @@ A hook of `mcode` runs without the variables of the *bridge*, so the *adapter*'s
 `AIMOST_ROLE` SHALL win over both where it is set.
 An entry that names no *adapter* SHALL count as an `mcode` one where `AIMOST_DEFAULT_ADAPTER` names `mcode`, as the dispatcher counts it.
 
-A directory that names no role SHALL leave the session without one, and every guard SHALL pass it as it passes any session that is not a role.
+A subdirectory SHALL belong to the nearest directory above it that names a role, except that a role named at the *owner*'s home directory or at the filesystem root SHALL own that directory alone.
+A directory that names no role, and has none above it, SHALL leave the session without one, and every guard SHALL pass it as it passes any session that is not a role.
 The function MUST NOT raise on an unreadable registry or map and SHALL answer no role instead.
 
 #### Scenario: the directory of an entry
 - **WHEN** the registry holds an `mcode` entry `ops` with `--cwd /work/ops` and a hook arrives with that `cwd`
 - **THEN** the role is `ops`
 Test: `tests/test_hooks.py` (RoleOf.test_mcode_registry_directory) — NEW
+
+#### Scenario: a subdirectory of an entry
+- **WHEN** a hook arrives with a `cwd` below the `--cwd` of the entry `ops`
+- **THEN** the role is `ops`
+Test: `tests/test_hooks.py` (RoleOf.test_mcode_subdirectory) — NEW
+
+#### Scenario: a role at the home directory
+- **WHEN** the registry holds an `mcode` entry `me` with `--cwd` at the home directory and a hook arrives from a subdirectory of it
+- **THEN** there is no role
+Test: `tests/test_hooks.py` (RoleOf.test_mcode_a_role_at_home_does_not_swallow_the_tree) — NEW
 
 #### Scenario: a directory nobody owns
 - **WHEN** a hook arrives with a `cwd` that no entry and no map names

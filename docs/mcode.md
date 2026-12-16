@@ -54,9 +54,9 @@ aimost wake add <role> --adapter mcode --args --cwd --args <dir> --args --no-ptc
 ```
 
 - `--cwd <dir>` is the directory the session runs in.
-  The *adapter* takes the role of a hook from the `--cwd` of the entry of this *adapter*; of two entries on one directory the first keeps it.
+  The *adapter* takes the role of a hook from the `--cwd` of the entry of this *adapter* whose directory is the hook's own or the nearest one above it (a role at the home directory or at `/` owns only that directory); of two entries on one directory the first keeps it.
   A hand-kept map `~/.config/aimost/mcode-roles.json` (`{"<dir>": "<role>"}`) may add or override a directory, and wins on a clash.
-  A directory that names no role leaves the session without one, and every guard passes it, as it passes any session that is not a role.
+  A directory that names no role, and has none above it, leaves the session without one, and every guard passes it, as it passes any session that is not a role.
 - `--no-ptc` turns programmatic tool calling off.
   With it on, a turn's commands reach the guards as one `run_code` call, whose paths cannot be read, and the peer guard refuses that call whole.
 - The model goes through `--args --model --args <model>`: the registry's `--model` field does not accept a name with a slash.
