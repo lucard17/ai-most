@@ -100,6 +100,11 @@ def read() -> dict:
         raise ValueError(f"{f} is not valid JSON ({e}); fix it by hand — the bridge never rewrites it") from e
     if not isinstance(d, dict):
         raise ValueError(f"{f} is not a JSON object")
+    hooks = d.get("hooks")
+    if hooks is not None and not (isinstance(hooks, dict) and all(
+            isinstance(gs, list) and all(isinstance(g, dict) for g in gs) for gs in hooks.values())):
+        raise ValueError(f"{f} has a `hooks` value that is not an object of lists of groups; fix it by hand — the bridge "
+                         "never rewrites it")
     return d
 
 
@@ -126,6 +131,10 @@ def install(out: Out = print, root: Optional[Path] = None) -> int:
         doc = read()
     except ValueError as e:
         out(f"✗ {e}")
+        return 1
+    if doc.get("enabled") is False:
+        out(f'✗ {hooks_file()} has "enabled": false — the owner switched the hooks of mcode off, and the bridge does not '
+            'turn them on; set it to true by hand, then run aimost setup --mcode again')
         return 1
     write_shim(root)
     new = merged(doc)
@@ -178,9 +187,8 @@ def state(doc: dict):
 
 
 def _roles() -> Dict[str, List[str]]:
-    from . import wake_registry
-    return {r: [str(a) for a in (e.get("args") or [])]
-            for r, e in wake_registry.load(paths.wake_list()).entries.items() if e.get("adapter") == "mcode"}
+    from .adapters import mcode
+    return mcode.registry_roles()
 
 
 def check(out: Out = print) -> int:
@@ -198,6 +206,10 @@ def check(out: Out = print) -> int:
         return 1
     roles = _roles()
     st, evs = state(doc)
+    if doc.get("enabled") is False:
+        out(f'  ✗ mcode: {f} has "enabled": false — every hook of mcode, the bridge\'s too, is switched off; the owner '
+            'sets it to true by hand (the bridge does not)')
+        return 1
     if st == "missing" and not roles and (os.environ.get("AIMOST_DEFAULT_ADAPTER") or "").strip() != "mcode":
         out("  ✓ mcode: installed, but no role of the wake list runs on it — its hooks are not needed yet "
             "(aimost setup --mcode before the first mcode role)")

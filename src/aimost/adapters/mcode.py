@@ -38,19 +38,28 @@ def _tool_path(key: str):
 # do anything, so its paths cannot be read — the guard refuses it in a peer's turn. The tool names are lower case.
 WRITE_TOOLS = {"bash": "shell", "write": _tool_path("path"), "edit": _tool_path("file_path"), "run_code": lambda ti, cwd: None}
 READ_TOOLS = ("read", "glob", "grep")
+CODE_TOOLS = {"run_code": "code"}   # a batch script: the confirm guard reads its text like a command
 
 
 def roles_file() -> Path:
     return paths.config_dir() / "mcode-roles.json"
 
 
+def registry_roles() -> dict:
+    """role → its launch args, for each entry of the wake registry that runs on mcode: its own ``adapter``, or the
+    installation's ``AIMOST_DEFAULT_ADAPTER`` where it names none (the dispatcher's rule)."""
+    from .. import wake_registry
+    default = (os.environ.get("AIMOST_DEFAULT_ADAPTER") or "").strip() or "claude"
+    r = wake_registry.load(paths.wake_list(), {"adapter": default, "relaunch": "warn"})
+    return {role: [str(a) for a in (e.get("args") or [])] for role, e in r.entries.items() if e.get("adapter") == NAME}
+
+
 def _registry_dirs() -> dict:
     """directory → role, from the wake registry: an mcode entry launched with ``--cwd <dir>`` owns that directory; of two
     entries with one directory the first in registry order keeps it."""
-    from .. import wake_registry
     out: dict = {}
-    for role, e in wake_registry.load(paths.wake_list()).entries.items():
-        d = _pinned_dir([str(a) for a in (e.get("args") or [])]) if e.get("adapter") == NAME else None
+    for role, args in registry_roles().items():
+        d = _pinned_dir(args)
         if d:
             out.setdefault(os.path.realpath(os.path.expanduser(d)), role)
     return out

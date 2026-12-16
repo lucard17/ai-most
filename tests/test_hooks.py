@@ -193,6 +193,15 @@ class RoleOf(HookTest):
         self.registry(("first", "mcode", [f"--cwd={self.proj}"]), ("second", "mcode", ["--cwd", str(self.proj)]))
         self.assertEqual(self.role(self.proj), "first")
 
+    def test_an_entry_without_an_adapter_follows_the_default(self):
+        self.wl.write_text(f'version = 1\n\n[[entry]]\nname = "ops"\nargs = {json.dumps(["--cwd", str(self.proj)])}\n')
+        self.assertIsNone(self.role(self.proj), "the default adapter is claude: not an mcode role")
+        os.environ["AIMOST_DEFAULT_ADAPTER"] = "mcode"
+        try:
+            self.assertEqual(self.role(self.proj), "ops")
+        finally:
+            os.environ.pop("AIMOST_DEFAULT_ADAPTER", None)
+
     def test_mcode_unknown_directory(self):
         self.registry(("ops", "mcode", ["--cwd", str(self.proj)]))
         other = self.tmp / "other"
@@ -599,9 +608,9 @@ class ConfirmGuard(ChatWorld, HookTest):
         os.environ["AIMOST_WAKE_LIST"] = str(wl)
         return proj
 
-    def mcode_guard(self, proj, tool, cmd, name="confirm-guard"):
+    def mcode_guard(self, proj, tool, cmd, name="confirm-guard", field="command"):
         inp = dict(session_id="mvs_1", turn_id="t1", cwd=str(proj), hook_event_name="PreToolUse", tool_name=tool,
-                   tool_input={"command": cmd})
+                   tool_input={field: cmd})
         return hooks.run(name, json.dumps(inp), harness="mcode")
 
     def test_mcode_lower_case_shell(self):
@@ -612,6 +621,18 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertIn("confirmation", r.stderr)
         self.assertEqual(self.mcode_guard(proj, "bash", "ls -la").code, 0, "a command that is no danger")
         self.assertEqual(self.mcode_guard(proj, "read", "glab mr merge 46").code, 0, "a tool that is not the shell")
+
+    def test_mcode_run_code_is_read_as_the_command_it_runs(self):
+        proj = self.mcode_world()
+        self.owner_message()
+        js = 'const r = await tools.bash({ command: "glab mr merge 46 --repo g/api --yes" }); return r.output;'
+        r = self.mcode_guard(proj, "run_code", js, field="code")
+        self.assertEqual(r.code, 2, "a merge batched through run_code is refused like the same command in bash")
+        self.assertIn("confirmation", r.stderr)
+        ok = self.mcode_guard(proj, "run_code", 'return await tools.bash({ command: "ls" });', field="code")
+        self.assertEqual(ok.code, 0, "a batch that is no danger")
+        tick = self.mcode_guard(proj, "run_code", "return `a ${1}`;", name="quote-guard", field="code")
+        self.assertEqual(tick.code, 0, "a template literal is code, not a shell quote")
 
     def test_no_mapping_means_bash_only(self):
         self.owner_message()

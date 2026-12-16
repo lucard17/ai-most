@@ -20,16 +20,17 @@ It writes the *[bridge](glossary.md#bridge)*'s hooks into the user hooks file of
 | `Stop` | `inbox` — the rest at the end of the turn | — |
 
 Every handler carries `--harness mcode`, so the guards read the mcode *[adapter](glossary.md#adapter)*'s facts, a `name` (`aimost: inbox`, `aimost: peer guard`, …) and a `timeout` of 10 seconds, the most `mcode` allows.
-`mcode` names its tools in lower case (`bash`, `write`, `edit`, `read`, `run_code`), and the guards that look at a shell command recognise the shell by what the adapter marks, not by the name `Bash`.
+`mcode` names its tools in lower case (`bash`, `write`, `edit`, `read`, `run_code`), and the guards that look at a shell command recognise the shell by what the *adapter* marks, not by the name `Bash`.
 
 The handlers call a *[shim](glossary.md#shim)* of their own, `~/.config/aimost/mcode/aimost-hook`, whose content never changes; it runs the code named in the `code-root` next to it.
-It is not the *shim* of Codex: the plugin's start-of-session hook points Codex's `code-root` at the released code, which would leave mcode's hooks on code that has no `mcode` adapter.
+It is not the *shim* of Codex: the plugin's start-of-session hook points Codex's `code-root` at the released code, which would leave mcode's hooks on code that has no `mcode` *adapter*.
 `mcode` runs a hook of its user file without asking for trust, so there is no trust step.
 
 Your own hooks in the file are kept in their place: the *bridge*'s groups are appended after yours.
 Before every write the old file is copied to `hooks.json.aimost-<UTC time>.bak`; a file that is not valid JSON is never rewritten.
-A second run that finds the block current writes nothing and says so; a changed block is rewritten in its own positions.
+A second run that finds the block current writes nothing and says so; a changed block is taken out and its groups are appended again after yours, so a group of yours that follows the old block moves up.
 `aimost setup --mcode --remove` takes out only the *bridge*'s handlers.
+A file with `"enabled": false` is your own switch: `setup` does not write it, says why, and `--remove` leaves the key as it is.
 
 ## 2. Check
 
@@ -50,7 +51,7 @@ aimost wake add <role> --adapter mcode --args --cwd --args <dir> --args --no-ptc
 ```
 
 - `--cwd <dir>` is the directory the session runs in.
-  The adapter takes the role of a hook from the `--cwd` of the entry of this adapter; of two entries on one directory the first keeps it.
+  The *adapter* takes the role of a hook from the `--cwd` of the entry of this *adapter*; of two entries on one directory the first keeps it.
   A hand-kept map `~/.config/aimost/mcode-roles.json` (`{"<dir>": "<role>"}`) may add or override a directory, and wins on a clash.
   A directory that names no role leaves the session without one, and every guard passes it, as it passes any session that is not a role.
 - `--no-ptc` turns programmatic tool calling off.
@@ -64,24 +65,24 @@ aimost wake add <role> --adapter mcode --args --cwd --args <dir> --args --no-ptc
 | Mode | What `mcode` does | What is left to the guards |
 | ---- | ----------------- | -------------------------- |
 | `smart` | Asks for each command it does not know. An unattended wake stops at its approval prompt. | The guards still refuse in the turns they are written for. |
-| `full` | Asks nothing. | The guards are the only gate, as with Claude Code's bypass mode; an `aimost confirm` *[card](glossary.md#card)* still holds a dangerous command in a turn the owner's chat message started. |
+| `full` | Asks nothing. | The guards are the only gate, as with Claude Code's bypass mode; an `aimost confirm` *[card](glossary.md#card)* still holds a dangerous command in a turn the *owner*'s chat message started. |
 
 The *bridge* neither raises nor lowers the mode: the entry carries the one the *[owner](glossary.md#owner)* chose.
 
 ## 5. Starting the session
 
 The *bridge* never creates a session from nothing.
-Start `mcode` once in the entry's directory (the terminal program, or `mcode exec "hello"`): its first hook names the session to the *bridge*, and the adapter wakes exactly that session later with `mcode exec --session <id> <prompt>`.
+Start `mcode` once in the entry's directory (the terminal program, or `mcode exec "hello"`): its first hook names the session to the *bridge*, and the *adapter* wakes exactly that session later with `mcode exec --session <id> <prompt>`.
 The first session to name a role keeps it; the id is kept in `<state>/adapters/mcode-sessions.json`.
 Without a session or without a `--cwd` the dispatcher's "nobody to wake" message names what is missing.
 
 ## 6. A live window
 
-Where a window of tmux carries the role's name, in the tmux session named by `AIMOST_MCODE_TMUX_SESSION` (by default `agents`), the adapter reads its screen.
+Where a window of tmux carries the role's name, in the tmux session named by `AIMOST_MCODE_TMUX_SESSION` (by default `agents`), the *adapter* reads its screen.
 A footer that offers to stop a running turn means busy; a free input line means idle.
 An idle window gets the wake text typed into it, and the harness runs it as a turn whose own hooks hand the inbox; with no window the wake goes through `exec`.
 This is the only place where the *bridge* types into a pane for a role.
 
 ## 7. What is not here
 
-Token counts per turn, the remainder of a plan and chat buttons for the harness's own approval cards (over its protocol server, `mcode acp`) are not part of the *bridge*.
+Token counts per turn, the remainder of a plan and chat buttons for the harness's own approval *cards* (over its protocol server, `mcode acp`) are not part of the *bridge*.

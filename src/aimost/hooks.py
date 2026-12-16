@@ -124,6 +124,17 @@ def is_shell(inp: dict) -> bool:
         return False
 
 
+def code_text(inp: dict) -> str:
+    """The text a tool of the harness runs as code, for a tool the adapter names in ``CODE_TOOLS`` (tool name → the field
+    of its input that holds the code; mcode's ``run_code`` batches ``tools.bash`` calls in one script). Empty otherwise."""
+    try:
+        field = (getattr(facts(inp), "CODE_TOOLS", None) or {}).get(inp.get("tool_name"))
+    except (TypeError, AttributeError):
+        return ""
+    v = (inp.get("tool_input") or {}).get(field) if field else None
+    return v if isinstance(v, str) else ""
+
+
 def deny(inp: dict, reason: str) -> Result:
     ok, got = fact(inp, "refuse", reason)
     if not (ok and isinstance(got, tuple) and len(got) == 3 and isinstance(got[0], str) and isinstance(got[1], str)
@@ -605,9 +616,10 @@ def spend_confirmation(name: str, cid: str, cmd: str, m: "re.Match", cwd: str = 
 
 
 def confirm_guard(inp: dict) -> Result:
-    if not is_shell(inp):
+    if not is_shell(inp) and not code_text(inp):
         return PASS
-    sid, cmd = inp.get("session_id") or "", str((inp.get("tool_input") or {}).get("command") or "")
+    sid = inp.get("session_id") or ""
+    cmd = code_text(inp) or str((inp.get("tool_input") or {}).get("command") or "")
     if not sid or not cmd or not (paths.marks_dir().is_dir() or paths.inbox_dir().is_dir()):
         return PASS  # no mark ever and no inbox — the bridge is not set up here (a scheduled turn needs no mark)
     name = role_of(sid, inp)

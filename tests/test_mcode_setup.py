@@ -79,7 +79,7 @@ class HooksFile(McodeSetupTest):
         self.assertEqual(matchers, {"peer-guard": None, "confirm-guard": "bash|run_code", "quote-guard": "bash|run_code"})
 
     def test_owner_entries_kept(self):
-        self.write({"hooks": {"PreToolUse": [OWNER_PRE], "Stop": [OWNER_STOP]}, "other": {"keep": 1}, "enabled": False})
+        self.write({"hooks": {"PreToolUse": [OWNER_PRE], "Stop": [OWNER_STOP]}, "other": {"keep": 1}})
         before = self.file.read_text()
         self.assertEqual(self.setup(), 0, self.out)
         doc = self.doc()
@@ -91,6 +91,23 @@ class HooksFile(McodeSetupTest):
         self.assertEqual(len(self.bridge(doc)), 6)
         self.assertEqual(len(self.backups()), 1)
         self.assertEqual((self.home / self.backups()[0]).read_text(), before)
+
+    def test_hooks_the_owner_switched_off_stay_off(self):
+        self.write({"enabled": False, "hooks": {"Stop": [OWNER_STOP]}})
+        before = self.file.read_text()
+        self.assertEqual(self.setup(), 1, "the owner's own switch is not the bridge's to turn on")
+        self.assertIn('"enabled"', self.said())
+        self.assertEqual((self.file.read_text(), self.backups()), (before, []))
+        self.assertEqual(self.remove(), 0)
+        self.assertEqual(self.doc()["enabled"], False, "remove restores nothing it did not change")
+
+    def test_a_file_of_an_odd_shape_is_refused_not_crashed_on(self):
+        for odd in ({"hooks": "x"}, {"hooks": {"Stop": {"hooks": []}}}, {"hooks": {"Stop": ["x"]}}):
+            self.write(odd)
+            before = self.file.read_text()
+            self.assertEqual(self.setup(), 1, odd)
+            self.assertEqual((self.file.read_text(), self.backups()), (before, []), odd)
+            self.assertIn("fix it by hand", self.said())
 
     def test_twice_is_a_no_op(self):
         self.write({"hooks": {"Stop": [OWNER_STOP]}})
@@ -215,6 +232,24 @@ class Check(McodeSetupTest):
         bad, text = self.lines()
         self.assertEqual(bad, 1)
         self.assertIn("runs no code", text)
+
+    def test_a_switched_off_file_says_so_and_names_the_key(self):
+        self.entries(("a", ["--cwd", str(self.tmp), "--no-ptc"]))
+        self.write({"enabled": False, "hooks": {}})
+        bad, text = self.lines()
+        self.assertEqual(bad, 1)
+        self.assertIn('"enabled": false', text)
+        self.assertNotIn("aimost setup --mcode", text.split('"enabled"')[1].split("\n")[0], "setup would refuse: no fix named")
+
+    def test_an_entry_without_an_adapter_follows_the_default(self):
+        (self.tmp / "wake.list").write_text(f'version = 1\n\n[[entry]]\nname = "d"\nargs = {json.dumps(["--cwd", str(self.tmp)])}\n')
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        os.environ["AIMOST_DEFAULT_ADAPTER"] = "mcode"
+        try:
+            bad, text = self.lines()
+        finally:
+            os.environ.pop("AIMOST_DEFAULT_ADAPTER", None)
+        self.assertIn("the entry of d lacks --no-ptc", text, "a role on mcode through the default is checked as one")
 
     def test_an_entry_without_no_ptc_or_cwd_or_a_shared_directory_is_a_warning(self):
         self.entries(("a", ["--cwd", str(self.tmp)]), ("b", ["--no-ptc"]), ("c", ["--cwd", str(self.tmp), "--no-ptc"]))

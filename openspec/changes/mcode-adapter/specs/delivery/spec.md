@@ -26,6 +26,8 @@ Test: `tests/test_adapters.py` (Mcode.test_first_session_kept) — NEW
 ### Requirement: An `mcode` hook finds its role by the session's directory
 A hook of `mcode` runs without the variables of the *bridge*, so the *adapter*'s `role_of` SHALL answer from the `cwd` in the hook input: the `--cwd` argument of an entry of the *[wake registry](../../../../../docs/glossary.md#wake-registry)* whose *adapter* is `mcode`, then the optional map `<config>/mcode-roles.json` from directory to role, which wins on a clash.
 `AIMOST_ROLE` SHALL win over both where it is set.
+An entry that names no *adapter* SHALL count as an `mcode` one where `AIMOST_DEFAULT_ADAPTER` names `mcode`, as the dispatcher counts it.
+
 A directory that names no role SHALL leave the session without one, and every guard SHALL pass it as it passes any session that is not a role.
 The function MUST NOT raise on an unreadable registry or map and SHALL answer no role instead.
 
@@ -44,6 +46,11 @@ Test: `tests/test_hooks.py` (RoleOf.test_mcode_unknown_directory) — NEW
 - **THEN** the answer is no role and nothing is raised
 Test: `tests/test_hooks.py` (RoleOf.test_mcode_unreadable_registry) — NEW
 
+#### Scenario: an entry without an adapter
+- **WHEN** an entry names no *adapter*, has `--cwd /work/ops`, and `AIMOST_DEFAULT_ADAPTER` is `mcode`
+- **THEN** a hook with that `cwd` finds the role, and without the variable it finds none
+Test: `tests/test_hooks.py` (RoleOf.test_an_entry_without_an_adapter_follows_the_default) — NEW
+
 ### Requirement: Setup writes the `mcode` hooks next to the owner's own
 `aimost setup --mcode` SHALL write the *bridge*'s hooks into the hooks file of `mcode` with the top-level `"enabled": true`.
 Every handler SHALL carry a `timeout` of at most 10 seconds and a `name` (`aimost: inbox`, `aimost: peer guard`, …), and the groups SHALL be:
@@ -53,8 +60,10 @@ Every handler SHALL carry a `timeout` of at most 10 seconds and a `name` (`aimos
 
 The *bridge*'s groups SHALL be appended after the *[owner](../../../../../docs/glossary.md#owner)*'s own for each event; every key, group and handler that is not the *bridge*'s MUST keep its content and its position.
 A run that finds the handlers present and current SHALL write nothing and say so.
-Every write SHALL be preceded by a backup copy and done by atomic replace, and a file that is not valid JSON MUST NOT be rewritten.
+Every write SHALL be preceded by a backup copy and done by atomic replace, and a file that is not valid JSON, or whose `hooks` is not an object of lists of groups, MUST NOT be rewritten.
 `aimost setup --mcode --remove` SHALL remove only the *bridge*'s handlers and the groups that leaves empty.
+
+A file that holds `"enabled": false` is the *owner*'s own switch: setup MUST NOT write it, MUST say that the key is the reason, and `--remove` MUST leave the key as it is.
 
 Where `mcode` is on `PATH` and a role has an `mcode` entry in the *[wake registry](../../../../../docs/glossary.md#wake-registry)*, `aimost setup --check` SHALL report the block as missing, stale or partly present with the command that fixes it, and a *shim* that names code which is gone.
 
@@ -90,6 +99,16 @@ Test: `tests/test_mcode_setup.py` (HooksFile.test_remove_keeps_owner_entries) �
 - **THEN** the `mcode` *shim* and its `code-root` are as they were
 Test: `tests/test_mcode_setup.py` (Shim.test_apart_from_codex) — NEW
 
+#### Scenario: hooks the owner switched off
+- **WHEN** the file holds `"enabled": false` and the *owner* runs `aimost setup --mcode`
+- **THEN** the file and its backups are unchanged, the output names the key `enabled`, and the exit code is 1
+Test: `tests/test_mcode_setup.py` (HooksFile.test_hooks_the_owner_switched_off_stay_off) — NEW
+
+#### Scenario: the check on a switched-off file
+- **WHEN** the file holds `"enabled": false` and the *owner* runs `aimost setup --check`
+- **THEN** a failure line names `"enabled": false` as the cause and does not offer `aimost setup --mcode` as the fix
+Test: `tests/test_mcode_setup.py` (Check.test_a_switched_off_file_says_so_and_names_the_key) — NEW
+
 #### Scenario: an entry the hooks cannot serve
 - **WHEN** an `mcode` entry has no `--no-ptc`, and the *owner* runs `aimost setup --check`
 - **THEN** a warning line names the entry and the flag, and the exit code is as without the entry
@@ -123,6 +142,7 @@ A bundled *[adapter](../../../../../docs/glossary.md#adapter)* MAY name the four
 - `role_of(hook_input)`, which answers the role name the session carries, or `None` — for `claude` the variable `AIMOST_ROLE`, else the session transcript's title; for `mcode` the session's directory (see the requirement on the role by directory);
 - `turn_origin(hook_input, since)`, which answers who started the current turn from what the harness's own record shows — `owner`, `owner_chat`, `peer` or `unknown` — and never raises;
 - `refuse(reason)`, which answers the hook output that makes the harness refuse a tool call, as a stdout text, a stderr text and an exit code.
+An *adapter* MAY also name `CODE_TOOLS`, a mapping of the tools that run a script to the field of their input that holds it, and the confirmation guard SHALL match its patterns against that text as against a shell command; `mcode`'s `run_code` is one.
 The guards that act on a shell command SHALL recognise the shell tool as `Bash` or as a tool the *adapter* marks `"shell"`, and MUST NOT compare the tool's name with `Bash` alone.
 Any of the four is optional and a missing one is a shape of the harness, never a failure; what each missing one leaves unguarded is said by `aimost setup --check`.
 A function that raises or does not answer within 1 s MUST be treated as a missing one for that call, and the guard decides on what remains (the marks, the refusal of the Claude Code form).
@@ -136,3 +156,8 @@ Test: `tests/test_hooks.py` (ConfirmGuard.test_mcode_lower_case_shell) — NEW
 - **WHEN** a harness's *adapter* names no `WRITE_TOOLS`
 - **THEN** the guards recognise `Bash` only, as before
 Test: `tests/test_hooks.py` (ConfirmGuard.test_no_mapping_means_bash_only) — NEW
+
+#### Scenario: a merge batched through a script tool
+- **WHEN** a turn started by the *owner*'s chat message calls `run_code` of `mcode` with a script that runs a merge command through `tools.bash`
+- **THEN** the confirmation guard refuses it, and the quote guard does not read the script's template literals as a shell quote
+Test: `tests/test_hooks.py` (ConfirmGuard.test_mcode_run_code_is_read_as_the_command_it_runs) — NEW
