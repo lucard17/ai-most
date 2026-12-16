@@ -112,6 +112,18 @@ def tool_names(inp: dict, const: str) -> set:
         return set()
 
 
+def is_shell(inp: dict) -> bool:
+    """The tool is the harness's shell: Claude Code's ``Bash``, or what the adapter's ``WRITE_TOOLS`` marks ``shell``
+    (Codex ``Bash``, mcode ``bash`` — mcode names its tools in lower case)."""
+    tool = inp.get("tool_name")
+    if tool == "Bash":
+        return True
+    try:
+        return any(k == tool and v == "shell" for k, v in (getattr(facts(inp), "WRITE_TOOLS", None) or {}).items())
+    except (TypeError, AttributeError):
+        return False
+
+
 def deny(inp: dict, reason: str) -> Result:
     ok, got = fact(inp, "refuse", reason)
     if not (ok and isinstance(got, tuple) and len(got) == 3 and isinstance(got[0], str) and isinstance(got[1], str)
@@ -593,7 +605,7 @@ def spend_confirmation(name: str, cid: str, cmd: str, m: "re.Match", cwd: str = 
 
 
 def confirm_guard(inp: dict) -> Result:
-    if inp.get("tool_name") != "Bash":
+    if not is_shell(inp):
         return PASS
     sid, cmd = inp.get("session_id") or "", str((inp.get("tool_input") or {}).get("command") or "")
     if not sid or not cmd or not (paths.marks_dir().is_dir() or paths.inbox_dir().is_dir()):
@@ -772,7 +784,7 @@ def unquoted_backtick(s: str) -> Optional[str]:
 
 
 def quote_guard(inp: dict) -> Result:
-    if inp.get("tool_name") != "Bash":
+    if not is_shell(inp):
         return PASS
     cmd = str((inp.get("tool_input") or {}).get("command") or "")
     if not cmd or not QUOTE_TOOLS.search(cmd):
