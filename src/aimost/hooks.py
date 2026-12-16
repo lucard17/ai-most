@@ -65,8 +65,11 @@ def harness_of(inp: dict) -> str:
     return "codex" if "turn_id" in inp else "claude"
 
 
+CODEX_FAMILY = ("codex", "mcode")   # harnesses whose hooks carry ``turn_id`` and answer in Codex's shapes
+
+
 def is_codex(inp: dict) -> bool:
-    return harness_of(inp) == "codex"
+    return harness_of(inp) in CODEX_FAMILY
 
 
 def facts(inp: dict):
@@ -107,6 +110,29 @@ def tool_names(inp: dict, const: str) -> set:
         return {str(x) for x in getattr(facts(inp), const, ()) or ()}
     except TypeError:
         return set()
+
+
+def is_shell(inp: dict) -> bool:
+    """The tool is the harness's shell: Claude Code's ``Bash``, or what the adapter's ``WRITE_TOOLS`` marks ``shell``
+    (Codex ``Bash``, mcode ``bash`` — mcode names its tools in lower case)."""
+    tool = inp.get("tool_name")
+    if tool == "Bash":
+        return True
+    try:
+        return any(k == tool and v == "shell" for k, v in (getattr(facts(inp), "WRITE_TOOLS", None) or {}).items())
+    except (TypeError, AttributeError):
+        return False
+
+
+def code_text(inp: dict) -> str:
+    """The text a tool of the harness runs as code, for a tool the adapter names in ``CODE_TOOLS`` (tool name → the field
+    of its input that holds the code; mcode's ``run_code`` batches ``tools.bash`` calls in one script). Empty otherwise."""
+    try:
+        field = (getattr(facts(inp), "CODE_TOOLS", None) or {}).get(inp.get("tool_name"))
+    except (TypeError, AttributeError):
+        return ""
+    v = (inp.get("tool_input") or {}).get(field) if field else None
+    return v if isinstance(v, str) else ""
 
 
 def deny(inp: dict, reason: str) -> Result:
@@ -308,8 +334,8 @@ def inbox_hook(inp: dict) -> Result:
         claude_store.note_role(name, sid, inp.get("transcript_path") or None, inp.get("cwd") or None)
     tid, label = "", None
     if codex:   # the first event of a codex session that names its role joins the codex adapter's map
-        from .adapters import codex as codex_adapter
-        codex_adapter.note_session(name, sid)
+        import importlib
+        importlib.import_module(f"{__package__}.adapters.{harness_of(inp)}").note_session(name, sid)
         tid = str(inp.get("turn_id") or "")
         label = label_prompt(name, tid, inp.get("prompt")) if ev == "UserPromptSubmit" else turn_label(name, tid)
     if ev == "PostToolUse":
@@ -529,6 +555,10 @@ def ask_guard(inp: dict) -> Result:
 CONFIRM_HOW = ("first `aimost confirm --via <via> --thread <thread> --spec <action.json>` (fields do, why, steps, keeps, "
                "rollback, merges, commands — `aimost confirm --help`), then repeat the command with the prefix `AIMOST_CONFIRM=<id> `")
 
+# A confirmation covers a command that runs once, not a script that holds it: the prefix cannot go in front of code.
+CODE_HOW = (CONFIRM_HOW + "; the confirmation covers a command, not a script, so run the command itself through the shell "
+            "tool, not inside the script")
+
 
 def merge_how(cmd: str, inp: dict) -> str:
     """For a merge, the other way to the owner's word: the owner types ``/merge <ref>`` in the thread where the bot asked
@@ -590,9 +620,12 @@ def spend_confirmation(name: str, cid: str, cmd: str, m: "re.Match", cwd: str = 
 
 
 def confirm_guard(inp: dict) -> Result:
-    if inp.get("tool_name") != "Bash":
+    if not is_shell(inp) and not code_text(inp):
         return PASS
-    sid, cmd = inp.get("session_id") or "", str((inp.get("tool_input") or {}).get("command") or "")
+    sid = inp.get("session_id") or ""
+    via_code = bool(code_text(inp))
+    how = CODE_HOW if via_code else CONFIRM_HOW
+    cmd = code_text(inp) or str((inp.get("tool_input") or {}).get("command") or "")
     if not sid or not cmd or not (paths.marks_dir().is_dir() or paths.inbox_dir().is_dir()):
         return PASS  # no mark ever and no inbox — the bridge is not set up here (a scheduled turn needs no mark)
     name = role_of(sid, inp)
@@ -636,19 +669,19 @@ def confirm_guard(inp: dict) -> Result:
                              f"(pattern «{hit}»). The session is in CLI mode: ask the owner in the terminal and end the "
                              "turn — their answer is a new turn without the mark.")
         return deny(inp, f"{pre}, the command is a dangerous action (pattern «{hit}»). It needs a confirmation by "
-                         f"button: {CONFIRM_HOW}.{merge_how(cmd, inp)}")
+                         f"button: {how}.{merge_how(cmd, inp)}")
     refused = merge_refused(name, m.group(1), cmd, inp)
     if refused:
-        return deny(inp, f"🛡 aimost confirm-guard: {refused}: {CONFIRM_HOW}.{merge_how(cmd, inp)}")
+        return deny(inp, f"🛡 aimost confirm-guard: {refused}: {how}.{merge_how(cmd, inp)}")
     why, text = spend_confirmation(name, m.group(1), cmd, m, str(inp.get("cwd") or ""))
     if why == "missing":
-        return deny(inp, f"🛡 aimost confirm-guard: session {name} has no confirmation {m.group(1)} — {CONFIRM_HOW}.")
+        return deny(inp, f"🛡 aimost confirm-guard: session {name} has no confirmation {m.group(1)} — {how}.")
     if why in ("not covered", "already run"):
-        return deny(inp, f"🛡 aimost confirm-guard: {text}. {CONFIRM_HOW}.")
+        return deny(inp, f"🛡 aimost confirm-guard: {text}. {how}.")
     if why == confirm.UNREACHABLE:
         return deny(inp, f"🛡 aimost confirm-guard: {text}.")
     if why:
-        return deny(inp, f"🛡 aimost confirm-guard: {text} — a new one is needed: {CONFIRM_HOW}.")
+        return deny(inp, f"🛡 aimost confirm-guard: {text} — a new one is needed: {how}.")
     return PASS
 
 
@@ -769,7 +802,7 @@ def unquoted_backtick(s: str) -> Optional[str]:
 
 
 def quote_guard(inp: dict) -> Result:
-    if inp.get("tool_name") != "Bash":
+    if not is_shell(inp):
         return PASS
     cmd = str((inp.get("tool_input") or {}).get("command") or "")
     if not cmd or not QUOTE_TOOLS.search(cmd):

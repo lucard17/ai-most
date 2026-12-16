@@ -108,11 +108,11 @@ def _toml_reader_line(out) -> int:
 
 def check(out=print) -> int:
     """The first-run chain, one line per gap; every ✗ names its fixing command. Then the guards' harness facts, what
-    the retired admin relay left behind, and the bridge's Codex hooks where Codex is on this machine."""
-    from . import codex_setup
+    the retired admin relay left behind, and the bridge's Codex and mcode hooks where those are on this machine."""
+    from . import codex_setup, mcode_setup
     bad = _chain(out) | _guard_facts(out)
     _leftover_lines(out)
-    return bad | codex_setup.check(out)
+    return bad | codex_setup.check(out) | mcode_setup.check(out)
 
 
 # What the guards read from an adapter, and what each missing one leaves open: (name, is a gap that leaves the harness

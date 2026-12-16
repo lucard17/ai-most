@@ -18,6 +18,7 @@ from fakes import SessionTest
 
 from aimost import adapters, hooks, inbox, paths
 from aimost.adapters import codex as codex_adapter
+from aimost.adapters import mcode as mcode_adapter
 
 SEP = "\x1f"   # the streak key: role, separator, kind
 
@@ -279,6 +280,125 @@ class CodexAdapter(FakeCodex):
             p = self.plan("cx", **self.entry())
             self.assertNotIn("bypassPermissions", " ".join(p.argv))
         self.assertEqual(self.dlog().count("not applied"), 1)
+
+
+class Mcode(AdapterTest):
+    """The bundled ``mcode`` adapter (spec: delivery — "``mcode`` is a bundled adapter in the Codex family", "A role on
+    ``mcode`` is seen live through its terminal window")."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.work = self.tmp / "proj"
+        self.work.mkdir()
+        exe = self.tmp / "mcode-bin"
+        exe.write_text("#!/bin/sh\n")
+        exe.chmod(0o755)
+        os.environ["AIMOST_MCODE_BIN"] = str(exe)
+        self.exe = str(exe)
+
+    def hooked(self, role: str, sid: str) -> None:
+        """An mcode session's first hook event: its ``cwd`` names the directory of the role's entry."""
+        paths.private_dir(paths.inbox_dir())
+        (self.tmp / "wake.list").write_text(
+            f'version = 1\n\n[[entry]]\nname = "{role}"\nadapter = "mcode"\nargs = ["--cwd", "{self.work}"]\n')
+        os.environ["AIMOST_WAKE_LIST"] = str(self.tmp / "wake.list")
+        hooks.run("inbox", json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": sid, "turn_id": "t1",
+                                       "cwd": str(self.work), "prompt": "hi"}), harness="mcode")
+
+    def entry(self, **kw) -> dict:
+        d = dict(adapter="mcode", args=["--cwd", str(self.work), "--no-ptc"])
+        d.update(kw)
+        return d
+
+    def test_interface(self):
+        self.assertEqual((mcode_adapter.NAME, mcode_adapter.MODEL_FLAG), ("mcode", "--model"))
+        self.assertTrue(adapters.has_live(mcode_adapter))
+        self.assertIn("mcode", adapters.BUNDLED)
+
+    def test_wake_command(self):
+        self.hooked("mc", "mvs_aaa")
+        p = self.plan("mc", **self.entry(model="minimax/M3"))
+        self.assertEqual(p.kind, "launch")
+        self.assertEqual(p.argv[:2], [self.exe, "exec"])
+        self.assertEqual(p.argv[2:8], ["--cwd", str(self.work), "--no-ptc", "--model", "minimax/M3", "--session"])
+        self.assertEqual(p.argv[8], "mvs_aaa")
+        self.assertIn("3 new", p.argv[9])
+        self.assertEqual(p.cwd, str(self.work))
+
+    def test_wake_without_session(self):
+        p = self.plan("quiet", **self.entry())
+        self.assertEqual((p.kind, p.argv), ("nobody", []))
+        self.assertIn("aimost wake add quiet", p.hint)
+        self.assertIn("--no-ptc", p.hint)
+
+    def test_wake_without_directory(self):
+        self.hooked("mc", "mvs_aaa")
+        p = self.plan("mc", adapter="mcode", args=["--no-ptc"])
+        self.assertEqual(p.kind, "nobody")
+        (self.tmp / "wake.list").write_text('version = 1\n\n[[entry]]\nname = "mc"\nadapter = "mcode"\nargs = ["--no-ptc"]\n')
+        self.assertIn("--cwd", mcode_adapter.hint("mc"), "the missing directory is named")
+
+    def test_the_hint_names_what_is_missing(self):
+        self.assertIn("aimost wake add mc", mcode_adapter.hint("mc"))                 # no entry at all
+        (self.tmp / "wake.list").write_text(
+            f'version = 1\n\n[[entry]]\nname = "mc"\nadapter = "mcode"\nargs = ["--cwd", "{self.work}"]\n')
+        os.environ["AIMOST_WAKE_LIST"] = str(self.tmp / "wake.list")
+        h = mcode_adapter.hint("mc")                                                    # the entry has a directory, no session
+        self.assertIn(str(self.work), h)
+        self.assertNotIn("wake add", h)
+
+    def test_first_session_kept(self):
+        self.hooked("mc", "mvs_1")
+        self.hooked("mc", "mvs_2")
+        self.assertEqual(mcode_adapter.find("mc"), "mvs_1")
+
+    def test_a_missing_binary_is_an_adapter_failure(self):
+        os.environ["AIMOST_MCODE_BIN"] = str(self.tmp / "no-such-mcode")
+        self.hooked("mc", "mvs_aaa")
+        p = self.plan("mc", **self.entry())
+        self.assertEqual(p.kind, "failed")
+        self.assertIn("no-such-mcode", p.reason)
+
+    def window(self, screen: str, name: str = "mc"):
+        """A tmux that has one window named ``name`` showing ``screen``; sent keys are recorded."""
+        sent = []
+
+        def fake(*args):
+            if args[0] == "list-windows":
+                return f"{name}\t%7\n"
+            if args[0] == "capture-pane":
+                return screen
+            sent.append(args)
+            return ""
+        return mock.patch.object(mcode_adapter, "_tmux", side_effect=fake), sent
+
+    def test_live_busy(self):
+        m, _ = self.window("... Running 12s · Esc stop\n  › Ask Mcode to do anything\n")
+        with m:
+            self.assertEqual(mcode_adapter.live("mc"), "busy")
+
+    def test_live_idle(self):
+        m, _ = self.window("  › Ask Mcode to do anything\n")
+        with m:
+            self.assertEqual(mcode_adapter.live("mc"), "idle")
+
+    def test_a_screen_that_is_neither_is_no_answer(self):
+        m, _ = self.window("a login screen\n")
+        with m:
+            self.assertIsNone(mcode_adapter.live("mc"))
+
+    def test_nudge_types_into_the_window(self):
+        m, sent = self.window("  › Ask Mcode to do anything\n")
+        with m:
+            self.assertEqual(mcode_adapter.nudge("mc", "wake\n up"), "ok")
+        self.assertEqual(sent, [("send-keys", "-t", "%7", "-l", "wake up"), ("send-keys", "-t", "%7", "Enter")])
+
+    def test_no_window(self):
+        m, sent = self.window("", name="other")
+        with m:
+            self.assertEqual(mcode_adapter.live("mc"), "none")
+            self.assertEqual(mcode_adapter.nudge("mc", "x")[0], "target")
+        self.assertEqual(sent, [])
 
 
 class StreakFeed(AdapterTest):
