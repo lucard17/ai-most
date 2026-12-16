@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""PROTOTYPE mcode-acp-bridge: drive MiniMax Code over ACP and turn its permission requests into chat buttons.
+
+  mcode-acp-bridge <role> --via <conn> --thread <root> [--cwd D] [--model M] [--timeout S] "<prompt>"
+
+`mcode acp` asks the client `session/request_permission` for what its policy does not allow by itself. Here the client
+posts a card with two buttons as the role's bot (`aimost post --ask`), waits for the owner's press — it arrives as an
+answer event in the role's inbox — and answers the agent with the option the press names. No press within --timeout: refused."""
+import json, os, re, subprocess, sys, threading, time
+
+def arg(flag, default=None):
+    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else default
+role, via, thread = sys.argv[1], arg("--via"), arg("--thread")
+cwd, model, timeout = arg("--cwd", os.getcwd()), arg("--model"), int(arg("--timeout", "300"))
+prompt = sys.argv[-1]
+env = dict(os.environ, AIMOST_ROLE=role)
+p = subprocess.Popen(["mcode", "acp", "--no-ptc"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=cwd)
+nid = [0]; resp = {}; chunks = []; asked = []
+def send(m): p.stdin.write(json.dumps(m) + "\n"); p.stdin.flush()
+def req(method, params):
+    nid[0] += 1; send({"jsonrpc": "2.0", "id": nid[0], "method": method, "params": params}); return nid[0]
+def say(*a): print(*a, file=sys.stderr, flush=True)
+
+def ask_owner(tc):
+    cmd = (tc.get("rawInput") or {}).get("command") or tc.get("title") or tc.get("name") or "a tool call"
+    q = f"{role} wants to run: {cmd[:160]}"
+    out = subprocess.run(["aimost", "post", "--via", via, "--thread", thread, "--ask", q,
+                          "Allow once :: run it this time", "Deny :: refuse"], env=env, capture_output=True, text=True).stdout
+    m = re.search(r"ask-[0-9a-f]+", out)
+    if not m: say("could not post the card:", out[:200]); return "deny"
+    aid = m.group(0); asked.append(aid); say("card posted", aid)
+    end = time.time() + timeout
+    while time.time() < end:
+        ev = subprocess.run(["aimost", "inbox", "unread", role, "--ack"], env=env, capture_output=True, text=True).stdout
+        if aid in ev:
+            return "allow" if re.search(r"Allow once", ev.split(aid, 1)[1]) else "deny"
+        time.sleep(3)
+    subprocess.run(["aimost", "post", "--via", via, "--cancel", aid, "no press in time"], env=env, capture_output=True)
+    return "deny"
+
+def reader():
+    for line in p.stdout:
+        try: m = json.loads(line)
+        except ValueError: continue
+        if m.get("method") == "session/update":
+            u = (m.get("params") or {}).get("update") or {}
+            if u.get("sessionUpdate") == "agent_message_chunk": chunks.append((u.get("content") or {}).get("text", ""))
+        elif m.get("method") == "session/request_permission" and "id" in m:
+            def handle(m=m):
+                opts = m["params"].get("options", [])
+                want = "allow" if ask_owner(m["params"].get("toolCall") or {}) == "allow" else "reject"
+                pick = next((o["optionId"] for o in opts if want in o.get("kind", "")), opts[-1]["optionId"] if opts else None)
+                send({"jsonrpc": "2.0", "id": m["id"], "result": {"outcome": {"outcome": "selected", "optionId": pick}}})
+                say("answered the agent:", pick)
+            threading.Thread(target=handle, daemon=True).start()
+        elif "method" in m and "id" in m:
+            send({"jsonrpc": "2.0", "id": m["id"], "result": {}})
+        elif "id" in m: resp[m["id"]] = m
+threading.Thread(target=reader, daemon=True).start()
+def wait(i, t):
+    s = time.time()
+    while i not in resp and time.time() - s < t: time.sleep(.2)
+    return resp.get(i)
+wait(req("initialize", {"protocolVersion": 1, "clientCapabilities": {}}), 30)
+sid = wait(req("session/new", {"cwd": cwd, "mcpServers": []}), 30)["result"]["sessionId"]
+if model:
+    wait(req("session/set_model", {"sessionId": sid, "modelId": model}), 15)
+r = wait(req("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]}), timeout + 120)
+print("".join(chunks).strip()); say("stop:", (r or {}).get("result", {}).get("stopReason"), "cards:", asked)
+p.terminate()
