@@ -43,17 +43,32 @@ def roles_file() -> Path:
     return paths.config_dir() / "mcode-roles.json"
 
 
+def _registry_dirs() -> dict:
+    """directory → role, from the wake registry: an mcode entry launched with ``--cwd <dir>`` owns that directory."""
+    from .. import wake_registry
+    out = {}
+    for role, e in wake_registry.load(paths.wake_list()).entries.items():
+        args = [str(a) for a in (e.get("args") or [])]
+        if e.get("adapter") == NAME and "--cwd" in args[:-1]:
+            out[args[args.index("--cwd") + 1]] = role
+    return out
+
+
 def role_of(hook_input: dict) -> Optional[str]:
     """mcode runs a hook with a scrubbed environment (probe 16.12: no ``AIMOST_*`` variable reaches it), so the role
-    is found by the session's directory: ``<config>/mcode-roles.json`` maps a directory to a role. ``AIMOST_ROLE`` still
-    wins where a future version passes it."""
+    is found by the session's directory: the wake registry's ``--cwd`` of an mcode entry, then the optional hand-kept
+    ``<config>/mcode-roles.json`` (directory → role). ``AIMOST_ROLE`` still wins where a future version passes it."""
     if os.environ.get("AIMOST_ROLE"):
         return os.environ["AIMOST_ROLE"]
     try:
         cwd = os.path.realpath(str(hook_input.get("cwd") or ""))
-        m = json.loads(roles_file().read_text(encoding="utf-8"))
+        m = dict(_registry_dirs())
+        try:
+            m.update(json.loads(roles_file().read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
         return next((str(r) for d, r in m.items() if os.path.realpath(os.path.expanduser(d)) == cwd), None)
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError):
         return None
 
 
