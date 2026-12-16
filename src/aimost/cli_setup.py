@@ -24,6 +24,11 @@
   aimost setup --codex --remove
                               only the bridge's Codex hooks go; your groups that followed them are named, since
                               Codex asks to trust them again
+  aimost setup --mcode         the bridge's hooks in MiniMax Code's user hooks file (~/.minimax/hooks.json), with its
+                              switch on: appended after your own groups, with a backup before every write; a second
+                              run that finds them current writes nothing. mcode asks for no trust step
+  aimost setup --mcode --remove
+                              only the bridge's mcode hooks go
 
 ``aimost setup`` also resolves each connection's ``EDGE_ACCOUNT=<login>`` (the account that relays button presses and
 writes command posts) to its id once and remembers it next to the owner's; the bridge accepts a press or a command only
@@ -31,7 +36,7 @@ from that id.
 
 Connections and bot tokens are written by hand (``<config>/connections/<name>.env``, ``<config>/bots/<name>/<role>``)
 or by ``aimost bot add``; values come from the chat admin and never go into git. The Claude Code plugin registers the
-hooks for Claude Code, ``--codex`` writes them for Codex; this command installs everything else. Service manager override: ``AIMOST_SERVICE_MANAGER=systemd|launchd|none``.
+hooks for Claude Code, ``--codex`` and ``--mcode`` write them for Codex and MiniMax Code; this command installs everything else. Service manager override: ``AIMOST_SERVICE_MANAGER=systemd|launchd|none``.
 """
 
 from __future__ import annotations

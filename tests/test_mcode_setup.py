@@ -1,0 +1,227 @@
+"""``aimost setup --mcode`` writes the bridge's hooks into mcode's user hooks file next to the owner's own (delivery
+spec: "Setup writes the ``mcode`` hooks next to the owner's own")."""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+from pathlib import Path
+
+from helpers import IsolatedTest
+
+from aimost import codex_setup, mcode_setup, paths
+
+EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
+OWNER_PRE = {"matcher": "bash", "hooks": [{"type": "command", "command": "/home/me/bin/audit-bash", "timeout": 5}]}
+OWNER_STOP = {"hooks": [{"type": "command", "command": "notify-send done", "name": "my notify"}]}
+
+
+class McodeSetupTest(IsolatedTest):
+    def setUp(self):
+        super().setUp()
+        self.home = self.tmp / "minimax"
+        self.home.mkdir()
+        os.environ["AIMOST_MCODE_HOME"] = str(self.home)
+        self.file = self.home / "hooks.json"
+        self.root = Path(codex_setup.__file__).resolve().parents[2]
+        self.out = []
+
+    def write(self, doc):
+        self.file.write_text(json.dumps(doc, indent=1))
+
+    def doc(self):
+        return json.loads(self.file.read_text())
+
+    def setup(self, **kw):
+        self.out = []
+        return mcode_setup.install(out=self.out.append, root=kw.pop("root", self.root), **kw)
+
+    def remove(self):
+        self.out = []
+        return mcode_setup.remove(out=self.out.append)
+
+    def backups(self):
+        return sorted(p.name for p in self.home.glob("hooks.json.aimost-*.bak"))
+
+    def said(self):
+        return "\n".join(self.out)
+
+    def bridge(self, doc=None):
+        """[(event, group index, handler)] of the bridge's handlers."""
+        doc = doc or self.doc()
+        shim = str(mcode_setup.shim_path())
+        return [(ev, gi, h) for ev, gs in doc["hooks"].items() for gi, g in enumerate(gs) for h in g["hooks"]
+                if shlex.split(h["command"])[0] == shim]
+
+
+class HooksFile(McodeSetupTest):
+    def test_empty(self):
+        self.assertEqual(self.setup(), 0, self.out)
+        doc = self.doc()
+        self.assertIs(doc["enabled"], True, "mcode reads the file only with the switch on")
+        self.assertEqual(list(doc["hooks"]), list(EVENTS))
+        names = sorted((ev, shlex.split(h["command"])[1]) for ev, _, h in self.bridge(doc))
+        self.assertEqual(names, [("PostToolUse", "inbox"), ("PreToolUse", "confirm-guard"), ("PreToolUse", "peer-guard"),
+                                 ("PreToolUse", "quote-guard"), ("Stop", "inbox"), ("UserPromptSubmit", "inbox")])
+        self.assertEqual(self.backups(), [], "nothing to back up")
+        self.assertNotIn("Settings", self.said(), "mcode asks for no trust step")
+        self.assertNotIn("--dangerously", self.said())
+
+    def test_every_handler_is_named_timed_and_says_its_harness(self):
+        self.setup()
+        for ev, gi, h in self.bridge():
+            self.assertIn("--harness mcode", h["command"], h)
+            self.assertLessEqual(h["timeout"], 10)
+            self.assertTrue(h["name"].startswith("aimost: "), h)
+        pre = self.doc()["hooks"]["PreToolUse"]
+        matchers = {shlex.split(h["command"])[1]: g.get("matcher") for g in pre for h in g["hooks"]}
+        self.assertEqual(matchers, {"peer-guard": None, "confirm-guard": "bash|run_code", "quote-guard": "bash|run_code"})
+
+    def test_owner_entries_kept(self):
+        self.write({"hooks": {"PreToolUse": [OWNER_PRE], "Stop": [OWNER_STOP]}, "other": {"keep": 1}, "enabled": False})
+        before = self.file.read_text()
+        self.assertEqual(self.setup(), 0, self.out)
+        doc = self.doc()
+        self.assertEqual(doc["hooks"]["PreToolUse"][0], OWNER_PRE, "the owner's group first and unchanged")
+        self.assertEqual(json.dumps(doc["hooks"]["PreToolUse"][0]), json.dumps(OWNER_PRE), "same keys in the same order")
+        self.assertEqual(doc["hooks"]["Stop"][0], OWNER_STOP)
+        self.assertEqual(doc["other"], {"keep": 1})
+        self.assertIs(doc["enabled"], True)
+        self.assertEqual(len(self.bridge(doc)), 6)
+        self.assertEqual(len(self.backups()), 1)
+        self.assertEqual((self.home / self.backups()[0]).read_text(), before)
+
+    def test_twice_is_a_no_op(self):
+        self.write({"hooks": {"Stop": [OWNER_STOP]}})
+        self.setup()
+        text, mtime, baks = self.file.read_text(), self.file.stat().st_mtime_ns, self.backups()
+        self.assertEqual(self.setup(), 0)
+        self.assertEqual((self.file.read_text(), self.file.stat().st_mtime_ns, self.backups()), (text, mtime, baks))
+        self.assertIn("current", self.said())
+
+    def test_stale_block_rewritten_in_place(self):
+        self.write({"hooks": {"Stop": [OWNER_STOP]}})
+        self.setup()
+        doc = self.doc()
+        doc["hooks"]["PreToolUse"][0]["matcher"] = "bash"            # the guards' matcher narrowed: run_code slips by
+        doc["hooks"]["Stop"].append(dict(OWNER_STOP, name="mine, after"))
+        self.write(doc)
+        self.assertEqual(self.setup(), 0)
+        new = self.doc()
+        self.assertEqual(new["hooks"]["PreToolUse"][0]["matcher"], "bash|run_code")
+        self.assertEqual(new["hooks"]["Stop"][0], OWNER_STOP)
+        self.assertEqual(len([h for _, _, h in self.bridge(new)]), 6, "no handler twice")
+
+    def test_invalid_json_refused(self):
+        self.file.write_text('{"hooks": {')
+        self.assertEqual(self.setup(), 1)
+        self.assertIn("not valid JSON", self.said())
+        self.assertEqual(self.file.read_text(), '{"hooks": {', "the file is unchanged")
+        self.assertEqual(self.backups(), [])
+        self.assertEqual(self.remove(), 1)
+        self.file.write_text("[1]")
+        self.assertEqual(self.setup(), 1)
+
+    def test_remove_keeps_owner_entries(self):
+        self.write({"hooks": {"PreToolUse": [OWNER_PRE], "Stop": [OWNER_STOP]}})
+        self.setup()
+        self.assertEqual(self.remove(), 0, self.out)
+        doc = self.doc()
+        self.assertEqual(doc["hooks"], {"PreToolUse": [OWNER_PRE], "Stop": [OWNER_STOP]})
+        self.assertEqual(self.bridge(doc), [])
+        self.assertEqual(self.remove(), 0)
+        self.assertIn("no bridge handlers", self.said())
+
+    def test_a_missing_entry_point_is_refused(self):
+        self.assertEqual(self.setup(root=self.tmp / "no-code"), 1)
+        self.assertFalse(self.file.exists())
+
+
+class Shim(McodeSetupTest):
+    def test_apart_from_codex(self):
+        self.setup()
+        shim, root = mcode_setup.shim_path(), mcode_setup.shim_path().parent / "code-root"
+        self.assertNotEqual(shim, codex_setup.shim_path())
+        self.assertEqual(root.read_text().strip(), str(self.root))
+        os.environ["CODEX_HOME"] = str(self.tmp / "codex-home")
+        (self.tmp / "codex-home").mkdir()
+        other = self.tmp / "released"
+        (other / "bin").mkdir(parents=True)
+        (other / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        codex_setup.write_shim(other)                       # the Codex shim now points at the released code
+        self.assertEqual(codex_setup.code_root_file().read_text().strip(), str(other))
+        self.assertEqual(root.read_text().strip(), str(self.root), "mcode's code-root is as it was")
+        self.assertTrue(shim.read_text().startswith("#!/bin/sh"))
+
+    def test_the_shim_runs_the_code_of_its_root_and_stays_silent_without(self):
+        import subprocess
+        self.setup()
+        shim = mcode_setup.shim_path()
+        self.assertTrue(os.access(shim, os.X_OK))
+        (shim.parent / "code-root").write_text(str(self.tmp / "gone") + "\n")
+        r = subprocess.run([str(shim), "inbox"], input="{}", capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+
+
+class Check(McodeSetupTest):
+    def setUp(self):
+        super().setUp()
+        os.environ["AIMOST_WAKE_LIST"] = str(self.tmp / "wake.list")
+        os.environ["AIMOST_MCODE_BIN"] = str(self.tmp / "no-such-mcode")   # present only through its home directory
+
+    def entries(self, *rows):
+        self.wl = "version = 1\n" + "".join(
+            f'\n[[entry]]\nname = "{n}"\nadapter = "mcode"\nargs = {json.dumps(a)}\n' for n, a in rows)
+        (self.tmp / "wake.list").write_text(self.wl)
+
+    def lines(self):
+        out = []
+        bad = mcode_setup.check(out=out.append)
+        return bad, "\n".join(out)
+
+    def test_no_mcode_no_lines(self):
+        self.home.rmdir()
+        self.assertEqual(self.lines(), (0, ""))
+
+    def test_installed_without_a_role_needs_nothing(self):
+        bad, text = self.lines()
+        self.assertEqual(bad, 0)
+        self.assertIn("no role of the wake list runs on it", text)
+
+    def test_missing_block_with_a_role_fails_and_names_the_command(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        bad, text = self.lines()
+        self.assertEqual(bad, 1)
+        self.assertIn("aimost setup --mcode", text)
+
+    def test_current_block_passes_and_a_narrowed_matcher_is_stale(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        bad, text = self.lines()
+        self.assertEqual((bad, "current" in text), (0, True), text)
+        doc = self.doc()
+        doc["hooks"]["PreToolUse"][0]["matcher"] = "bash"
+        self.write(doc)
+        bad, text = self.lines()
+        self.assertEqual(bad, 1)
+        self.assertIn("stale", text)
+        self.assertIn("PreToolUse", text)
+
+    def test_a_shim_whose_code_is_gone_fails(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        (mcode_setup.shim_path().parent / "code-root").write_text(str(self.tmp / "gone") + "\n")
+        bad, text = self.lines()
+        self.assertEqual(bad, 1)
+        self.assertIn("runs no code", text)
+
+    def test_an_entry_without_no_ptc_or_cwd_or_a_shared_directory_is_a_warning(self):
+        self.entries(("a", ["--cwd", str(self.tmp)]), ("b", ["--no-ptc"]), ("c", ["--cwd", str(self.tmp), "--no-ptc"]))
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        bad, text = self.lines()
+        self.assertEqual(bad, 0, "a warning is not a failure")
+        self.assertIn("the entry of a lacks --no-ptc", text)
+        self.assertIn("the entry of b has no --cwd", text)
+        self.assertIn("a and c share the directory", text)
+        self.assertNotIn("the entry of c lacks", text)

@@ -1,9 +1,10 @@
-"""PROTOTYPE ``aimost setup --mcode``: the bridge's hooks in MiniMax Code's user hooks file (``~/.minimax/hooks.json``).
+"""``aimost setup --mcode``: the bridge's hooks in MiniMax Code's user hooks file (``~/.minimax/hooks.json``) (delivery
+spec: "Setup writes the ``mcode`` hooks next to the owner's own").
 
-The hooks file of mcode (0.8.8) is read only with the top-level ``"enabled": true``; a handler's ``timeout`` is at most
-10 s; tool names are lower case (``bash``, ``write``, ``edit``, ``run_code``). The bridge's own groups are appended
-after the owner's, a backup is kept before every write, and a file that is not valid JSON is never rewritten.
-The shim is the mcode's own (``<config>/mcode/aimost-hook`` with its ``code-root``): the Codex one is rewritten by the
+The hooks file of mcode is read only with the top-level ``"enabled": true``; a handler's ``timeout`` is at most 10 s;
+tool names are lower case (``bash``, ``write``, ``edit``, ``run_code``). The bridge's own groups are appended after the
+owner's, a backup is kept before every write, and a file that is not valid JSON is never rewritten.
+The shim is mcode's own (``<config>/mcode/aimost-hook`` with its ``code-root``): the Codex one is rewritten by the
 plugin's start-of-session hook to the released code, which would leave mcode's hooks on code without the adapter."""
 
 from __future__ import annotations
@@ -17,6 +18,14 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from . import codex_setup, paths
+
+SHIM = """#!/bin/sh
+# ai-most's hook entry for MiniMax Code, written by `aimost setup --mcode`; its content never changes. It runs the code
+# named in code-root next to it and stays silent where that code is gone.
+root=$(cat "$(dirname "$0")/code-root" 2>/dev/null) || exit 0
+[ -x "$root/bin/aimost-hook" ] || exit 0
+exec "$root/bin/aimost-hook" "$@"
+"""
 
 Out = Callable[[str], None]
 EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
@@ -40,8 +49,8 @@ def shim_path() -> Path:
 def write_shim(root: Path) -> None:
     paths.private_dir(shim_path().parent)
     s = shim_path()
-    if not s.exists() or s.read_text(encoding="utf-8") != codex_setup.SHIM:
-        s.write_text(codex_setup.SHIM, encoding="utf-8")
+    if not s.exists() or s.read_text(encoding="utf-8") != SHIM:
+        s.write_text(SHIM, encoding="utf-8")
     s.chmod(0o755)
     f = s.parent / "code-root"
     tmp = f.with_name(f"code-root.{os.getpid()}.tmp")
@@ -126,7 +135,7 @@ def install(out: Out = print, root: Optional[Path] = None) -> int:
     else:
         bak = _write(new)
         out(f"+ {f}: the bridge's block" + (f" (the old file kept as {bak.name})" if bak else ""))
-    out("  a project hook needs its switch in Settings → Hooks → Project; this user file needs none")
+    out("  mcode runs a hook of its user file without a trust step")
     return 0
 
 
@@ -145,3 +154,83 @@ def remove(out: Out = print) -> int:
     bak = _write(new)
     out(f"- {hooks_file()}: the bridge's handlers removed" + (f" (the old file kept as {bak.name})" if bak else ""))
     return 0
+
+
+# ── `aimost setup --check` ───────────────────────────────────────────────────────────────────────────────────────────────
+def mcode_present() -> bool:
+    from .adapters import mcode
+    return bool(shutil.which(mcode.mcode_bin())) or mcode_home().is_dir()
+
+
+def state(doc: dict):
+    """(``current`` | ``partly`` | ``stale`` | ``missing``, the events that differ) of the bridge's block in ``doc``."""
+    hooks = doc.get("hooks") if isinstance(doc.get("hooks"), dict) else {}
+    want = block()
+    ours = {ev: [g for g in (hooks.get(ev) or []) if _is_bridge(g)] for ev in want}
+    if not any(ours.values()):
+        return "missing", list(want)
+    bad = [ev for ev in want if ours[ev] != want[ev]]
+    if doc.get("enabled") is not True and "enabled" not in bad:
+        bad.append("enabled")
+    if not bad:
+        return "current", []
+    return ("partly" if any(not ours[ev] for ev in want) else "stale"), bad
+
+
+def _roles() -> Dict[str, List[str]]:
+    from . import wake_registry
+    return {r: [str(a) for a in (e.get("args") or [])]
+            for r, e in wake_registry.load(paths.wake_list()).entries.items() if e.get("adapter") == "mcode"}
+
+
+def check(out: Out = print) -> int:
+    """The mcode lines of ``aimost setup --check`` — only where mcode is on this machine. Non-zero for a block that is
+    missing, stale or partly there, or a shim whose code is gone; a role entry without ``--no-ptc`` or two entries on one
+    directory is a warning."""
+    if not mcode_present():
+        return 0
+    from .adapters import mcode
+    f, bad = hooks_file(), 0
+    try:
+        doc = read()
+    except ValueError as e:
+        out(f"  ✗ mcode: {e}")
+        return 1
+    roles = _roles()
+    st, evs = state(doc)
+    if st == "missing" and not roles and (os.environ.get("AIMOST_DEFAULT_ADAPTER") or "").strip() != "mcode":
+        out("  ✓ mcode: installed, but no role of the wake list runs on it — its hooks are not needed yet "
+            "(aimost setup --mcode before the first mcode role)")
+        return 0
+    if st == "current":
+        out(f"  ✓ mcode: the bridge's hooks in {f} are current")
+    elif st == "missing":
+        out(f"  ✗ mcode: no bridge hooks in {f}, so an mcode session never sees its inbox and no guard holds it — "
+            "aimost setup --mcode")
+        bad = 1
+    else:
+        what = "partly there (missing or changed: " if st == "partly" else "stale (changed: "
+        out(f"  ✗ mcode: the bridge's hooks in {f} are {what}{', '.join(evs)}) — aimost setup --mcode")
+        bad = 1
+    if st != "missing":
+        try:
+            root = Path((shim_path().parent / "code-root").read_text(encoding="utf-8").strip())
+        except OSError:
+            root = None
+        if root is None or not codex_setup._has_entry(root):
+            out(f"  ✗ mcode: the shim {shim_path()} runs no code ({root or 'no code-root'}) — aimost setup --mcode")
+            bad = 1
+    seen: Dict[str, str] = {}
+    for role, args in roles.items():
+        d = mcode._pinned_dir(args)
+        if "--no-ptc" not in args:
+            out(f"  ! mcode: the entry of {role} lacks --no-ptc: with programmatic tool calling on, a turn's commands "
+                "reach the guards as one `run_code` call that the peer guard refuses whole")
+        if not d:
+            out(f"  ! mcode: the entry of {role} has no --cwd, so its hooks cannot find the role and the role is never woken")
+            continue
+        key = os.path.realpath(os.path.expanduser(d))
+        if key in seen:
+            out(f"  ! mcode: {seen[key]} and {role} share the directory {d}; hooks there answer {seen[key]}")
+        seen.setdefault(key, role)
+    return bad
