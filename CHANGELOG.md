@@ -3,6 +3,12 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.19 — 2026-12-16
+
+- `aimost post` refuses what a question card or a pin would silently drop (#265): `--file` with `--ask` (a card carries no text or files — post it as a separate post first), `--pin`, `--attach` or `--plain` with `--ask`, `--attach` with `--pin`, and files to a pin other than one `.md` without a text argument. Exit code 2; before, the file or flag was lost without a word.
+- An inbox can be forwarded to a role's own machine (#266): a role marked by `~/.config/aimost/remote/<role>.json` (`cmd`, `timeout_s`, `max_bytes`, `attempts`) has every event written to its inbox sent through `cmd` as JSON and not kept locally. The receiving side takes it with `aimost inbox put-json <role>`: idempotent by event id, never forwards on. A failed forward is refused to the sender (exit 4) and logged without the text in `forward.log`. See `docs/forwarding.md`.
+- Bridge only; no edge change.
+
 ## 0.2.18 — 2026-12-14
 
 - A turn nobody typed needs a button for a dangerous command (#263): a turn started by a scheduled prompt (CronCreate, `/loop`), a cross-session delivery notice, `claude -p` or any unlisted origin was taken for the owner's own turn, so a command matching `confirm-patterns` ran without a confirmation. Now it needs `AIMOST_CONFIRM=<id>` as in a chat-started turn; `confirm-deny` never runs. Such a turn is not read-only. A role that deploys or merges through `claude -p` now waits for a press.
