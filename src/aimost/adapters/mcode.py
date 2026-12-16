@@ -148,7 +148,14 @@ def wake(name: str, *, model: Optional[str], args: List[str], flags: dict, unrea
     argv = [binary, "exec"] + [str(x) for x in args]
     if model:
         argv += [MODEL_FLAG, model]
+    rec = shutil.which("mcode-usage")
+    if rec:   # the turn's usage goes to the journal of ``mcode-usage``; the run's output passes through
+        argv += ["--output-format", "stream-json"]
     argv += ["--session", sid, dispatch.wake_prompt(name, unread)]
+    if rec:
+        used = next((str(args[i + 1]) for i, a in enumerate(args) if a == "--model" and i + 1 < len(args)), model or "")
+        argv = ["/bin/sh", "-c", 'role=$1; model=$2; rec=$3; shift 3; "$@" | "$rec" record "$role" "$model" >/dev/null',
+                "aimost-mcode-wake", name, used, rec] + argv
     return argv, os.path.expanduser(d)
 
 
