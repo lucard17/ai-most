@@ -3,7 +3,8 @@
 The hooks file of mcode (0.8.8) is read only with the top-level ``"enabled": true``; a handler's ``timeout`` is at most
 10 s; tool names are lower case (``bash``, ``write``, ``edit``, ``run_code``). The bridge's own groups are appended
 after the owner's, a backup is kept before every write, and a file that is not valid JSON is never rewritten.
-The shim is Codex's (``<config>/codex/aimost-hook``): its content is harness-neutral."""
+The shim is the mcode's own (``<config>/mcode/aimost-hook`` with its ``code-root``): the Codex one is rewritten by the
+plugin's start-of-session hook to the released code, which would leave mcode's hooks on code without the adapter."""
 
 from __future__ import annotations
 
@@ -32,9 +33,25 @@ def hooks_file() -> Path:
     return mcode_home() / "hooks.json"
 
 
+def shim_path() -> Path:
+    return paths.config_dir() / "mcode" / "aimost-hook"
+
+
+def write_shim(root: Path) -> None:
+    paths.private_dir(shim_path().parent)
+    s = shim_path()
+    if not s.exists() or s.read_text(encoding="utf-8") != codex_setup.SHIM:
+        s.write_text(codex_setup.SHIM, encoding="utf-8")
+    s.chmod(0o755)
+    f = s.parent / "code-root"
+    tmp = f.with_name(f"code-root.{os.getpid()}.tmp")
+    tmp.write_text(str(root) + "\n", encoding="utf-8")
+    paths.replace(tmp, f)
+
+
 def _handler(name: str) -> dict:
     return {"type": "command", "name": NAMES[name], "timeout": TIMEOUT_S,
-            "command": f"{shlex.quote(str(codex_setup.shim_path()))} {name} --harness mcode"}
+            "command": f"{shlex.quote(str(shim_path()))} {name} --harness mcode"}
 
 
 def block() -> Dict[str, List[dict]]:
@@ -101,7 +118,7 @@ def install(out: Out = print, root: Optional[Path] = None) -> int:
     except ValueError as e:
         out(f"✗ {e}")
         return 1
-    codex_setup.write_shim(root)
+    write_shim(root)
     new = merged(doc)
     f = hooks_file()
     if new == doc and f.exists():
