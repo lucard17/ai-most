@@ -3,35 +3,35 @@
 The [bridge](glossary.md#bridge) talks to a coding-agent harness only through its [adapter](glossary.md#adapter) (`docs/adapters.md` is the author's guide to the interface).
 This page says why that interface asks so little.
 The guards that keep a peer's chat post from making a session act are not part of that interface yet; what they do and where Claude Code and Codex differ is in [authority.md](authority.md).
-It rests on a check of four harnesses made on 5 December 2026, and every cell below carries the kind of evidence behind it.
+It rests on a check of four harnesses made on 5 December 2026 and of MiniMax Code on 16 December 2026, and every cell below carries the kind of evidence behind it.
 
 - **run**: tried on this machine.
 - **local**: read from the installed program's help or type definitions.
 - **docs**: read from the harness's published documentation, not run.
 - **unknown**: not found, so the bridge claims nothing.
 
-Versions: Claude Code at the version current on the day, Codex 0.142.2, opencode 1.14.31, pi from its documentation only.
+Versions: Claude Code at the version current on the day, Codex 0.142.2, opencode 1.14.31, pi from its documentation only, MiniMax Code 0.8.8.
 
 ## What each harness offers
 
-| What the bridge could use | Claude Code | Codex | opencode | pi |
-| ------------------------- | ----------- | ----- | -------- | -- |
-| Name at launch | `claude -n <role>` (run) | none (local) | `opencode run --title` (local) | `pi --name <role>` (docs) |
-| Rename later | `/rename` (run) | `/rename` (run) | `PATCH /session/{id}` on its API (local) | `/name`, or over RPC (docs) |
-| Resume by name | no, by id; the bridge looks the id up by name (run) | yes, `codex exec resume <name>` (run) | no, by id (local) | no, by id or path (docs) |
-| State of a session | `claude agents --json` (run) | unknown; its `app-server` may have it | only through the `opencode serve` service (local) | only in `--mode rpc` (docs) |
-| Waiting for a person | reported (run) | unknown | from the event stream (local) | no permission prompts at all (unknown) |
-| Nudge a live idle session | a message to the session (run) | none; `app-server` may offer one (unknown) | `prompt_async` on its API (local) | RPC `prompt` (docs) |
-| Hook at the start of a turn ([the guards' facts](#the-harness-names-the-facts-the-guards-rest-on-and-the-hook-asks-only-the-bundled-adapter)) | yes (run) | yes, `UserPromptSubmit` (run, 0.174.0) | a plugin on `chat.message` (local) | an extension on `before_agent_start` (docs) |
-| Deny a tool call ([the guards' facts](#the-harness-names-the-facts-the-guards-rest-on-and-the-hook-asks-only-the-bundled-adapter)) | yes (run) | yes (docs) | `permission.ask` (local) | `tool_call` returning a block (docs) |
-| Hold the stop of a turn | yes (run) | yes, `decision: block`; the continuation keeps the turn's id (run, 0.174.0) | no (local) | no (docs) |
-| How the bridge's hooks get there | the Claude Code plugin registers them (run) | `aimost setup --codex` writes them into `$CODEX_HOME/hooks.json`, and the owner trusts them with `/hooks`; an untrusted hook is skipped silently (run, 0.174.0) | no adapter yet | no adapter yet |
-| Lifecycle commands typed into the pane | `/compact`, `/wake-up` (run) | `/compact` (docs) | compaction goes through its API, nothing is typed (local) | `/compact`, `/new`, `/resume` (docs) |
-| A service of its own | none; files and `agents` | `app-server` | `opencode serve` | `--mode rpc`, or its SDK |
+| What the bridge could use | Claude Code | Codex | opencode | pi | MiniMax Code |
+| ------------------------- | ----------- | ----- | -------- | -- | ---------- |
+| Name at launch | `claude -n <role>` (run) | none (local) | `opencode run --title` (local) | `pi --name <role>` (docs) | none: the session id; a role is found by its directory (run, 0.8.8) |
+| Rename later | `/rename` (run) | `/rename` (run) | `PATCH /session/{id}` on its API (local) | `/name`, or over RPC (docs) | unknown |
+| Resume by name | no, by id; the bridge looks the id up by name (run) | yes, `codex exec resume <name>` (run) | no, by id (local) | no, by id or path (docs) | no, by id: `mcode exec --session <id>`; the bridge keeps the id its first hook named (run, 0.8.8) |
+| State of a session | `claude agents --json` (run) | unknown; its `app-server` may have it | only through the `opencode serve` service (local) | only in `--mode rpc` (docs) | the screen of its terminal window; a journal of messages per session under `~/.minimax` (run, 0.8.8) |
+| Waiting for a person | reported (run) | unknown | from the event stream (local) | no permission prompts at all (unknown) | an approval card on the screen in `smart` mode; none in `full` (run, 0.8.8) |
+| Nudge a live idle session | a message to the session (run) | none; `app-server` may offer one (unknown) | `prompt_async` on its API (local) | RPC `prompt` (docs) | typed into its window and Enter, run as a turn (run, 0.8.8) |
+| Hook at the start of a turn ([the guards' facts](#the-harness-names-the-facts-the-guards-rest-on-and-the-hook-asks-only-the-bundled-adapter)) | yes (run) | yes, `UserPromptSubmit` (run, 0.174.0) | a plugin on `chat.message` (local) | an extension on `before_agent_start` (docs) | yes, `UserPromptSubmit`, with `turn_id` and `cwd` but a cleaned environment (run, 0.8.8) |
+| Deny a tool call ([the guards' facts](#the-harness-names-the-facts-the-guards-rest-on-and-the-hook-asks-only-the-bundled-adapter)) | yes (run) | yes (docs) | `permission.ask` (local) | `tool_call` returning a block (docs) | yes, exit code 2 or `decision: block`; the tool names are lower case (run, 0.8.8) |
+| Hold the stop of a turn | yes (run) | yes, `decision: block`; the continuation keeps the turn's id (run, 0.174.0) | no (local) | no (docs) | yes, `decision: block` named in its hook documentation; not run (docs, 0.8.8) |
+| How the bridge's hooks get there | the Claude Code plugin registers them (run) | `aimost setup --codex` writes them into `$CODEX_HOME/hooks.json`, and the owner trusts them with `/hooks`; an untrusted hook is skipped silently (run, 0.174.0) | no adapter yet | no adapter yet | `aimost setup --mcode` writes them into `~/.minimax/hooks.json` with the switch `"enabled": true`; no trust step (run, 0.8.8) |
+| Lifecycle commands typed into the pane | `/compact`, `/wake-up` (run) | `/compact` (docs) | compaction goes through its API, nothing is typed (local) | `/compact`, `/new`, `/resume` (docs) | `/compact` is built in (docs, 0.8.8) |
+| A service of its own | none; files and `agents` | `app-server` | `opencode serve` | `--mode rpc`, or its SDK | `mcode acp` (a protocol server for an editor or a chat bridge) |
 
 One adapter per harness program, whichever model sits behind it: DeepSeek, Qwen and other models run through these programs (through Claude Code by pointing its base URL at a compatible endpoint, through opencode by its provider setting) and use that program's adapter.
 A model vendor's own harness is one more program, and gets its own adapter when someone writes one.
-Only `claude` and `codex` are bundled; opencode and pi have no adapter yet, and the table above is what one could offer.
+Only `claude`, `codex` and `mcode` are bundled; opencode and pi have no adapter yet, and the table above is what one could offer.
 
 ## The decisions
 

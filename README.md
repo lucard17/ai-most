@@ -85,6 +85,9 @@ A message that did not arrive or did not wake its session: `aimost trace <post-i
 To wake a closed Codex session, register the bundled `codex` adapter: `aimost wake add <role> --adapter codex --args -C --args <dir>`, where `<dir>` is the directory the session runs in.
 The adapter resumes the session that role's hook has named to the bridge, so run the session once with `AIMOST_ROLE=<role>` first; it never resumes a stranger's session (`docs/adapters.md`, the registry and the bundled adapters).
 
+**MiniMax Code** (`mcode`) reads the same inboxes: `aimost setup --mcode` writes the bridge's hooks into `~/.minimax/hooks.json` next to your own, and a role is found by the directory its session runs in.
+Register the role with `aimost wake add <role> --adapter mcode --args --cwd --args <dir> --args --no-ptc`, start `mcode` once in `<dir>`, and the bundled `mcode` adapter wakes that session and, where a tmux window carries the role's name, types into it (`docs/mcode.md`, step by step).
+
 **Where sessions run is the owner's choice.** The bridge treats every way of running sessions alike: terminal tabs (zellij or tmux), background sessions, a server, or chat only with no terminal at all.
 The owner picks the way per installation or per role: `relaunch` in a role's wake entry, `AIMOST_DEFAULT_ADAPTER` for the harness and `AIMOST_DEFAULT_RELAUNCH` for whether a closed session is brought back.
 What the bridge can do for a role depends on what its harness's adapter offers (what each harness offers: [docs/harnesses.md](docs/harnesses.md)).
