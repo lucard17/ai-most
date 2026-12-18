@@ -596,10 +596,16 @@ def set_mode(role: str, value: str, if_unset: bool = False, directory: Optional[
 # ── session name ───────────────────────────────────────────────────────────────────────────────────────────────────────
 def session_name(session_id: str = "") -> Optional[str]:
     """The role name: ``AIMOST_ROLE`` if set at launch (Codex has no /rename), else the last custom title of the
-    Claude Code session's transcript (read by ``claude_store``, incrementally)."""
+    Claude Code session's transcript (read by ``claude_store``, incrementally), else — in the shell of an ``mcode``
+    session — the role of the directory (``adapters.mcode.role_by_cwd``)."""
     if os.environ.get("AIMOST_ROLE"):
         return os.environ["AIMOST_ROLE"]
-    return claude_store.title(session_id or os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+    sid = session_id or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    title = claude_store.title(sid)
+    if title or sid:
+        return title
+    from .adapters import mcode
+    return mcode.role_by_cwd()
 
 
 def _default_listeners() -> None:

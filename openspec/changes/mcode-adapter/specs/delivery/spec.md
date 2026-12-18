@@ -62,6 +62,31 @@ Test: `tests/test_hooks.py` (RoleOf.test_mcode_unreadable_registry) — NEW
 - **THEN** a hook with that `cwd` finds the role, and without the variable it finds none
 Test: `tests/test_hooks.py` (RoleOf.test_an_entry_without_an_adapter_follows_the_default) — NEW
 
+### Requirement: The shell of an `mcode` session finds its role by the session's directory
+A command of the *bridge* run in the shell of an `mcode` session SHALL take its role from the session's directory.
+The rule is that of `role_of`: the `--cwd` of an entry of the *wake registry* whose *adapter* is `mcode`, then `<config>/mcode-roles.json`.
+A subdirectory belongs to the nearest directory above it that names a role, except the *owner*'s home directory and the filesystem root.
+
+This rule applies because `mcode` gives that shell none of the variables of the *bridge* and its session has no Claude Code transcript.
+The directory SHALL count only while the shell carries `mcode`'s own tool variables (`__MAVIS_MCODE_TOOLS_*`) and the caller names no session id: a plain terminal opened in a role's directory SHALL find no role.
+
+`AIMOST_ROLE`, where set, and the custom title of a Claude Code transcript SHALL win over the directory.
+
+#### Scenario: a command in the shell of a session
+- **WHEN** `aimost confirm` or another command that names the session runs in the shell of an `mcode` session whose directory belongs to the role `ops`
+- **THEN** the role is `ops`
+Test: `tests/test_hooks.py` (RoleOf.test_the_shell_of_an_mcode_session_finds_the_role_by_its_directory) — NEW
+
+#### Scenario: a plain shell in the role's directory
+- **WHEN** a command runs in a terminal outside `mcode` in the directory of the role `ops`
+- **THEN** there is no role
+Test: `tests/test_hooks.py` (RoleOf.test_the_shell_of_an_mcode_session_finds_the_role_by_its_directory) — NEW
+
+#### Scenario: an earlier name wins over the directory
+- **WHEN** `AIMOST_ROLE` is set, or the session id in `CLAUDE_CODE_SESSION_ID` names a Claude Code transcript with a custom title, in a shell that carries `mcode`'s tool variables
+- **THEN** that name is the role, not the directory's
+Test: `tests/test_hooks.py` (RoleOf.test_an_existing_name_wins_over_the_directory) — NEW
+
 ### Requirement: Setup writes the `mcode` hooks next to the owner's own
 `aimost setup --mcode` SHALL write the *bridge*'s hooks into the hooks file of `mcode` with the top-level `"enabled": true`.
 Every handler SHALL carry a `timeout` of at most 10 seconds and a `name` (`aimost: inbox`, `aimost: peer guard`, …), and the groups SHALL be:
