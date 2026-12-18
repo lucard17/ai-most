@@ -55,10 +55,12 @@ The one thing its input carries is the session's `cwd`, so a role's directory is
 Register the role before its session starts:
 
 ```sh
-aimost wake add <role> --adapter mcode --args --cwd --args <dir> --args --no-ptc \
+aimost wake add <role> --adapter mcode --relaunch on --args --cwd --args <dir> --args --no-ptc \
   --args --permission --args full
 ```
 
+- `--relaunch on` lets the dispatcher resume a closed session of the role with `mcode exec` (§5).
+  An `mcode` entry without it has `relaunch = "warn"`: a closed role is not woken and the dispatcher sends its "nobody to wake" message instead.
 - `--cwd <dir>` is the directory the session runs in.
   The *adapter* takes the role of a hook from the `--cwd` of the entry of this *adapter* whose directory is the hook's own or the nearest one above it (a role at the home directory or at `/` owns only that directory); of two entries on one directory the first keeps it.
   A hand-kept map `~/.config/aimost/mcode-roles.json` (`{"<dir>": "<role>"}`) may add or override a directory, and wins on a clash.
@@ -85,7 +87,7 @@ The *bridge* neither raises nor lowers the mode: the entry carries the one the *
 ## 5. Starting the session
 
 The *bridge* never creates a session from nothing.
-Start `mcode` once in the entry's directory (the terminal program, or `mcode exec "hello"`): its first hook names the session to the *bridge*, and the *adapter* wakes exactly that session later with `mcode exec --session <id> <prompt>`.
+Start `mcode` once in the entry's directory (the terminal program, or `mcode exec "hello"`): its first hook names the session to the *bridge*, and the *adapter* wakes exactly that session later with `mcode exec --session <id> <prompt>`, where the entry's `relaunch` is `on` (§3).
 The first session to name a role keeps it; the id is kept in `<state>/adapters/mcode-sessions.json`.
 Without a session or without a `--cwd` the dispatcher's "nobody to wake" message names what is missing.
 
@@ -93,7 +95,7 @@ Without a session or without a `--cwd` the dispatcher's "nobody to wake" message
 
 Where a window of tmux carries the role's name, in the tmux session named by `AIMOST_MCODE_TMUX_SESSION` (by default `agents`), the *adapter* reads its screen.
 A footer that offers to stop a running turn means busy; a free input line means idle.
-An idle window gets the wake text typed into it, and the harness runs it as a turn whose own hooks hand the inbox; with no window the wake goes through `exec`.
+An idle window gets the wake text typed into it, and the harness runs it as a turn whose own hooks hand the inbox; with no window the wake goes through `exec`, where the entry's `relaunch` is `on` (§3).
 This is the only place where the *bridge* types into a pane for a role.
 
 ## 7. What is not here
