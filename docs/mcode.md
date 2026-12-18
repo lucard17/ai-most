@@ -61,6 +61,10 @@ aimost wake add <role> --adapter mcode --args --cwd --args <dir> --args --no-ptc
   With it on, a turn's commands reach the guards as one `run_code` call, whose paths cannot be read, and the peer guard refuses that call whole.
 - The model goes through `--args --model --args <model>`: the registry's `--model` field does not accept a name with a slash.
 
+In the shell of the session — the one its command tools run in — the *bridge*'s commands (`aimost confirm`, `aimost post`, `aimost remind`) find the role by the same directory.
+`mcode` gives that shell its own tool variables (`__MAVIS_MCODE_TOOLS_*`), and a terminal outside `mcode` — not started from its shell — carries none, so a plain shell in a role's directory has no role.
+An `AIMOST_ROLE` or a title of a Claude Code transcript wins over the directory.
+
 ## 4. Permission modes
 
 `--permission` is the harness's own gate, in front of the *bridge*'s guards (`mcode` has a third value, `off`, that was not tried):

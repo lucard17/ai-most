@@ -174,6 +174,8 @@ class RoleOf(HookTest):
         self.wl = self.tmp / "wake.list"
         os.environ["AIMOST_WAKE_LIST"] = str(self.wl)
         os.environ.pop("AIMOST_ROLE", None)
+        self.mcode_env = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("__MAVIS_MCODE_TOOLS_")}
+        self.addCleanup(os.environ.update, self.mcode_env)
         paths.config_dir().mkdir(parents=True, exist_ok=True)
 
     def registry(self, *entries):
@@ -248,6 +250,44 @@ class RoleOf(HookTest):
         self.assertEqual(self.role(self.proj), "ops")
         (paths.config_dir() / "mcode-roles.json").write_text("[1, 2]")
         self.assertEqual(self.role(self.proj), "ops")
+
+    def test_the_shell_of_an_mcode_session_finds_the_role_by_its_directory(self):
+        self.registry(("ops", "mcode", ["--cwd", str(self.proj)]))
+        sub = self.proj / "sub"
+        sub.mkdir()
+        old, sid = os.getcwd(), os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        self.addCleanup(os.chdir, old)
+        if sid is not None:
+            self.addCleanup(os.environ.__setitem__, "CLAUDE_CODE_SESSION_ID", sid)
+        os.chdir(sub)
+        self.assertIsNone(inbox.session_name(), "a plain shell in the role's directory is not the role")
+        os.environ["__MAVIS_MCODE_TOOLS_CONFIG_DIR"] = str(self.tmp)
+        self.addCleanup(os.environ.pop, "__MAVIS_MCODE_TOOLS_CONFIG_DIR", None)
+        self.assertEqual(inbox.session_name(), "ops")
+        self.assertIsNone(inbox.session_name("no-such-sid"), "an explicit session id is not resolved by the directory")
+
+    def test_an_existing_name_wins_over_the_directory(self):
+        self.registry(("ops", "mcode", ["--cwd", str(self.proj)]))
+        os.environ["__MAVIS_MCODE_TOOLS_CONFIG_DIR"] = str(self.tmp)
+        self.addCleanup(os.environ.pop, "__MAVIS_MCODE_TOOLS_CONFIG_DIR", None)
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        os.chdir(self.proj)
+        sid = self.session("from-title")
+        old_sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        os.environ["CLAUDE_CODE_SESSION_ID"] = sid
+
+        def restore_sid():
+            if old_sid is None:
+                os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            else:
+                os.environ["CLAUDE_CODE_SESSION_ID"] = old_sid
+        self.addCleanup(restore_sid)
+        self.assertEqual(inbox.session_name(), "from-title", "a titled Claude Code session keeps its own name")
+        self.assertEqual(inbox.session_name(sid), "from-title")
+        os.environ["AIMOST_ROLE"] = "from-env"
+        self.addCleanup(os.environ.pop, "AIMOST_ROLE", None)
+        self.assertEqual(inbox.session_name(), "from-env", "AIMOST_ROLE wins over both")
 
 
 # ── peer guard ─────────────────────────────────────────────────────────────────────────────────────────────────────────

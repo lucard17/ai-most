@@ -96,6 +96,22 @@ def role_of(hook_input: dict) -> Optional[str]:
         return None
 
 
+MCODE_ENV_PREFIX = "__MAVIS_MCODE_TOOLS_"
+
+
+def role_by_cwd() -> Optional[str]:
+    """The role of an ``mcode`` session whose shell runs this process: the command tools of ``mcode`` carry their own
+    variables (``__MAVIS_MCODE_TOOLS_*``) into the shell, a terminal outside it carries none. Elsewhere — no role: a
+    plain shell started in a role's directory is not that role."""
+    if not any(k.startswith(MCODE_ENV_PREFIX) for k in os.environ):
+        return None
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        return None
+    return role_of({"cwd": cwd})
+
+
 def turn_origin(hook_input: dict, since: float) -> str:
     try:
         role, tid = role_of(hook_input), hook_input.get("turn_id")
