@@ -13,6 +13,7 @@ from helpers import IsolatedTest
 from aimost import codex_setup, mcode_setup, paths
 
 EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
+SKILL_NAMES = ("inbox", "remind", "session-mode")
 OWNER_PRE = {"matcher": "bash", "hooks": [{"type": "command", "command": "/home/me/bin/audit-bash", "timeout": 5}]}
 OWNER_STOP = {"hooks": [{"type": "command", "command": "notify-send done", "name": "my notify"}]}
 
@@ -162,9 +163,81 @@ class HooksFile(McodeSetupTest):
         self.assertEqual(self.remove(), 0)
         self.assertIn("no bridge handlers", self.said())
 
+    def test_remove_on_an_empty_home_writes_no_file(self):
+        self.assertEqual(self.remove(), 0, self.out)
+        self.assertFalse(self.file.exists(), "nothing to remove — no hooks file is created")
+        self.assertIn("no bridge handlers", self.said())
+
     def test_a_missing_entry_point_is_refused(self):
         self.assertEqual(self.setup(root=self.tmp / "no-code"), 1)
         self.assertFalse(self.file.exists())
+
+
+class Skills(McodeSetupTest):
+    def shipped(self, name):
+        return (self.root / mcode_setup.SKILL_FILES[name]).read_text(encoding="utf-8")
+
+    def test_setup_installs_the_bridge_skills_and_remove_takes_them_out(self):
+        self.assertEqual(self.setup(), 0, self.out)
+        for name in SKILL_NAMES:
+            self.assertEqual(mcode_setup.skill_file(name).read_text(encoding="utf-8"), self.shipped(name))
+        out = []
+        self.assertEqual(mcode_setup.install(out=out.append, root=self.root), 0)
+        self.assertIn("the bridge's skills are current", "\n".join(out))
+        self.assertEqual(self.remove(), 0, self.out)
+        for name in SKILL_NAMES:
+            self.assertFalse(mcode_setup.skill_file(name).exists(), name)
+
+    def test_setup_rewrites_a_changed_skill_and_remove_leaves_it(self):
+        self.setup()
+        f = mcode_setup.skill_file("inbox")
+        f.write_text("mine\n")
+        self.assertEqual(self.setup(), 0, self.out)
+        self.assertEqual(f.read_text(encoding="utf-8"), self.shipped("inbox"))
+        f.write_text("mine\n")
+        self.assertEqual(self.remove(), 1, "a changed skill is left as it is")
+        self.assertTrue(f.exists())
+        self.assertIn(str(f), self.said(), "the output names the file left in place")
+        self.assertIn("differs from the shipped one", self.said())
+        for name in ("remind", "session-mode"):
+            self.assertFalse(mcode_setup.skill_file(name).exists(), name)
+
+    def test_an_unreadable_skill_file_is_written_again(self):
+        self.setup()
+        f = mcode_setup.skill_file("inbox")
+        f.write_bytes(b"\xff\xfe not utf-8\n")
+        self.assertEqual(self.setup(), 0, self.out)
+        self.assertEqual(f.read_text(encoding="utf-8"), self.shipped("inbox"))
+        self.assertIn(str(f), self.said())
+
+    def test_a_missing_shipped_skill_is_refused_and_the_rest_installed(self):
+        root = self.tmp / "code"
+        (root / "bin").mkdir(parents=True)
+        (root / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        (root / "mcode-skills" / "inbox").mkdir(parents=True)
+        (root / "mcode-skills" / "inbox" / "SKILL.md").write_text("inbox skill\n")
+        (root / "skills" / "remind").mkdir(parents=True)
+        (root / "skills" / "remind" / "SKILL.md").write_text("remind skill\n")
+        self.assertEqual(self.setup(root=root), 1, "session-mode has no shipped file in this code root")
+        self.assertEqual(mcode_setup.skill_file("inbox").read_text(encoding="utf-8"), "inbox skill\n")
+        self.assertEqual(mcode_setup.skill_file("remind").read_text(encoding="utf-8"), "remind skill\n")
+        self.assertFalse(mcode_setup.skill_file("session-mode").exists())
+        self.assertIn("session-mode", self.said())
+        self.assertEqual(mcode_setup.skills_state(root)["session-mode"], "no-source")
+
+    def test_remove_follows_the_code_root_the_skills_came_from(self):
+        root = self.tmp / "code"
+        (root / "bin").mkdir(parents=True)
+        (root / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        for name in SKILL_NAMES:
+            rel = mcode_setup.SKILL_FILES[name]
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(f"older {name}\n", encoding="utf-8")
+        self.assertEqual(self.setup(root=root), 0, self.out)
+        self.assertEqual(mcode_setup.skill_file("inbox").read_text(encoding="utf-8"), "older inbox\n")
+        self.assertEqual(self.remove(), 0, "the installed file matches what that code root shipped: it goes")
+        for name in SKILL_NAMES:
+            self.assertFalse(mcode_setup.skill_file(name).exists(), name)
 
 
 class Shim(McodeSetupTest):
@@ -217,6 +290,36 @@ class Check(McodeSetupTest):
         bad, text = self.lines()
         self.assertEqual(bad, 0)
         self.assertIn("no role of the wake list runs on it", text)
+
+    def test_a_missing_skill_fails(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        mcode_setup.skill_file("inbox").unlink()
+        bad, text = self.lines()
+        self.assertEqual(bad, 1)
+        self.assertIn("skills", text)
+        self.assertIn("inbox", text)
+        self.assertIn("aimost setup --mcode", text)
+
+    def test_a_changed_skill_is_stale(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        mcode_setup.skill_file("remind").write_text("mine\n")
+        bad, text = self.lines()
+        self.assertEqual(bad, 1, text)
+        self.assertIn("remind stale", text)
+        self.assertIn("aimost setup --mcode", text)
+
+    def test_a_skill_whose_shipped_file_is_gone_fails_with_the_setup_fix(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        root = self.tmp / "code"
+        (root / "bin").mkdir(parents=True)
+        (root / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        mcode_setup.install(out=lambda s: None, root=root)          # hooks guessed by the switch, no skills shipped
+        bad, text = self.lines()
+        self.assertEqual(bad, 1, text)
+        self.assertIn("no-source", text)
+        self.assertIn("aimost setup --mcode", text)
 
     def test_missing_block_with_a_role_fails_and_names_the_command(self):
         self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))

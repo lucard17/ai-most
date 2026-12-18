@@ -19,6 +19,7 @@ Verify: `python3 -m unittest tests.test_hooks -v` — the check must catch: a gu
 
 - [x] Write the failing tests first: `tests/test_mcode_setup.py` (the file written with the switch on, the owner's groups kept, twice is a no-op, an invalid file refused, remove, the shim and `code-root` apart from Codex's).
 - [x] `src/aimost/mcode_setup.py` and `--mcode` in `src/aimost/cli_setup.py`; a `--check` line for a missing or stale block on a machine with `mcode`.
+- [x] The *bridge*'s skills for `mcode`: `mcode-skills/inbox/SKILL.md`, `mcode-skills/session-mode/SKILL.md` and the shared `skills/remind/SKILL.md`, copied by `install_skills`, removed by `remove` and reported by `check`; tests in `Skills` and `Check` of `tests/test_mcode_setup.py`.
 
 Verify: `python3 -m unittest tests.test_mcode_setup tests.test_setup -v` — the check must catch: a rewrite of the owner's group, a missing `"enabled": true`, a shim shared with Codex.
 

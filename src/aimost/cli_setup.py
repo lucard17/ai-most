@@ -26,9 +26,12 @@
                               Codex asks to trust them again
   aimost setup --mcode         the bridge's hooks in MiniMax Code's user hooks file (~/.minimax/hooks.json), with its
                               switch on: appended after your own groups, with a backup before every write; a second
-                              run that finds them current writes nothing. mcode asks for no trust step
+                              run that finds them current writes nothing. Also copies the bridge's skills (inbox,
+                              remind, session-mode) into ~/.minimax/skills. mcode asks for no trust step
   aimost setup --mcode --remove
-                              only the bridge's mcode hooks go
+                              only the bridge's mcode hooks and skill files that match the shipped ones go; a
+                              file that differs from them or has no shipped file is left and named, and the run
+                              exits non-zero
 
 ``aimost setup`` also resolves each connection's ``EDGE_ACCOUNT=<login>`` (the account that relays button presses and
 writes command posts) to its id once and remembers it next to the owner's; the bridge accepts a press or a command only
