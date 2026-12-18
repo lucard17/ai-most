@@ -180,6 +180,34 @@ Test: `tests/test_mcode_setup.py` (Check.test_an_entry_without_an_adapter_follow
 - **THEN** a warning line names the entry and the flag, and the exit code is as without the entry
 Test: `tests/test_mcode_setup.py` (Check.test_an_entry_without_no_ptc_or_cwd_or_a_shared_directory_is_a_warning) — NEW
 
+### Requirement: Setup installs the bridge's skills for `mcode`
+`aimost setup --mcode` SHALL copy the *bridge*'s skills into mcode's user skills directory, `<mcode home>/skills/<name>/SKILL.md`: `inbox`, `remind` and `session-mode`.
+mcode offers a skill to the model by its `description`, and a prompt that starts with `/inbox` runs the `inbox` skill.
+
+A skill file that is current SHALL not be rewritten; a changed or unreadable one SHALL be written again, and a run that writes nothing SHALL say so.
+`aimost setup --mcode --remove` SHALL remove a skill file whose content is the shipped one and leave a file that differs from it, naming it, and SHALL exit non-zero when one is left.
+`aimost setup --check` SHALL report a missing or changed skill as a failure with `aimost setup --mcode` as the fix, wherever a role of the wake list runs on mcode or the *bridge*'s hooks are installed.
+
+#### Scenario: setup installs the skills
+- **WHEN** `aimost setup --mcode` runs on a machine with mcode
+- **THEN** `<mcode home>/skills/inbox/SKILL.md`, `remind/SKILL.md` and `session-mode/SKILL.md` hold the shipped files
+Test: `tests/test_mcode_setup.py` (Skills.test_setup_installs_the_bridge_skills_and_remove_takes_them_out) — NEW
+
+#### Scenario: a skill the owner changed
+- **WHEN** the *owner* edited `inbox/SKILL.md` and runs `aimost setup --mcode --remove`
+- **THEN** the file is left as it is, the output names it, and the command exits non-zero
+Test: `tests/test_mcode_setup.py` (Skills.test_setup_rewrites_a_changed_skill_and_remove_leaves_it) — NEW
+
+#### Scenario: a missing skill
+- **WHEN** `aimost setup --check` runs and a skill file of the *bridge* is missing
+- **THEN** it fails and names the skill and `aimost setup --mcode`
+Test: `tests/test_mcode_setup.py` (Check.test_a_missing_skill_fails) — NEW
+
+#### Scenario: a skill that is not the shipped one
+- **WHEN** `aimost setup --check` runs and an installed skill file differs from the shipped one
+- **THEN** it fails and names the skill, says stale, and names `aimost setup --mcode`
+Test: `tests/test_mcode_setup.py` (Check.test_a_changed_skill_is_stale) — NEW
+
 ### Requirement: A role on `mcode` is seen live through its terminal window
 Where a window of the terminal multiplexer carries the role's name in the configured session, the *adapter*'s `live` SHALL answer `busy` while the screen's footer offers to stop a running turn, `idle` while the input line is free, and `none` with no window; anything else SHALL be no answer.
 The *adapter*'s `nudge` SHALL hand the wake text to that window as typed input followed by Enter, which the harness runs as a turn whose own hooks hand the inbox; with no window it SHALL answer `target` and the dispatcher SHALL use the wake through `exec`.

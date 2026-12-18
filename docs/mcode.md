@@ -30,16 +30,22 @@ It is not the *shim* of Codex: the plugin's start-of-session hook points Codex's
 Your own hooks in the file are kept in their place: the *bridge*'s groups are appended after yours.
 Before every write the old file is copied to `hooks.json.aimost-<UTC time>.bak`; a file that is not valid JSON is never rewritten.
 A second run that finds the block current writes nothing and says so; a changed block is taken out and its groups are appended again after yours, so a group of yours that follows the old block moves up.
-`aimost setup --mcode --remove` takes out only the *bridge*'s handlers.
+`aimost setup --mcode --remove` takes out only the *bridge*'s handlers and its skill files that match the shipped ones; a file that differs from them, or whose shipped file is gone, is left as it is and named, and the run exits non-zero.
 Only a file with your own switch off is refused: `"enabled": false`, or groups of yours with no `"enabled": true` (`mcode` reads them only with the switch on, so they are dormant now).
 `setup` does not write it, says why, and `--remove` leaves the key as it is.
 A file with no key and none of your groups gets `"enabled": true`.
+
+`aimost setup --mcode` also copies the *bridge*'s skills into mcode's user skills directory, `~/.minimax/skills/<name>/SKILL.md`: `inbox`, `remind` and `session-mode`.
+mcode offers a skill to the model by its `description`, and a prompt that starts with `/inbox` runs the `inbox` skill.
+A wake sent into a live window ends with the word `/inbox`, and the model loads the skill from its `description`.
+A skill file that is current is left alone; a changed or unreadable one is written again, and a run that writes nothing says so.
 
 ## 2. Check
 
 `aimost setup --check` reports the block wherever `mcode` is on `PATH` or `~/.minimax` exists: current, stale, partly there or missing, each with `aimost setup --mcode` as the fix.
 A missing block is no fault while no role of the wake list runs on `mcode` (and `AIMOST_DEFAULT_ADAPTER` is not `mcode`): the check says the hooks are not needed yet.
-It also fails when the *shim*'s `code-root` names code that has no `bin/aimost-hook`.
+It also fails when the *shim*'s `code-root` names code that has no `bin/aimost-hook`, or when a skill of the *bridge* is missing or differs from the shipped one — with `aimost setup --mcode` as the fix.
+
 It warns, without failing, for an `mcode` entry without `--no-ptc` or without `--cwd`, and for two entries on one directory.
 
 ## 3. The role's entry

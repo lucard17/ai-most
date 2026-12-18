@@ -17,6 +17,7 @@ Four facts of the harness decide the shape, all recorded live on `mcode` 0.8.8:
 - `mcode` becomes a bundled *[harness adapter](../../../docs/glossary.md#adapter)* in the Codex family: the hooks, the *[turn label](../../../docs/glossary.md#turn-label)*, the inbox hand-over and the guards run as for Codex, with `--harness mcode`.
 - `aimost setup --mcode` writes the *bridge*'s hooks into the `mcode` hooks file with the top-level switch on, beside the *[owner](../../../docs/glossary.md#owner)*'s own, with a backup and an atomic replace; `--remove` takes only the *bridge*'s handlers out.
   It uses its own *[shim](../../../docs/glossary.md#shim)* and its own `code-root`, so a release of the plugin that rewrites the Codex ones cannot point `mcode`'s hooks at code that lacks the *adapter*.
+  It also copies the *bridge*'s skills (`inbox`, `remind`, `session-mode`) into `~/.minimax/skills/<name>/SKILL.md`; `--remove` takes out one that matches the shipped file, and `--check` reports a missing or changed one.
 - The role of a hook is found by the session's working directory: the `--cwd` of an `mcode` entry in the *[wake registry](../../../docs/glossary.md#wake-registry)*, then an optional hand-kept map; `AIMOST_ROLE` still wins where it arrives.
 - The guards recognise the shell tool through the *adapter*'s `WRITE_TOOLS` marker `shell`, not by the name `Bash`.
 - A role is woken by `mcode exec --session <id>`; where its terminal window is open, the *adapter* reports it live and hands the wake through that window as typed input.

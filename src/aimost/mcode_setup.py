@@ -58,6 +58,74 @@ def write_shim(root: Path) -> None:
     paths.replace(tmp, f)
 
 
+# The bridge's skills for mcode: mcode reads a skill from ``<home>/skills/<name>/SKILL.md`` (its ``dataDir`` is
+# ``~/.minimax``) and offers it to the model by its ``description``; ``/inbox`` in a wake text is the inbox skill.
+SKILL_FILES = {"inbox": "mcode-skills/inbox/SKILL.md", "remind": "skills/remind/SKILL.md",
+               "session-mode": "mcode-skills/session-mode/SKILL.md"}
+
+
+def skills_dir() -> Path:
+    return mcode_home() / "skills"
+
+
+def skill_file(name: str) -> Path:
+    return skills_dir() / name / "SKILL.md"
+
+
+def _read_skill(path: Path) -> Optional[str]:
+    """The file's text, or None when it is missing, unreadable or not UTF-8."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def skills_state(root: Path) -> Dict[str, str]:
+    """skill → ``current`` | ``missing`` | ``stale`` | ``no-source`` against the files of the code root: ``missing`` is
+    no installed file, ``stale`` an installed file whose text differs (also one that cannot be read), ``no-source`` the
+    bridge's own file gone from the code root."""
+    out: Dict[str, str] = {}
+    for name, rel in SKILL_FILES.items():
+        want = _read_skill(root / rel)
+        if want is None:
+            out[name] = "no-source"
+            continue
+        have = _read_skill(skill_file(name))
+        if have is None:
+            out[name] = "stale" if skill_file(name).exists() else "missing"
+            continue
+        out[name] = "current" if have == want else "stale"
+    return out
+
+
+def install_skills(root: Path, out: Out = print) -> int:
+    """Copies the bridge's skills into mcode's user skills directory; returns how many files were written."""
+    written = 0
+    for name, rel in SKILL_FILES.items():
+        want = _read_skill(root / rel)
+        if want is None:
+            out(f"✗ {root / rel} is missing or unreadable — the skill {name} was not installed")
+            continue
+        dst = skill_file(name)
+        if _read_skill(dst) == want:
+            continue
+        tmp = dst.with_name(dst.name + f".aimost-{os.getpid()}.tmp")
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(want, encoding="utf-8")
+            paths.replace(tmp, dst)
+        except OSError as e:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            out(f"✗ {dst}: {e.strerror or e} — the skill {name} was not installed")
+            continue
+        out(f"+ {dst}: the skill {name}")
+        written += 1
+    return written
+
+
 def _handler(name: str) -> dict:
     return {"type": "command", "name": NAMES[name], "timeout": TIMEOUT_S,
             "command": f"{shlex.quote(str(shim_path()))} {name} --harness mcode"}
@@ -160,7 +228,23 @@ def install(out: Out = print, root: Optional[Path] = None) -> int:
         bak = _write(new)
         out(f"+ {f}: the bridge's block" + (f" (the old file kept as {bak.name})" if bak else ""))
     out("  mcode runs a hook of its user file without a trust step")
+    written = install_skills(root, out)
+    st = skills_state(root)
+    if not written and all(v == "current" for v in st.values()):
+        out(f"✓ {skills_dir()}: the bridge's skills are current")
+    if any(v != "current" for v in st.values()):
+        return 1
     return 0
+
+
+def _installed_root() -> Path:
+    """The code the skills were installed from: the shim's ``code-root`` while it names a code root with
+    ``bin/aimost-hook``, else this code."""
+    try:
+        root = Path((shim_path().parent / "code-root").read_text(encoding="utf-8").strip())
+    except OSError:
+        return codex_setup.code_root()
+    return root if codex_setup._has_entry(root) else codex_setup.code_root()
 
 
 def remove(out: Out = print) -> int:
@@ -171,13 +255,40 @@ def remove(out: Out = print) -> int:
         return 1
     hooks = {ev: [g for g in gs if not _is_bridge(g)] for ev, gs in (doc.get("hooks") or {}).items()}
     new = dict(doc)
-    new["hooks"] = {ev: gs for ev, gs in hooks.items() if gs}
+    if doc.get("hooks") is not None:
+        new["hooks"] = {ev: gs for ev, gs in hooks.items() if gs}
+    bad = 0
     if new == doc:
         out("✓ no bridge handlers in the mcode hooks file")
-        return 0
-    bak = _write(new)
-    out(f"- {hooks_file()}: the bridge's handlers removed" + (f" (the old file kept as {bak.name})" if bak else ""))
-    return 0
+    else:
+        bak = _write(new)
+        out(f"- {hooks_file()}: the bridge's handlers removed" + (f" (the old file kept as {bak.name})" if bak else ""))
+    root = _installed_root()
+    for name, rel in SKILL_FILES.items():
+        dst = skill_file(name)
+        if not dst.exists():
+            continue
+        want = _read_skill(root / rel)
+        if want is None:
+            out(f"  ! {dst}: the skill {name} is left as it is — {root / rel} is missing or unreadable")
+            bad = 1
+            continue
+        if _read_skill(dst) == want:
+            try:
+                dst.unlink()
+                try:
+                    dst.parent.rmdir()
+                except OSError:
+                    pass
+            except OSError as e:
+                out(f"  ! {dst}: {e.strerror or e} — the skill {name} is left as it is")
+                bad = 1
+                continue
+            out(f"- {dst}: the skill {name} removed")
+        else:
+            out(f"  ! {dst}: the skill {name} differs from the shipped one — left as it is")
+            bad = 1
+    return 1 if bad else 0
 
 
 # ── `aimost setup --check` ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -240,14 +351,21 @@ def check(out: Out = print) -> int:
         what = "partly there (missing or changed: " if st == "partly" else "stale (changed: "
         out(f"  ✗ mcode: the bridge's hooks in {f} are {what}{', '.join(evs)}) — aimost setup --mcode")
         bad = 1
-    if st != "missing":
-        try:
-            root = Path((shim_path().parent / "code-root").read_text(encoding="utf-8").strip())
-        except OSError:
-            root = None
-        if root is None or not codex_setup._has_entry(root):
-            out(f"  ✗ mcode: the shim {shim_path()} runs no code ({root or 'no code-root'}) — aimost setup --mcode")
+    try:
+        root = Path((shim_path().parent / "code-root").read_text(encoding="utf-8").strip())
+    except OSError:
+        root = None
+    if st != "missing" and (root is None or not codex_setup._has_entry(root)):
+        out(f"  ✗ mcode: the shim {shim_path()} runs no code ({root or 'no code-root'}) — aimost setup --mcode")
+        bad = 1
+    if root is not None and codex_setup._has_entry(root):
+        sk = skills_state(root)
+        if any(v != "current" for v in sk.values()):
+            what = ", ".join(f"{n} {v}" for n, v in sk.items() if v != "current")
+            out(f"  ✗ mcode: the bridge's skills in {skills_dir()} are not current ({what}) — aimost setup --mcode")
             bad = 1
+        else:
+            out(f"  ✓ mcode: the bridge's skills in {skills_dir()} are current")
     seen: Dict[str, str] = {}
     for role, args in roles.items():
         d = mcode._pinned_dir(args)
