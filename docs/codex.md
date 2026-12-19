@@ -35,6 +35,13 @@ The shell checked is the user's login shell: `$SHELL`, else the account's shell;
 On macOS that shell is `zsh`, whose profile is `~/.zprofile`, not `~/.bash_profile` — a `PATH` added to the bash profile never reaches a session there.
 Where `<shell> -lc 'command -v aimost'` prints nothing, the command names the fix, for example `ln -s <plugin>/bin/aimost ~/.local/bin/aimost`.
 
+### Reaching the provider through a proxy
+
+Codex talks to its provider through the standard proxy variables of its own environment: `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` — set the upper-case names, the ones Codex reads.
+`codex doctor` reports the variables it sees and whether the provider's WebSocket and HTTP endpoints answer through them (`respect system proxy` stays off: the variables are the switch).
+A session woken by the *bridge* inherits the environment of the dispatcher; a session you start in a terminal takes the shell's.
+Where Codex's provider is out of direct reach, put the variables there: the dispatcher service's environment for woken sessions, the shell profile or a wrapper around `codex` in `PATH` for terminal sessions.
+
 ## 2. Trust the hooks — nothing runs until you do
 
 A hook you have not trusted is skipped **silently** in `codex exec` and in the desktop app: no prompt, no error, the session simply never sees its inbox.
@@ -73,6 +80,13 @@ aimost wake add <role> --adapter codex --args -C --args <dir>
 `<dir>` is the directory the session runs in.
 On an event for the role the dispatcher runs `codex exec <args> resume <session id> "<wake prompt>"`; the session reads its inbox through its `UserPromptSubmit` hook and answers in the thread.
 Codex's own flags go into `--args`, one per occurrence (for example `--args -s --args workspace-write`).
+
+### What the session's commands may do
+
+`codex exec` runs with approval `on-request` and a sandbox (read-only unless told otherwise): a command that writes a file or reaches the network fails as needing approval, and a non-interactive run has nobody to ask — a role that has to post an answer or edit a file does nothing.
+Pass the permissions in the entry's `--args`: `--dangerously-bypass-approvals-and-sandbox`, or `-s danger-full-access` with `-c approval_policy="never"` — for a woken role they do what `--dangerously-skip-permissions` does for a Claude role.
+An interactive session asks the person in the terminal instead.
+The example entry with full permissions: `aimost wake add <role> --adapter codex --args -C --args <dir> --args --dangerously-bypass-approvals-and-sandbox`.
 
 ### A session open in the terminal or the app is not resumed
 
@@ -135,6 +149,8 @@ The app reads its list of sessions when it starts: a session begun in the CLI sh
 
 ## Not yet verified
 
-- The setup command, the *turn label*, the patch guard and the repeat at `Stop` on a live Codex: they are covered by the test suite against the hook inputs the probe recorded, not yet run on the stand.
+- The setup command, the *turn label*, the patch guard and the repeat at `Stop` on a live Codex: they are covered by the test suite against the hook inputs the probe recorded.
+  On a live CLI 0.174.0 (19 December 2026, Linux): the hooks trusted in `/hooks` ran in `codex exec`, the first prompt put the session into the map, a peer event woke it by `codex exec resume`, the wake's turn carried the `wake` label, and with `--dangerously-bypass-approvals-and-sandbox` the session ran `aimost inbox put` and the answer arrived.
+  The patch guard (`apply_patch`) and the repeat at `Stop` were not exercised live.
 - A session open in the desktop app receiving a chat event without you typing: the dispatcher's resume starts a CLI copy of the session, not the app's window.
 - `.*` reaching an MCP tool and web search, and the hooks inside Codex's own sandbox: the probe has not called them yet.
