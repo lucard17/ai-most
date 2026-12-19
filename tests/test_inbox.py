@@ -694,5 +694,35 @@ class InboxKnown(IsolatedTest):
         self.assertEqual(snap(), before)
 
 
+class AckOne(IsolatedTest):
+    """``Inbox.ack_one`` — the worker of an ``mcode`` turn consumes its answer event only when it is the single visible
+    unread event (delivery: "A permission request of a woken ``mcode`` turn is asked as a chat card")."""
+
+    def test_ack_one_moves_the_cursor_over_a_lone_event(self):
+        box = inbox.Inbox("mc")
+        box.put("answer to ask-aaaa item 1 «q»: Allow once", sender="owner1", kind="answer", role="owner", via="v",
+                thread="t1")
+        self.assertEqual(box.cursor(), 0)
+        self.assertTrue(box.ack_one(1, reader="mcode-acp"))
+        self.assertEqual(box.cursor(), 1)
+        self.assertEqual(box.unread(), [])
+
+    def test_ack_one_does_not_pass_anything_beside_other_unread_events(self):
+        box = inbox.Inbox("mc")
+        box.put("one", sender="owner1")
+        box.put("answer to ask-aaaa item 1 «q»: Allow once", sender="owner1", kind="answer", role="owner", via="v",
+                thread="t1")
+        self.assertFalse(box.ack_one(2, reader="mcode-acp"))
+        self.assertEqual(box.cursor(), 0)
+        self.assertEqual(len(box.unread()), 2, "no event is consumed beside another unread one")
+        self.assertFalse(box.ack_one(1, reader="mcode-acp"), "not the line asked for")
+        self.assertEqual(box.cursor(), 0)
+
+    def test_ack_one_of_an_unknown_line_is_false(self):
+        box = inbox.Inbox("mc")
+        box.put("one", sender="owner1")
+        self.assertFalse(box.ack_one(7))
+
+
 if __name__ == "__main__":
     unittest.main()

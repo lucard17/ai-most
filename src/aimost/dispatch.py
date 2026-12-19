@@ -406,11 +406,11 @@ def launch_env(name: str, known: Optional[Dict[str, object]] = None) -> Dict[str
 
 
 def wake_detached(name: str, argv: List[str], cwd: str) -> int:
-    """Start a fire-and-forget launch and do not await it: no exit code to judge, no timeout (the inbox cursor is the
-    verdict). With a user systemd it is a transient unit with the same memory cap (a detached launch cannot ride
-    ``systemd-run --scope``, which stays attached to the dispatcher); the return code is only that of the hand-off —
-    0 enqueued/started, 124 the hand-off did not answer (the unit may be queued: the caller does not launch again),
-    127 not startable."""
+    """Start a detached launch (a fire-and-forget adapter, or one declaring ``WAKE_DETACHED``) and do not await it: no
+    exit code to judge, no timeout (the inbox cursor is the verdict). With a user systemd it is a transient unit with
+    the same memory cap (a detached launch cannot ride ``systemd-run --scope``, which stays attached to the
+    dispatcher); the return code is only that of the hand-off — 0 enqueued/started, 124 the hand-off did not answer
+    (the unit may be queued: the caller does not launch again), 127 not startable."""
     env = launch_env(name)
     if _scope_available():
         unit = f"aimost-wake-{re.sub(r'[^A-Za-z0-9_-]', '_', name)}-{time.time_ns()}"
@@ -1160,7 +1160,7 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
         orphan(box, n, "no session with this name exists", plan.hint)
         _write(woke, total, now, "orphan")
         return
-    if plan.live:
+    if plan.live and not plan.detached:
         hands_off = getattr(plan.module, "HANDS_OFF", False) is True
         unit = getattr(plan.module, "DAEMON_UNIT", None)
         if hands_off and isinstance(unit, str) and unit and _scope_available():
@@ -1187,7 +1187,9 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
     _sent(box, "launch", aname, rc)
     if rc in (0, 124):   # 124: the hand-off did not answer and the unit may be queued — never launched twice
         log(f"wake {name} ({n}) — {aname} launched detached" + (" (the hand-off did not answer in time)" if rc else ""))
-        _write(woke, total, now, "launch")
+        # a detached launch of an adapter with `live` (`WAKE_DETACHED`) keeps the resume floor: an unread batch is
+        # launched again no more often than AIMOST_RESUME_RETRY_S (900 s), not on every pass
+        _write(woke, total, now, "resume" if plan.live else "launch")
         armed(box, f"adapter:{aname}")
     else:
         log(f"wake {name} — {aname} launch failed to start, retry on the next pass")

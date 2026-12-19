@@ -13,6 +13,9 @@ An adapter is a module, duck-typed — no base class, no version pin. It may def
                                      raising = a failure of the wake (an ``adapter`` failure of the role).
     live(name) -> str | None         optional; "none" | "idle" | "busy" | "waiting", None = the query did not answer.
                                      An adapter without it is fire-and-forget: absence of liveness is a shape, not a failure.
+    WAKE_DETACHED = True             optional; an adapter whose launch runs detached although it has ``live`` (a long
+                                     turn): the dispatcher starts the launch detached and judges it by the inbox cursor,
+                                     as for an adapter without ``live``, while ``live`` still tells an open session.
     find(name) -> str | None         optional; the harness session the role resolves to
     hint(name) -> str                optional; the command that starts the role (the "nobody to wake" DM)
     held(name) -> str | None         optional, for a fire-and-forget adapter; the session its last launch found held by
@@ -108,6 +111,12 @@ def has_live(mod: ModuleType) -> bool:
     return callable(getattr(mod, "live", None))
 
 
+def fire_and_forget(mod: ModuleType) -> bool:
+    """An adapter whose launch the dispatcher starts detached and judges by the inbox cursor: one without ``live``, or
+    one that declares ``WAKE_DETACHED`` (its ``live`` still tells an open session, the launch is not awaited)."""
+    return (not has_live(mod)) or getattr(mod, "WAKE_DETACHED", False) is True
+
+
 def sessions_of(mod: ModuleType, timeout: float) -> Optional[list]:
     """The rows of the adapter's ``sessions()``, bounded: [] when it has none (a shape of its harness — no bot status,
     no waiting reminder, no ``chat`` default); None when it did not answer (raised, hung, or not a list). A row that is
@@ -154,9 +163,9 @@ class Plan:
     fed to the streak by ``attempt``)."""
 
     def __init__(self, kind: str, argv: Optional[List[str]] = None, cwd: str = "", reason: str = "", hint: str = "",
-                 live: bool = False, module: Optional[ModuleType] = None):
-        self.kind, self.argv, self.cwd, self.reason, self.hint, self.live, self.module = \
-            kind, argv or [], cwd, reason, hint, live, module
+                 live: bool = False, module: Optional[ModuleType] = None, detached: bool = False):
+        self.kind, self.argv, self.cwd, self.reason, self.hint, self.live, self.module, self.detached = \
+            kind, argv or [], cwd, reason, hint, live, module, detached
 
     def __repr__(self) -> str:
         return f"Plan({self.kind}, argv={self.argv}, cwd={self.cwd!r}, reason={self.reason!r})"
@@ -185,7 +194,8 @@ def attempt(box: "inbox.Inbox", entry: dict, unread: int, flags: Optional[Dict[s
         argv = [str(x) for x in argv]
         if not argv:
             raise AdapterError("the adapter returned an empty command")
-        return Plan("launch", argv=argv, cwd=str(cwd), module=mod, live=has_live(mod))
+        return Plan("launch", argv=argv, cwd=str(cwd), module=mod, live=has_live(mod),
+                    detached=getattr(mod, "WAKE_DETACHED", False) is True)
     except (Exception, SystemExit) as e:
         reason = _one_line(e) if isinstance(e, AdapterError) else f"adapter {aname!r} raised {type(e).__name__}: {_one_line(e)}"
         dispatch.log(f"wake {name} — adapter wake failed ({reason}), the role is not woken")
@@ -194,11 +204,12 @@ def attempt(box: "inbox.Inbox", entry: dict, unread: int, flags: Optional[Dict[s
 
 
 def feed_streak(box: "inbox.Inbox", mod: Optional[ModuleType], read: bool, unread: int = 0) -> bool:
-    """The cursor verdict of a launched wake. Only a fire-and-forget adapter (no ``live``) is fed: its cursor that did
-    not move is an ``adapter`` failure of the role toward the streak, a read one ends the streak. A liveness harness's
-    NOT-read resume never counts (only a failed launch does). Returns True when a failure was counted."""
+    """The cursor verdict of a launched wake. Only a fire-and-forget adapter (no ``live``, or ``WAKE_DETACHED``) is
+    fed: its cursor that did not move is an ``adapter`` failure of the role toward the streak, a read one ends the
+    streak. A liveness harness's NOT-read resume never counts (only a failed launch does). Returns True when a failure
+    was counted."""
     from .. import dispatch
-    if mod is None or has_live(mod):
+    if mod is None or not fire_and_forget(mod):
         return False
     if read:
         dispatch.wake_ok(box.name, KIND)

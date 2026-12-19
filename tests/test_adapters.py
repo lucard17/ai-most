@@ -7,6 +7,7 @@ import helpers  # noqa: F401
 
 import json
 import os
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -319,11 +320,21 @@ class Mcode(AdapterTest):
         self.hooked("mc", "mvs_aaa")
         p = self.plan("mc", **self.entry(model="minimax/M3"))
         self.assertEqual(p.kind, "launch")
-        self.assertEqual(p.argv[:2], [self.exe, "exec"])
-        self.assertEqual(p.argv[2:8], ["--cwd", str(self.work), "--no-ptc", "--model", "minimax/M3", "--session"])
-        self.assertEqual(p.argv[8], "mvs_aaa")
-        self.assertIn("3 new", p.argv[9])
+        self.assertTrue(mcode_adapter.WAKE_DETACHED)
+        self.assertTrue(p.detached, "the launch is detached: the dispatcher does not wait for the ACP worker")
+        self.assertEqual(p.argv[:8], [sys.executable, "-m", "aimost", "mcode-acp", "run", "mc", "--unread", "3"])
+        self.assertEqual(p.argv[8:], ["--model", "minimax/M3"])
+        self.assertNotIn("exec", p.argv)
         self.assertEqual(p.cwd, str(self.work))
+
+    def test_a_worker_holding_the_lock_is_busy(self):
+        from aimost import mcode_acp
+        self.assertFalse(mcode_acp.running("mc"))
+        with mcode_acp._hold("mc") as held:
+            self.assertTrue(held)
+            self.assertTrue(mcode_acp.running("mc"))
+            self.assertEqual(mcode_adapter.live("mc"), "busy")
+        self.assertFalse(mcode_acp.running("mc"))
 
     def test_wake_without_session(self):
         p = self.plan("quiet", **self.entry())
