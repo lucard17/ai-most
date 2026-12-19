@@ -74,7 +74,9 @@ class Refusals(WakeCliTest):
         self.refused("add", "w", "--cmd", "true", "--relaunch", "on")
 
     def test_relaunch_on_codex(self):
-        self.refused("add", "w", "--adapter", "codex", "--relaunch", "on")
+        r = self.wake("add", "w", "--adapter", "codex", "--relaunch", "on")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(wr.load(self.path).entries["w"]["relaunch"], "on")
 
     def test_relaunch_on_an_adapter_without_live(self):
         d = self.tmp / "adapters"

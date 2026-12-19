@@ -725,7 +725,8 @@ class Policy(DispatchTest):
         self.codex_bin()
         if session:
             codex_adapter.note_session(role, session)
-        return f'name = "{role}"\nadapter = "codex"\nargs = ["-C", {json.dumps(str(self.work))}]\n{extra}'
+        relaunch = "" if "relaunch" in extra else 'relaunch = "on"\n'
+        return f'name = "{role}"\nadapter = "codex"\n{relaunch}args = ["-C", {json.dumps(str(self.work))}]\n{extra}'
 
     def codex_calls(self):
         for _ in range(100):   # a detached launch is not awaited
@@ -934,16 +935,30 @@ class Policy(DispatchTest):
 
     # ── fire-and-forget
     def test_a_fire_and_forget_role_fires_once_per_batch_not_by_the_floor(self):
-        self.registry(self.codex_entry("steward"))
+        d = self.tmp / "ffad"
+        d.mkdir()
+        calls = self.tmp / "ff-calls"
+        (d / "ff.py").write_text("def wake(name, **kw):\n    with open(%r, 'a') as f:\n        f.write('woke\\n')\n"
+                                 "    return ['true'], '/'\n" % str(calls))
+        os.environ["AIMOST_ADAPTERS_DIR"] = str(d)
+        self.addCleanup(os.environ.pop, "AIMOST_ADAPTERS_DIR", None)
+        self.registry('name = "steward"\nadapter = "ff"')
         self.once()
-        self.assertEqual(self.codex_calls().count("resume sess-1"), 1)
-        self.assertIn("steward exec -C", self.codex_calls())     # the role is handed to the resumed session's hook
+        for _ in range(20):
+            if calls.exists():
+                break
+            time.sleep(0.05)
+        self.assertEqual(calls.read_text().count("woke"), 1)
         for _ in range(3):
             self.once(AIMOST_RESUME_RETRY_S="0")
-        self.assertEqual(self.codex_calls().count("resume sess-1"), 1, "no re-fire by the 15-minute floor")
+        self.assertEqual(calls.read_text().count("woke"), 1, "no re-fire by the 15-minute floor")
         self.box.put("again")
         self.once()
-        self.assertEqual(self.codex_calls().count("resume sess-1"), 2)
+        for _ in range(20):
+            if calls.read_text().count("woke") > 1:
+                break
+            time.sleep(0.05)
+        self.assertEqual(calls.read_text().count("woke"), 2)
 
     def test_the_resume_floor_stays_for_a_harness_that_reports_its_end(self):
         self.registry('name = "steward"\nrelaunch = "on"')
@@ -1388,6 +1403,45 @@ class CodexWake(DispatchTest):
         self.codex_calls()
         self.once(AIMOST_WAKE_VERIFY_S="0")
         self.assertEqual(self.streaks()["steward" + SEP + "adapter"]["streak"], 1)
+
+    def codex_live(self, sid="sess-1", state="idle"):
+        """A held writer lock and a rollout tail for the role's session in the fake CODEX_HOME."""
+        from aimost import oslock
+        home = self.tmp / "codex-home"
+        (home / "thread-writer-locks").mkdir(parents=True, exist_ok=True)
+        day = home / "sessions" / "2026" / "12" / "20"
+        day.mkdir(parents=True, exist_ok=True)
+        os.environ["CODEX_HOME"] = str(home)
+        self.addCleanup(os.environ.pop, "CODEX_HOME", None)
+        f = open(home / "thread-writer-locks" / f"{sid}.lock", "a+")
+        oslock.flock(f, oslock.LOCK_EX | oslock.LOCK_NB)
+        self.addCleanup(f.close)
+        events = ["task_started", "task_complete"] if state == "idle" else ["task_started"]
+        (day / f"rollout-2026-12-20T00-00-00-{sid}.jsonl").write_text(
+            "\n".join(json.dumps({"type": "event_msg", "payload": {"type": e}}) for e in events) + "\n")
+
+    def test_a_live_idle_codex_session_is_nudged_through_its_queue(self):
+        self.registry(self.codex_entry("steward"))
+        self.codex_live("sess-1", "idle")
+        self.once()
+        calls = self.codex_calls()
+        self.assertIn("queue --thread sess-1 --message", calls)
+        self.assertIn("aimost inbox unread steward --ack", calls)
+        self.assertNotIn("resume sess-1", calls)
+        self.assertIn("wake steward (1) — message", self.dlog())
+        self.box.unread(ack=True)
+        self.once()
+        self.assertIn("wake steward — read within", self.dlog())
+        self.assertIn("(message)", self.dlog())
+
+    def test_a_live_busy_codex_session_is_left_to_its_hooks(self):
+        self.registry(self.codex_entry("steward"))
+        self.codex_live("sess-1", "busy")
+        self.once()
+        self.assertFalse((self.tmp / "codex-calls").exists(), "a busy session gets neither a nudge nor a resume")
+        log = paths.inbox_dir() / "dispatch.log"
+        self.assertNotIn("did not answer", log.read_text() if log.exists() else "",
+                         "the session was seen busy, not unreadable")
 
 
 class NudgeContract(DispatchTest):
