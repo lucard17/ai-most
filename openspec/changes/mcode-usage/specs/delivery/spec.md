@@ -37,7 +37,7 @@ Test: `tests/test_mcode_usage.py` (Record.test_no_role_records_nothing) — NEW
 #### Scenario: an empty inbox still records
 - **WHEN** the inbox of an `mcode` role is empty and its Stop hook runs
 - **THEN** the turn's usage is recorded all the same
-Test: `tests/test_hooks.py` (Mcode.test_stop_records_usage_with_an_empty_inbox) — NEW
+Test: `tests/test_hooks.py` (McodeUsageHook.test_stop_records_usage_with_an_empty_inbox) — NEW
 
 ### Requirement: `aimost mcode-usage` reports the spend and reads the plan's remainder
 `aimost mcode-usage report [--role R] [--days N] [--json]` SHALL sum the lines of the usage file per role and model: the number of turns (distinct `turn` ids), `fresh`, `cached` and `out` tokens.

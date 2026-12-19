@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -49,10 +51,15 @@ def session_messages(session_id: str) -> Optional[Path]:
     try:
         tag = base64.urlsafe_b64encode(session_id.encode("utf-8")).decode("ascii").rstrip("=")
         root = mcode_setup.mcode_home() / "v2" / "sessions"
-        hits = sorted(root.glob(f"*/*/*/*-session_{tag}/messages.jsonl"))
+        hits = list(root.glob(f"*/*/*/*-session_{tag}/messages.jsonl"))
+        if not hits:
+            return None
+        try:
+            return max(hits, key=lambda p: p.stat().st_mtime)   # the newest one, should a session id ever repeat
+        except OSError:
+            return hits[0]
     except (OSError, ValueError):
         return None
-    return hits[0] if hits else None
 
 
 def _int(v: object) -> int:
@@ -93,7 +100,7 @@ def _read_json(path: Path, default):
 def _journal_ids(path: Path) -> set:
     ids = set()
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             for raw in f:
                 try:
                     r = json.loads(raw)
@@ -108,7 +115,8 @@ def _journal_ids(path: Path) -> set:
 
 def _write_offsets(path: Path, offsets: Dict[str, dict]) -> None:
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(offsets, sort_keys=True), encoding="utf-8")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(offsets, sort_keys=True))
     paths.replace(tmp, path)
 
 
@@ -133,7 +141,7 @@ def record(role: str, session_id: str, now: Optional[float] = None) -> int:
                     size = src.stat().st_size
                 except OSError:
                     return 0
-                if size < offset:
+                if size < offset or (offset and ent.get("path") != str(src)):
                     offset = 0
                 with open(src, "rb") as f:
                     f.seek(offset)
@@ -142,7 +150,7 @@ def record(role: str, session_id: str, now: Optional[float] = None) -> int:
                 if end < 0:
                     return 0
                 chunk, new_offset = data[:end + 1], offset + end + 1
-                known = _journal_ids(journal_path())
+                known = _journal_ids(journal_path()) if offset == 0 else set()   # only a reread can bring old messages
                 rows: List[dict] = []
                 for raw in chunk.splitlines():
                     try:
@@ -155,7 +163,7 @@ def record(role: str, session_id: str, now: Optional[float] = None) -> int:
                     known.add(row["message"])
                     rows.append(row)
                 if rows:
-                    with open(journal_path(), "a", encoding="utf-8") as jf:
+                    with open(journal_path(), "a", encoding="utf-8", newline="\n") as jf:
                         for r in rows:
                             jf.write(json.dumps(r, ensure_ascii=False) + "\n")
                 offs[session_id] = {"path": str(src), "offset": new_offset}
@@ -176,7 +184,7 @@ def rows(role: str = "", days: Optional[int] = None, now: Optional[float] = None
     cutoff = (time.time() if now is None else now) - days * 86400 if days else None
     out: List[dict] = []
     try:
-        with open(journal_path(), encoding="utf-8") as f:
+        with open(journal_path(), encoding="utf-8", errors="replace") as f:
             for raw in f:
                 try:
                     r = json.loads(raw)
@@ -256,21 +264,29 @@ def fetch_quota(timeout: float = 20) -> List[dict]:
     try:
         data = _fetch(quota_url(), key, timeout)
     except Exception as e:   # HTTP, URL, socket, JSON: one line, without the key
-        why = " ".join(f"{type(e).__name__}: {e}".split())[:200]
-        raise QuotaError("the quota request failed: " + why.replace(key, "***"))
+        why = " ".join(f"{type(e).__name__}: {e}".split())
+        for secret in {key, urllib.parse.quote(key, safe=""), urllib.parse.quote_plus(key)}:
+            why = why.replace(secret, "***")
+        raise QuotaError("the quota request failed: " + why[:200])
     models = data.get("model_remains") if isinstance(data, dict) else None
     if not isinstance(models, list) or not models:
         raise QuotaError("the quota answer holds no model_remains")
-    return [m for m in models if isinstance(m, dict)]
+    return models
 
 
 def _num(v: object, default: float = 0.0) -> float:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
+    try:
+        x = float(v) if not isinstance(v, bool) else default
+    except (TypeError, ValueError):
+        return default
+    return x if math.isfinite(x) else default
 
 
 def quota_lines(models: List[dict]) -> List[str]:
     out = []
     for m in models:
+        if not isinstance(m, dict):
+            continue
         name = m.get("model_name") or "?"
         i = m.get("current_interval_remaining_percent")
         w = m.get("current_weekly_remaining_percent")

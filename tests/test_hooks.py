@@ -2302,6 +2302,20 @@ class McodeUsageHook(HookTest):
         from aimost import mcode_usage
         self.assertFalse(mcode_usage.journal_path().exists())
 
+    def test_a_broken_recorder_does_not_fail_the_hook(self):
+        proj = self.tmp / "mcode-dir"
+        proj.mkdir()
+        wl = self.tmp / "wake.list"
+        wl.write_text('version = 1\n\n[[entry]]\nname = "ops"\nadapter = "mcode"\n'
+                      f'args = {json.dumps(["--cwd", str(proj)])}\n', encoding="utf-8")
+        os.environ["AIMOST_WAKE_LIST"] = str(wl)
+        self.addCleanup(os.environ.pop, "AIMOST_WAKE_LIST", None)
+        inp = {"session_id": "mvs_abcdef", "turn_id": "turn_1", "cwd": str(proj), "hook_event_name": "Stop"}
+        from aimost import mcode_usage
+        with mock.patch.object(mcode_usage, "record", side_effect=RuntimeError("boom")):
+            r = hooks.run("inbox", json.dumps(inp), harness="mcode")
+        self.assertEqual((r.code, r.stdout, r.stderr), (0, "", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -108,6 +108,34 @@ class Record(UsageTest):
         self.assertEqual(mcode_usage.record("ops", "mvs_no_such"), 0)
         self.assertEqual(self.journal(), [])
 
+    def test_a_broken_line_does_not_stop_the_record(self):
+        f = self.file()
+        f.write_bytes(self.message("msg-1").encode("utf-8") + b"\xff\xfe not json\n" + self.message("msg-2").encode("utf-8"))
+        self.assertEqual(mcode_usage.record("ops", SID), 2)
+        self.assertEqual([r["message"] for r in self.journal()], ["msg-1", "msg-2"])
+
+    def test_a_moved_messages_file_is_read_from_the_start(self):
+        f = self.write([self.message("msg-1")])
+        self.assertEqual(mcode_usage.record("ops", SID), 1)
+        other = f.parent.parent / ("17-00-00-000-session_" + f.parent.name.split("-session_", 1)[1])
+        f.parent.rename(other)
+        with open(other / "messages.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(self.message("msg-2"))
+        self.assertEqual(mcode_usage.record("ops", SID), 1, "another path resets the offset; the known message is not repeated")
+        self.assertEqual([r["message"] for r in self.journal()], ["msg-1", "msg-2"])
+
+    def test_two_stops_at_once_count_each_message_once(self):
+        import threading
+        self.write([self.message("msg-1"), self.message("msg-2")])
+        got = []
+        threads = [threading.Thread(target=lambda: got.append(mcode_usage.record("ops", SID))) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sum(got), 2)
+        self.assertEqual(sorted(r["message"] for r in self.journal()), ["msg-1", "msg-2"])
+
 
 class Report(UsageTest):
     def test_sums_by_role_and_model(self):
@@ -150,6 +178,12 @@ class Report(UsageTest):
         with redirect_stderr(err):
             self.assertEqual(cli_mcode_usage.main(["report", "--days", "0"]), 2)
         self.assertIn("--days", err.getvalue())
+
+    def test_a_broken_byte_line_is_skipped(self):
+        p = mcode_usage.journal_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes((json.dumps(self.row("ops", fresh=11, mid="m1")) + "\n").encode("utf-8") + b"\xff\xfe broken\n")
+        self.assertEqual([r["message"] for r in mcode_usage.rows()], ["m1"])
 
     def test_no_file_is_an_empty_report(self):
         self.assertEqual(mcode_usage.rows(), [])
@@ -212,6 +246,22 @@ class Quota(UsageTest):
             self.assertEqual(cli_mcode_usage.main(["quota"]), 1)
         self.assertNotIn("sk-cp-SECRET", err.getvalue())
         self.assertIn("***", err.getvalue())
+
+    def test_a_long_error_with_the_key_never_leaks_it(self):
+        self.key()
+        for msg in ("x" * 300 + " sk-cp-SECRET", "y" * 195 + "sk-cp-SECRET" + "z" * 50):
+            with mock.patch.object(mcode_usage, "_fetch", side_effect=RuntimeError(msg)):
+                with self.assertRaises(mcode_usage.QuotaError) as cm:
+                    mcode_usage.fetch_quota()
+            self.assertNotIn("sk-cp-SECRET", str(cm.exception))
+            self.assertNotIn("sk-cp", str(cm.exception))
+
+    def test_a_mad_number_does_not_break_the_line(self):
+        lines = mcode_usage.quota_lines([{"model_name": "general", "current_interval_remaining_percent": 1,
+                                          "remains_time": float("nan"), "current_weekly_remaining_percent": 2,
+                                          "weekly_remains_time": float("inf")}, "junk"])
+        self.assertEqual(len(lines), 1)
+        self.assertIn("general", lines[0])
 
     def test_no_key_says_so(self):
         self.key("OTHER=1\n")

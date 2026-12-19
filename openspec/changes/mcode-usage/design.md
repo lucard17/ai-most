@@ -31,7 +31,7 @@ The usage file is append-only; a truncated last line is skipped by the report.
 
 `at` is the message's own timestamp in seconds where it is a number, else the hook's time.
 The names `fresh`, `cached`, `out` are those of the prototype's file, so that a report reads the old prototype lines the same way; lines without a role or with non-numeric counts are skipped.
-A turn can hold several assistant messages (tool loops); the report counts a turn once by its `turn` id and sums the four token fields.
+A turn can hold several assistant messages (tool loops); the report counts a turn once by its `turn` id and sums the three token fields `fresh`, `cached` and `out`; `cache_write` stays in the line.
 
 ### D5. The two commands
 
