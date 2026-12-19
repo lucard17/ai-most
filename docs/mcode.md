@@ -55,11 +55,10 @@ The one thing its input carries is the session's `cwd`, so a role's directory is
 Register the role before its session starts:
 
 ```sh
-aimost wake add <role> --adapter mcode --relaunch on --args --cwd --args <dir> --args --no-ptc \
-  --args --permission --args full
+aimost wake add <role> --adapter mcode --relaunch on --args --cwd --args <dir> --args --no-ptc
 ```
 
-- `--relaunch on` lets the dispatcher resume a closed session of the role with `mcode exec` (§5).
+- `--relaunch on` lets the dispatcher resume a closed session of the role with the ACP worker (§5).
   An `mcode` entry without it has `relaunch = "warn"`: a closed role is not woken and the dispatcher sends its "nobody to wake" message instead.
 - `--cwd <dir>` is the directory the session runs in.
   The *adapter* takes the role of a hook from the `--cwd` of the entry of this *adapter* whose directory is the hook's own or the nearest one above it (a role at the home directory or at `/` owns only that directory); of two entries on one directory the first keeps it.
@@ -79,15 +78,21 @@ An `AIMOST_ROLE` or a title of a Claude Code transcript wins over the directory.
 
 | Mode | What `mcode` does | What is left to the guards |
 | ---- | ----------------- | -------------------------- |
-| `smart` | Asks for each command it does not know. An unattended wake stops at its approval prompt. | The guards still refuse in the turns they are written for. |
+| `smart` | Asks for each command it does not know. | The guards still refuse in the turns they are written for. |
 | `full` | Asks nothing. | The guards are the only gate, as with Claude Code's bypass mode; an `aimost confirm` *[card](glossary.md#card)* still holds a dangerous command in a turn the *owner*'s chat message started. |
 
-The *bridge* neither raises nor lowers the mode: the entry carries the one the *[owner](glossary.md#owner)* chose.
+A live terminal window runs on the permission mode of your own `mcode` configuration (`~/.minimax/config.yaml`); the entry's `--permission` is not passed to `mcode acp`.
+A woken turn of a closed role — the ACP worker (§5) — sets its own `permissionMode` to `default` (Ask) on its `mcode acp` process through `session/set_config_option`, leaving the user's configuration untouched.
+`AIMOST_MCODE_ACP_PERMISSION` names another value for the woken run; its permission requests are asked as chat *[cards](glossary.md#card)* (§8).
+The *bridge* itself neither raises nor lowers the mode of a live window: the terminal runs on the mode the *[owner](glossary.md#owner)* configured there.
 
 ## 5. Starting the session
 
 The *bridge* never creates a session from nothing.
-Start `mcode` once in the entry's directory (the terminal program, or `mcode exec "hello"`): its first hook names the session to the *bridge*, and the *adapter* wakes exactly that session later with `mcode exec --session <id> <prompt>`, where the entry's `relaunch` is `on` (§3).
+Start `mcode` once in the entry's directory (the terminal program, or `mcode exec "hello"`): its first hook names the session to the *bridge*, and the *adapter* wakes exactly that session later with a detached worker, `aimost mcode-acp run <role> --unread <n>`, where the entry's `relaunch` is `on` (§3).
+The worker starts `mcode acp` in the role's directory, passing the entry's `--no-ptc` and append-system-prompt arguments, and sends `initialize`, `session/load` with that session (never `session/new`), `session/set_config_option` for `permissionMode` (§4) and for `model` when the entry names one, then `session/prompt` with the wake text.
+A failed `session/load` or a refused config option ends the worker with a non-zero exit code and a line in `<state>/adapters/mcode-acp/<role>.log`; the wake is judged by the inbox cursor (`AIMOST_WAKE_VERIFY_S`), and an unread batch is launched again no more often than `AIMOST_RESUME_RETRY_S` (900 s).
+While the worker runs it holds the role's lock, `<state>/adapters/mcode-acp/<role>.lock`: the *adapter*'s `live` answers `busy` meanwhile, and a second worker of the same role starts no `mcode` process.
 The first session to name a role keeps it; the id is kept in `<state>/adapters/mcode-sessions.json`.
 Without a session or without a `--cwd` the dispatcher's "nobody to wake" message names what is missing.
 
@@ -95,7 +100,7 @@ Without a session or without a `--cwd` the dispatcher's "nobody to wake" message
 
 Where a window of tmux carries the role's name, in the tmux session named by `AIMOST_MCODE_TMUX_SESSION` (by default `agents`), the *adapter* reads its screen.
 A footer that offers to stop a running turn means busy; a free input line means idle.
-An idle window gets the wake text typed into it, and the harness runs it as a turn whose own hooks hand the inbox; with no window the wake goes through `exec`, where the entry's `relaunch` is `on` (§3).
+An idle window gets the wake text typed into it, and the harness runs it as a turn whose own hooks hand the inbox; with no window the wake goes through the ACP worker (§5), where the entry's `relaunch` is `on` (§3).
 This is the only place where the *bridge* types into a pane for a role.
 
 ## 7. Usage and the plan's remainder
@@ -114,6 +119,19 @@ aimost mcode-usage quota [--json]
 The key is `MINIMAX_SUB_KEY` in `~/.config/minimax/key.env` (`AIMOST_MINIMAX_KEY_FILE` names another file); it goes as `Authorization: Bearer` and never appears in the output.
 The endpoint is `https://api.minimax.io/v1/token_plan/remains` (`AIMOST_MINIMAX_QUOTA_URL` overrides it); on this plan its `*_total_count` fields are zero and only the percents are meaningful.
 
-## 8. What is not here
+## 8. Permission requests of a woken turn
 
-Chat buttons for the harness's own approval *cards* (over its protocol server, `mcode acp`) are not part of the *bridge*.
+A woken turn runs in Ask (§4): when `mcode acp` sends `session/request_permission`, the worker asks it as a question *card* of the role's bot (`post.Poster.ask`).
+The *card*'s buttons are the request's options in their order, labelled by the option's `name` (made unique and clipped to 40 characters), with the meaning of the option's kind next to each; the first `allow_once` option is recommended.
+A pressed button answers `mcode` with the option's `optionId` (`selected`); the *card*'s title names the role, the tool's title and the command or path, and its text shows the tool's name and kind with the input clipped (a write's `content` to 600 characters).
+
+- The addressees are the *owner* and the role's *[confirmers](glossary.md#confirmer)* (`OWNER` and `CO_OWNERS` of the connection, and its `CONFIRMERS`).
+- The *card* goes into the thread of the role's last unread chat event that names a connection, else the thread of the *owner*'s latest chat word (`<marks>/<role>.owner-at`), else the *owner*'s direct message.
+- `mcode`'s own question — a request whose `kind` is `other`, or whose option ids begin with `questionnaire:` — is asked as that question: the question is the title, its options the buttons, no option is recommended.
+- The *owner*'s decline, a free-text answer, an answer that matches no button, and no press within `AIMOST_MCODE_ACP_PERM_TIMEOUT_S` (900 s) answer `cancelled`; on the timeout the worker closes the *card* (`Poster.cancel`), and the *card*'s own deadline (`ttl`, the timeout in hours) closes it if the worker is gone.
+- The worker consumes the answer event in the role's inbox only when it is the inbox's single visible unread event (`Inbox.ack_one`); with any other event unread the answer stays for the session's own read.
+- A *card* that cannot be posted (no bot, the *[edge](glossary.md#edge)* not answering) answers `cancelled` with one line in the worker's log, and the turn goes on.
+- A request that carries fewer than two options, or an option with an empty `optionId`, is answered `cancelled` with one line in the worker's log; no *card* is asked.
+
+The worker's log is `<state>/adapters/mcode-acp/<role>.log`; its marker `<state>/adapters/mcode-acp/<role>.json` (`{"pid", "at"}`) exists while it runs.
+`AIMOST_MCODE_ACP_PERMISSION` (§4), `AIMOST_MCODE_ACP_PERM_TIMEOUT_S` and `AIMOST_MCODE_ACP_POLL_S` (1 s, how often the worker looks for the answer) are the settings.

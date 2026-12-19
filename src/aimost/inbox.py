@@ -292,6 +292,33 @@ class Inbox:
                     pass
         return events
 
+    def ack_one(self, line: int, reader: str = "service") -> bool:
+        """Acknowledge one event by its 1-based line, only when it is the single visible unread event: the cursor is
+        linear, so beside any other unread event nothing is passed and False is returned; no other event is consumed.
+        For the worker of an mcode turn, which takes its answer event alone and leaves it for the session's own read
+        when anything else is unread. ``reader`` — for the decision log, as in ``unread``."""
+        with self._locked():
+            events = self._visible()
+            if len(events) != 1 or events[0][0] != line:
+                return False
+            c, n = self.cursor(), len(self._lines())
+            deferred = self._held_lines()
+            done = {line}
+            rest = self._events(c, n)
+            new_c = max(c, line)
+            passed = {i for i, e in rest if e.get("held") and c < i <= new_c} - done
+            self._set_held_lines(sorted((set(deferred) - done) | passed))
+            self._set_cursor(new_c)
+        self._trace_read(events, reader)
+        acked = [e for _, e in events]
+        write_turn_marks(self.name, acked)
+        for fn in list(ACK_LISTENERS):
+            try:
+                fn(self.name, acked)
+            except Exception:  # a listener (receipt, activity) must never break delivery
+                pass
+        return True
+
     def trace_released(self, lo: int, hi: int, src: str) -> None:
         """The one writer of ``released`` (the dispatcher's wake and a reader both come here): a range already told — a
         file of the inbox remembers it across processes — is not told twice. Never raises."""

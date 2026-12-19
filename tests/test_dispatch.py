@@ -1273,6 +1273,71 @@ class Policy(DispatchTest):
         self.assertIn("aimost wake add steward --relaunch on", self.posted())
 
 
+class DetachedWake(DispatchTest):
+    """A liveness adapter that declares ``WAKE_DETACHED`` (spec: delivery — "A closed mcode role is woken over the
+    agent-client protocol", scenario "the dispatcher does not wait for the worker")."""
+
+    SLEEP = 1.0
+    streaks = Policy.streaks
+
+    def setUp(self):
+        super().setUp()
+        self.dir = self.tmp / "adapters"
+        self.dir.mkdir()
+        os.environ["AIMOST_ADAPTERS_DIR"] = str(self.dir)
+        self.out = self.tmp / "det.out"
+        code = 'import sys, time; time.sleep(%r); open(sys.argv[1], "a").write("ok\\n")' % self.SLEEP
+        (self.dir / "det.py").write_text(
+            "NAME = 'det'\n"
+            "WAKE_DETACHED = True\n"
+            "def live(name):\n"
+            "    return 'none'\n"
+            "def wake(name, *, model, args, flags, unread):\n"
+            "    return [%r, '-c', %r, %r], '/'\n"
+            % (sys.executable, code, str(self.out)))
+        self.wake_list("version = 1", "", "[[entry]]", 'name = "steward"', 'adapter = "det"', 'relaunch = "on"')
+
+    def outs(self) -> int:
+        try:
+            return len(self.out.read_text().splitlines())
+        except OSError:
+            return 0
+
+    def wait_outs(self, n: int, timeout: float = 10.0) -> int:
+        deadline = time.time() + timeout
+        while time.time() < deadline and self.outs() < n:
+            time.sleep(0.05)
+        return self.outs()
+
+    def woke(self) -> list:
+        return (paths.inbox_dir() / "steward.woke").read_text().split()
+
+    def verify_mode(self) -> str:
+        v = (paths.inbox_dir() / "steward.verify").read_text().split()
+        return v[2] if len(v) > 2 else ""
+
+    def test_the_launch_is_detached_and_the_cursor_decides(self):
+        t = time.time()
+        self.once()
+        self.assertLess(time.time() - t, self.SLEEP * 0.8, "the pass returns before the worker ends")
+        self.assertEqual(self.outs(), 0, "the command still runs when the pass has returned")
+        self.assertEqual(self.woke()[2], "resume", "a detached launch of a liveness adapter keeps the resume floor")
+        self.assertEqual(self.verify_mode(), "adapter:det")
+        self.assertIn("det launched detached", self.dlog())
+        self.assertEqual(self.wait_outs(1), 1, "the launch did run detached")
+        self.once(AIMOST_WAKE_VERIFY_S="0")   # the cursor has not moved: an adapter failure of the role
+        self.assertEqual(self.streaks()["steward" + SEP + "adapter"]["streak"], 1)
+        self.assertIn("NOT read within", self.dlog())
+
+    def test_an_unread_batch_is_resumed_only_after_the_floor(self):
+        self.once()
+        self.assertEqual(self.wait_outs(1), 1)
+        self.once()                              # the cursor stays unread: no re-fire before AIMOST_RESUME_RETRY_S
+        self.assertEqual(self.wait_outs(1, timeout=0.5), 1)
+        self.once(AIMOST_RESUME_RETRY_S="0")     # the floor passed: another launch
+        self.assertEqual(self.wait_outs(2), 2)
+
+
 class CodexWake(DispatchTest):
     """delivery: "Codex uses the same inboxes" — a resume refused because another process holds the session."""
 

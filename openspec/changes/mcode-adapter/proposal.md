@@ -20,7 +20,7 @@ Four facts of the harness decide the shape, all recorded live on `mcode` 0.8.8:
   It also copies the *bridge*'s skills (`inbox`, `remind`, `session-mode`) into `~/.minimax/skills/<name>/SKILL.md`; `--remove` takes out one that matches the shipped file, and `--check` reports a missing or changed one.
 - The role of a hook is found by the session's working directory: the `--cwd` of an `mcode` entry in the *[wake registry](../../../docs/glossary.md#wake-registry)*, then an optional hand-kept map; `AIMOST_ROLE` still wins where it arrives.
 - The guards recognise the shell tool through the *adapter*'s `WRITE_TOOLS` marker `shell`, not by the name `Bash`.
-- A role is woken by `mcode exec --session <id>`; where its terminal window is open, the *adapter* reports it live and hands the wake through that window as typed input.
+- A role is woken by the detached ACP worker `aimost mcode-acp run <role> --unread <n>` (the `mcode-acp` change); where its terminal window is open, the *adapter* reports it live and hands the wake through that window as typed input.
 - A role runs with programmatic tool calling off (`--no-ptc`), so the guards see every command as its own call.
 
 ## Impact
@@ -29,5 +29,3 @@ Four facts of the harness decide the shape, all recorded live on `mcode` 0.8.8:
 - Affected code: new `src/aimost/adapters/mcode.py` and `src/aimost/mcode_setup.py`; `src/aimost/hooks.py` (the family list, the shell test, the session note by harness); `src/aimost/cli_setup.py` (`--mcode`); `src/aimost/adapters/__init__.py` (the bundled list).
 - Affected tests: new `tests/test_mcode_setup.py` and `tests/test_adapters.py` cases for the `mcode` module; `tests/test_hooks.py` (the shell test, the role by directory).
 - Deployment: a machine with `mcode` runs `aimost setup --mcode` once; each `mcode` role needs a wake entry with `--cwd` and the flags of the design (D4).
-- Needs the *owner*'s answers to Q1 and Q2 before group 1 starts (`design.md`).
-- Out of scope: the token usage of a turn and the remainder of the subscription's plan, and the permission requests of the agent-client protocol shown as chat buttons; both stay outside the *bridge*.

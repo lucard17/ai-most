@@ -1,9 +1,11 @@
-"""The ``mcode`` adapter (MiniMax Code): ``mcode exec --session <id> <prompt>``, fire-and-forget, and a live window.
+"""The ``mcode`` adapter (MiniMax Code): a closed role is woken by the detached ACP worker ``aimost mcode-acp run``,
+and a live window by a nudge.
 
 Modelled on the ``codex`` adapter: mcode's hook input and output are the same shape (``turn_id``, ``session_id``,
 ``additionalContext``, ``decision: block``), so the codex flow of ``hooks`` serves it with ``--harness mcode``. A hook
 runs with a scrubbed environment, so the role comes from the session's directory (``role_of``). The session map is the
-adapter's own, written by the session's first hook (delivery spec: "``mcode`` is a bundled adapter in the Codex family")."""
+adapter's own, written by the session's first hook (delivery spec: "``mcode`` is a bundled adapter in the Codex family",
+"A closed ``mcode`` role is woken over the agent-client protocol")."""
 
 from __future__ import annotations
 
@@ -12,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
@@ -20,6 +23,7 @@ from .. import oslock, paths
 
 NAME = "mcode"
 MODEL_FLAG = "--model"
+WAKE_DETACHED = True   # the wake is the ACP worker (a turn can outlast a synchronous launch); `live` still answers
 LIFECYCLE = ("compact", "wake-up", "self-compact")
 
 LABEL_ORIGIN = {"owner": "owner", "chat": "owner_chat", "peer": "peer"}
@@ -59,7 +63,7 @@ def _registry_dirs() -> dict:
     entries with one directory the first in registry order keeps it."""
     out: dict = {}
     for role, args in registry_roles().items():
-        d = _pinned_dir(args)
+        d = pinned_dir(args)
         if d:
             out.setdefault(os.path.realpath(os.path.expanduser(d)), role)
     return out
@@ -188,7 +192,8 @@ def hint(name: str) -> str:
     return f"`mcode` once in the directory its entry names, and {add}" if not d else add
 
 
-def _pinned_dir(args: List[str]) -> Optional[str]:
+def pinned_dir(args: List[str]) -> Optional[str]:
+    """The directory of the entry's ``--cwd`` argument (``--cwd <dir>`` or ``--cwd=<dir>``); None without one."""
     for i, a in enumerate(args):
         if a == "--cwd" and i + 1 < len(args):
             return args[i + 1]
@@ -210,18 +215,18 @@ def record_usage(hook_input: dict) -> int:
 
 
 def wake(name: str, *, model: Optional[str], args: List[str], flags: dict, unread: int) -> Optional[Tuple[List[str], str]]:
+    """The detached ACP worker of the role (``mcode_acp``): it reads the entry's args itself and resumes the session
+    over ``mcode acp``; the dispatcher starts it detached (``WAKE_DETACHED``) and judges it by the inbox cursor."""
     sid = find(name)
-    d = _pinned_dir([str(x) for x in args])
+    d = pinned_dir([str(x) for x in args])
     if not sid or not d:
         return None
     binary = mcode_bin()
     if shutil.which(binary) is None:
         raise RuntimeError(f"the mcode binary {binary!r} is not on PATH")
-    from .. import dispatch
-    argv = [binary, "exec"] + [str(x) for x in args]
+    argv = [sys.executable, "-m", "aimost", "mcode-acp", "run", name, "--unread", str(unread)]
     if model:
         argv += [MODEL_FLAG, model]
-    argv += ["--session", sid, dispatch.wake_prompt(name, unread)]
     return argv, os.path.expanduser(d)
 
 
@@ -253,7 +258,11 @@ PROMPT_RE = re.compile(r"Ask Mcode to do anything|^\s*›", re.M)
 
 
 def live(name: str) -> Optional[str]:
-    """``none`` (no window), ``busy`` (a turn runs: its footer offers ``Esc stop``), ``idle`` (the input line is free)."""
+    """``none`` (no window), ``busy`` (an ACP worker holds the role's lock, or a window's turn runs: its footer offers
+    ``Esc stop``), ``idle`` (the input line is free)."""
+    from .. import mcode_acp   # late: mcode_acp imports this module
+    if mcode_acp.running(name):
+        return "busy"
     pane = _pane(name)
     if not pane:
         return "none"

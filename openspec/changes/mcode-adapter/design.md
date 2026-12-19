@@ -32,11 +32,11 @@ A harness whose *adapter* has no such mapping behaves as before.
 
 ### D4. How a role is woken and kept in view
 
-A wake is `mcode exec` with the entry's arguments, the model flag, the stored session id and the wake prompt; the id is noted by the first hook that names the role and is never overwritten.
+A wake is the detached ACP worker `aimost mcode-acp run <role> --unread <n>` in the role's directory, which reads the entry's arguments itself and resumes the stored session over `mcode acp` (the `mcode-acp` change); the id is noted by the first hook that names the role and is never overwritten.
 A role that has no noted id or no `--cwd` is not woken, and the dispatcher says which of the two is missing.
-Where a window of the terminal multiplexer carries the role's name, the *adapter* reports `busy` or `idle` from the footer of the screen and hands the wake as typed input; with no window the answer is `none` and the wake goes through `exec`.
+Where a window of the terminal multiplexer carries the role's name, the *adapter* reports `busy` or `idle` from the footer of the screen and hands the wake as typed input; with no window the answer is `none` and the wake goes through the ACP worker.
 The entry carries `--no-ptc`: with programmatic tool calling on, a turn's commands reach the guards as one `run_code` call, and the peer guard refuses that call whole.
-The entry also carries the permission mode the *[owner](../../../docs/glossary.md#owner)* chose for the role; the setup names it, and the *bridge* neither raises nor lowers it.
+A live window runs on the permission mode of the *[owner](../../../docs/glossary.md#owner)*'s `mcode` configuration; the ACP worker sets its own mode (the `mcode-acp` change).
 
 ### D5. The hooks file
 
@@ -55,6 +55,6 @@ The matcher of the confirmation and quote guards is `bash|run_code`, and the pee
 
 1. **Q1.** Does a role's directory identify it, or should `aimost wake add` write the map itself so the registry is the only place to edit?
    The design assumes the registry.
-2. **Q2.** Which permission mode should the setup recommend for a role: the harness's own `smart` (asks for each unlisted command, which stops an unattended wake) or `full` (the *bridge*'s guards are then the only gate)?
-   The prototype ran `full`.
+2. **Q2.** Which permission mode should the setup recommend for a role: the harness's own `smart` or `full`?
+   Superseded by the `mcode-acp` change: a live window runs on the *owner*'s `mcode` configuration, and the ACP worker sets its own `permissionMode` (`default`, Ask).
 3. **Q3.** Should `aimost setup --check` warn when an `mcode` entry lacks `--no-ptc`?
