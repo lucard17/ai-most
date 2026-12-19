@@ -1429,12 +1429,19 @@ class CodexWake(DispatchTest):
         self.assertIn("aimost inbox unread steward --ack", calls)
         self.assertNotIn("resume sess-1", calls)
         self.assertIn("wake steward (1) — message", self.dlog())
+        self.box.unread(ack=True)
+        self.once()
+        self.assertIn("wake steward — read within", self.dlog())
+        self.assertIn("(message)", self.dlog())
 
     def test_a_live_busy_codex_session_is_left_to_its_hooks(self):
         self.registry(self.codex_entry("steward"))
         self.codex_live("sess-1", "busy")
         self.once()
         self.assertFalse((self.tmp / "codex-calls").exists(), "a busy session gets neither a nudge nor a resume")
+        log = paths.inbox_dir() / "dispatch.log"
+        self.assertNotIn("did not answer", log.read_text() if log.exists() else "",
+                         "the session was seen busy, not unreadable")
 
 
 class NudgeContract(DispatchTest):

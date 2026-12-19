@@ -225,6 +225,7 @@ class CodexAdapter(FakeCodex):
         self.assertEqual(p.kind, "nobody")
         self.assertEqual(p.argv, [])
         self.assertIn("aimost wake add cx", p.hint)
+        self.assertIn("--relaunch on", p.hint)
         self.assertFalse((self.tmp / "codex-calls").exists())
         self.assertNotIn("cx" + SEP + "adapter", self.streaks())      # nobody to wake is not a failure
         self.assertNotIn("--last", " ".join(self.plan("cx", **self.entry()).argv))
@@ -317,8 +318,35 @@ class CodexAdapter(FakeCodex):
         home = self.codex_home()
         self.rollout(home, ["task_started", "task_complete"])
         self.assertEqual(codex_adapter.live("cx"), "none", "a rollout alone is not a live session")
-        (home / "thread-writer-locks" / "sess-1.lock").write_text("")   # a stale lock file is free
+        lock = home / "thread-writer-locks" / "sess-1.lock"
+        self.assertFalse(lock.exists(), "the probe never creates the lock file")
+        lock.write_text("")   # a stale lock file is free
         self.assertEqual(codex_adapter.live("cx"), "none")
+
+    def test_live_reads_a_held_lock_file_without_write_permission(self):
+        self.hooked("cx", "sess-1")
+        home = self.codex_home()
+        self.rollout(home, ["task_started", "task_complete"])
+        self.hold_writer(home)
+        lock = home / "thread-writer-locks" / "sess-1.lock"
+        lock.chmod(0o444)
+
+        def restore():
+            try:
+                lock.chmod(0o644)
+            except OSError:
+                pass
+        self.addCleanup(restore)
+        self.assertEqual(codex_adapter.live("cx"), "idle")
+
+    def test_a_vanished_rollout_is_no_answer_not_an_error(self):
+        self.hooked("cx", "sess-1")
+        home = self.codex_home()
+        self.hold_writer(home)
+        day = home / "sessions" / "2026" / "12" / "20"
+        day.mkdir(parents=True)
+        (day / "rollout-2026-12-20T00-00-00-sess-1.jsonl").symlink_to(home / "gone.jsonl")
+        self.assertIsNone(codex_adapter.live("cx"))
 
     def test_live_idle_and_busy_from_the_lock_and_the_rollout_tail(self):
         self.hooked("cx", "sess-1")
@@ -348,12 +376,19 @@ class CodexAdapter(FakeCodex):
             return mock.Mock(returncode=0, stdout="Queued message q for thread sess-1.", stderr="")
 
         with mock.patch.object(codex_adapter.subprocess, "run", side_effect=fake_run):
-            got = codex_adapter.nudge("cx", "aimost dispatch → cx: 2 new in inbox — /inbox")
+            got = codex_adapter.nudge("cx", td.dispatch.nudge_text("cx", 2))
         self.assertEqual(got, "ok")
         self.assertEqual(seen[0][:5], [self.exe, "queue", "--thread", "sess-1", "--message"])
         self.assertIn("2 new in the inbox", seen[0][5])
         self.assertIn("aimost inbox unread cx --ack", seen[0][5])
         self.assertNotIn("/inbox", seen[0][5].split("—")[-1])
+
+    def test_a_fallback_ask_runs_nothing(self):
+        self.hooked("cx", "sess-1")
+        with mock.patch.object(codex_adapter.subprocess, "run") as run:
+            got = codex_adapter.nudge("cx", td.dispatch.nudge_text("cx", 1), fallback=True)
+        self.assertEqual(got[0], "fault")
+        run.assert_not_called()
 
     def test_nudge_without_a_session_is_target_and_other_failures_are_fault(self):
         self.assertEqual(codex_adapter.nudge("cx", "x")[0], "target")

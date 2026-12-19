@@ -177,19 +177,25 @@ def codex_home() -> Path:
     return Path(os.environ.get("CODEX_HOME") or Path(os.path.expanduser("~")) / ".codex")
 
 
-def _writer_held(sid: str) -> bool:
+def _writer_held(sid: str) -> Optional[bool]:
     """True while Codex's thread writer lock of the session is held by another process (an open terminal or desktop
-    app, its app-server daemon, or a running ``codex exec resume``). The lock file is never created here."""
+    app, its app-server daemon, or a running ``codex exec resume``); False when the lock file is absent or free; None
+    when the probe cannot tell (the file cannot be read, or the flock fails for another reason). The file is opened
+    read-only (on Windows the byte lock needs a writable descriptor) and is never created here."""
     p = codex_home() / "thread-writer-locks" / f"{sid}.lock"
     try:
-        f = open(p, "r+b")
-    except OSError:
+        f = open(p, "rb" if os.name != "nt" else "r+b")
+    except FileNotFoundError:
         return False
+    except OSError:
+        return None
     try:
         try:
             oslock.flock(f, oslock.LOCK_SH | oslock.LOCK_NB)
-        except OSError:
+        except BlockingIOError:
             return True
+        except OSError:
+            return None
         try:
             oslock.flock(f, oslock.LOCK_UN)
         except OSError:
@@ -205,10 +211,19 @@ TAIL_CAP = 1024 * 1024
 
 def _rollout_file(sid: str) -> Optional[str]:
     root = glob.escape(str(codex_home() / "sessions"))
-    hits = glob.glob(os.path.join(root, "*", "*", "*", f"rollout-*{glob.escape(sid)}*.jsonl"))
+    hits = glob.glob(os.path.join(root, "*", "*", "*", f"rollout-*{glob.escape(sid)}.jsonl"))
     if not hits:
-        hits = glob.glob(os.path.join(root, "**", f"rollout-*{glob.escape(sid)}*.jsonl"), recursive=True)
-    return max(hits, key=os.path.getmtime) if hits else None
+        hits = glob.glob(os.path.join(root, "**", f"rollout-*{glob.escape(sid)}.jsonl"), recursive=True)
+    best: Optional[str] = None
+    best_t = -1.0
+    for h in hits:
+        try:
+            t = os.path.getmtime(h)
+        except OSError:
+            continue               # gone between the glob and the stat
+        if t > best_t:
+            best, best_t = h, t
+    return best
 
 
 def _tail_lines(path: str) -> List[str]:
@@ -229,10 +244,10 @@ def _tail_lines(path: str) -> List[str]:
 def _rollout_state(sid: str) -> Optional[str]:
     """``busy`` while the last task event of the session's rollout is ``task_started``; ``idle`` after ``task_complete``
     or ``turn_aborted``; None when there is no rollout, it is unreadable or holds no task event."""
-    p = _rollout_file(sid)
-    if not p:
-        return None
     try:
+        p = _rollout_file(sid)
+        if not p:
+            return None
         lines = _tail_lines(p)
     except OSError:
         return None
@@ -254,22 +269,29 @@ def _rollout_state(sid: str) -> Optional[str]:
 
 def live(name: str) -> Optional[str]:
     """``none`` when no process holds the role's session (the writer lock is free or gone); ``busy`` or ``idle`` from
-    the rollout tail while one does; None when the lock is held but the rollout cannot tell."""
+    the rollout tail while one does; None when the lock cannot be probed or, being held, the rollout cannot tell."""
     sid = find(name)
     if not sid:
         return "none"
-    if not _writer_held(sid):
+    held = _writer_held(sid)
+    if held is None:
+        return None
+    if not held:
         return "none"
     return _rollout_state(sid)
 
 
 NEW_IN_RE = re.compile(r": (\d+) new in inbox")
+QUEUE_TIMEOUT_S = 20
 
 
 def nudge(name: str, text: str, *, fallback: bool = False):
     """Queue the wake prompt into the role's session (``codex queue``): an open session, or the daemon still holding
     it, runs it as the next turn. ``ok`` when queued, ``target`` when there is no session to queue into, ``fault``
-    when ``codex queue`` fails for another reason. ``fallback`` is accepted and ignored: the queue is the only way."""
+    when ``codex queue`` fails for another reason. ``fallback=True`` (the dispatcher's second ask after a ``fault``)
+    runs nothing and answers ``fault``: the queue is the only way."""
+    if fallback:
+        return "fault", "codex queue is the only way"
     sid = find(name)
     if not sid:
         return "target", "no session in the adapter map for this role"
@@ -283,7 +305,8 @@ def nudge(name: str, text: str, *, fallback: bool = False):
         message = dispatch.wake_prompt(name, int(m.group(1)))
     try:
         r = subprocess.run([binary, "queue", "--thread", sid, "--message", message],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           stdin=subprocess.DEVNULL, timeout=QUEUE_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired) as e:
         return "fault", f"codex queue: {type(e).__name__}: {e}"
     if r.returncode == 0:

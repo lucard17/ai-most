@@ -16,13 +16,15 @@ A resume that Codex refuses because another process holds the session ("active w
 While any process holds a Codex session — an open terminal or the desktop app, its `codex app-server` daemon, or a running `codex exec resume` — the codex *adapter* SHALL read the session's thread writer lock (`$CODEX_HOME/thread-writer-locks/<session>.lock`) with a non-blocking shared flock probe, without creating the file.
 A free or absent lock SHALL answer `none`; a held one is a live session, and the tail of the session's rollout SHALL answer `busy` after `task_started` and `idle` after `task_complete` or `turn_aborted`.
 A held lock whose rollout is missing or holds no task event SHALL be no answer, leaving the role alone for the pass.
+A lock file that cannot be read or a probe that fails for another reason SHALL be no answer as well.
 
 A live idle session SHALL be nudged by queueing the wake prompt into it: `codex queue --thread <session> --message <wake prompt>`, the wake text being the one the *adapter*'s `wake` sends.
 The open session, or its `codex app-server` daemon still holding it, runs the prompt as its next turn, and the session's own hooks hand the inbox.
 A live busy session MUST NOT be nudged: its hooks hand the events at its next `Stop` or after a tool call.
 A wake launch of the codex *adapter* SHALL declare `WAKE_DETACHED`: `codex exec resume` is started detached and judged by the *[inbox cursor](../../../../../docs/glossary.md#inbox-cursor)*, and a closed session is resumed only when the entry's `relaunch` is `on`.
 
-The nudge of a Codex session SHALL answer `ok` when `codex queue` exits 0, `target` when the role has no session or Codex answers no rollout for it, and `fault` when the binary is missing or the command fails otherwise; its `fallback` keyword is accepted and ignored, the queue being the only way.
+The nudge of a Codex session SHALL answer `ok` when `codex queue` exits 0, `target` when the role has no session, or Codex answers no rollout or an invalid thread for it, and `fault` when the binary is missing or the command fails otherwise.
+Its `fallback` keyword SHALL be accepted, and a fallback ask SHALL run nothing and answer `fault`, the queue being the only way.
 
 #### Scenario: the owner's own turn on Codex
 - **WHEN** the *owner* types a prompt into a Codex session while a chat event waits in its inbox

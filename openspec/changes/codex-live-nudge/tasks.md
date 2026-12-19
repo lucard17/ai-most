@@ -6,7 +6,7 @@
 - [x] `src/aimost/adapters/codex.py`: `live`, `nudge`, `WAKE_DETACHED`, `hint` names `--relaunch on`.
 - [x] `tests/test_adapters.py`, `tests/test_dispatch.py`: the codex entries carry `relaunch = "on"`; the fire-and-forget floor test uses an adapter without `live`.
 
-Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -p test_adapters.py -v` and `-p test_dispatch.py` — the check must catch: a lock probed by creating a file, a rollout read without the writer lock, a nudge that resumes a closed session, a wake of a closed Codex session past `relaunch`.
+Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -p test_adapters.py -v` and `-p test_dispatch.py` — the check must catch: a lock probe that creates the lock file or opens it for writing, a rollout read without the writer lock, a vanished rollout crashing `live`, a fallback ask running `codex queue` twice, a nudge that resumes a closed session, a wake of a closed Codex session past `relaunch`.
 
 ## 2. Documents
 

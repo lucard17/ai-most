@@ -9,7 +9,7 @@ The `codex` *[adapter](../../../docs/glossary.md#adapter)* reads that lock as it
 
 ## What changes
 
-- The `codex` *adapter* has `live`: Codex's thread writer lock is probed with a non-blocking shared flock (read only, the file is never created) — free or gone is `none`, held is a live session whose rollout tail says `busy` after `task_started` and `idle` after `task_complete` or `turn_aborted`; `None` when the lock is held but the rollout cannot tell.
+- The `codex` *adapter* has `live`: Codex's thread writer lock is probed with a non-blocking shared flock (opened read-only outside Windows, the file is never created) — free or gone is `none`, held is a live session whose rollout tail says `busy` after `task_started` and `idle` after `task_complete` or `turn_aborted`; `None` when the lock cannot be probed or, held, the rollout cannot tell.
 - A live idle session is nudged with `codex queue --thread <session> --message <wake prompt>`: the open session, or its `codex app-server` daemon still holding it, runs the prompt as its next turn, and the session's own hooks hand the inbox.
 - The *adapter* declares `WAKE_DETACHED`: `codex exec resume` is started detached and judged by the *[inbox cursor](../../../docs/glossary.md#inbox-cursor)*, and an unread batch is launched again no more often than `AIMOST_RESUME_RETRY_S` (900 s).
 - With *liveness* the *[relaunch](../../../docs/glossary.md#relaunch)* policy applies to Codex entries: a closed session is resumed only with `relaunch = "on"` (the default `warn` sends the *owner* the start hint); `hint` names `--relaunch on`.
@@ -20,5 +20,5 @@ The `codex` *[adapter](../../../docs/glossary.md#adapter)* reads that lock as it
 - Affected code: `src/aimost/adapters/codex.py` (`live`, `nudge`, `WAKE_DETACHED`, `hint`).
 - Affected tests: `tests/test_adapters.py` (CodexAdapter: *liveness*, nudge), `tests/test_dispatch.py` (CodexWake: an idle live session is nudged through its queue, a busy one is left alone).
 - Affected documents: `docs/adapters.md` (the bundled `codex` *adapter*), `docs/codex.md` §5.
-- Deployment: a Codex role in the *[wake registry](../../../docs/glossary.md#wake-registry)* needs `relaunch = "on"` for a closed session to be resumed; this machine's `codex-pilot` entry gets it with `aimost wake add … --relaunch on`.
+- Deployment: a Codex role in the *[wake registry](../../../docs/glossary.md#wake-registry)* needs `relaunch = "on"` for a closed session to be resumed; an existing Codex entry gets it with `aimost wake add … --relaunch on`.
 - Out of scope: `sessions()` for Codex (*[bot](../../../docs/glossary.md#bot)* status, waiting *[reminder](../../../docs/glossary.md#reminder)*, `chat` default); a `codex` app-server client; a nudge of a session whose writer lock is free.
