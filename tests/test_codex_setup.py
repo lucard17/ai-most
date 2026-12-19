@@ -202,12 +202,60 @@ class HooksFile(CodexSetupTest):
         self.setup()
         said = self.said()
         self.assertIn("login shell", said)
-        self.assertIn("bash -lc 'command -v aimost'", said)
+        self.assertIn("login-shell -lc 'command -v aimost'", said)
         self.assertIn(self.root.name + "/bin/aimost", said.replace("\\", "/"))
         self.assertTrue(all(h["statusMessage"].startswith("aimost:") for _, _, h in self.bridge()))
         Path(os.environ["AIMOST_LOGIN_SHELL"]).write_text("#!/bin/sh\necho /usr/local/bin/aimost\n")
         self.setup()
         self.assertNotIn("login shell", self.said())
+
+    def test_login_shell_defaults_to_the_users_shell(self):
+        """macOS: the profile lives in zsh's, not bash's — the check probes the user's own login shell."""
+        import sys
+        import types
+        from unittest import mock
+        saved = os.environ.get("SHELL")   # AIMOST_LOGIN_SHELL is IsolatedTest's own to restore
+
+        def restore():
+            if saved is None:
+                os.environ.pop("SHELL", None)
+            else:
+                os.environ["SHELL"] = saved
+        self.addCleanup(restore)
+        os.environ.pop("AIMOST_LOGIN_SHELL", None)
+        zsh = self.tmp / "zsh"
+        zsh.write_text("#!/bin/sh\necho /usr/local/bin/aimost\n")
+        zsh.chmod(0o755)
+        os.environ["SHELL"] = str(zsh)
+        with mock.patch.object(codex_setup.os, "name", "posix"):
+            self.assertEqual(codex_setup.login_shell(), str(zsh))
+            self.assertTrue(codex_setup.login_shell_finds_aimost())
+            self.assertIn("zsh -lc 'command -v aimost'", codex_setup._login_line(self.tmp))
+        zsh.write_text("#!/bin/sh\nexit 1\n")
+        with mock.patch.object(codex_setup.os, "name", "posix"):
+            self.assertFalse(codex_setup.login_shell_finds_aimost())
+        for bad in (self.tmp / "gone" / "zsh", self.tmp / "csh", self.tmp / "nologin"):
+            if bad.name in ("csh", "nologin"):
+                bad.write_text("#!/bin/sh\nexit 0\n")
+                bad.chmod(0o755)
+            os.environ["SHELL"] = str(bad)
+            with mock.patch.object(codex_setup.os, "name", "posix"):
+                self.assertEqual(codex_setup.login_shell(), "bash", bad)
+        good = self.tmp / "good-shell"
+        good.write_text("#!/bin/sh\necho /usr/local/bin/aimost\n")
+        good.chmod(0o755)
+        os.environ["AIMOST_LOGIN_SHELL"] = str(good)
+        with mock.patch.object(codex_setup.os, "name", "posix"):
+            self.assertEqual(codex_setup.login_shell(), str(good))
+            self.assertTrue(codex_setup.login_shell_finds_aimost())
+        os.environ.pop("AIMOST_LOGIN_SHELL", None)
+        os.environ.pop("SHELL", None)
+        fake = types.ModuleType("pwd")
+        fake.getpwuid = lambda uid: types.SimpleNamespace(pw_shell=str(zsh))
+        with mock.patch.dict(sys.modules, {"pwd": fake}), mock.patch.object(codex_setup.os, "name", "posix"):
+            self.assertEqual(codex_setup.login_shell(), str(zsh))   # the account's shell when $SHELL is unset
+        with mock.patch.object(codex_setup.os, "name", "nt"):
+            self.assertEqual(codex_setup.login_shell(), "bash")
 
     def test_the_link_hint_on_windows_writes_a_wrapper_into_home_bin(self):
         from pathlib import PurePosixPath, PureWindowsPath
