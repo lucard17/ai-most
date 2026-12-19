@@ -298,8 +298,10 @@ flowchart TD
     DN -- yes --> X
     DN -- no --> GR{refused by the read-only list, and a plugin's grant names it}
     GR -- yes --> P
-    GR -- no --> H{starts with AIMOST_CONFIRM, id fresh and unused}
-    H -- yes --> P
+    GR -- no --> H{starts with AIMOST_CONFIRM}
+    H -- yes --> H2{id fresh and unused}
+    H2 -- yes --> P
+    H2 -- no --> X
     H -- no --> I{every command read-only, every redirect in scratch}
     I -- yes --> P
     I -- no --> X

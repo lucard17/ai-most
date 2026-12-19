@@ -5,7 +5,7 @@
 `peer_guard` in `src/aimost/hooks.py` holds a peer turn read-only.
 For a shell command (the tool's `WRITE_TOOLS` entry is `shell`) it now:
 
-1. refuses a command matching `confirm-deny` (`confirm.match(cmd, confirm.patterns("deny"))`), naming the pattern and its hint, as `confirm_guard` does — with no `aimost confirm` hint: a confirmation can never cover such a command;
+1. refuses a command matching `confirm-deny` (`confirm.match(cmd, confirm.patterns("deny"))`), naming the pattern and its hint when the user's `confirm-deny` file gives one, as `confirm_guard` does — with no `aimost confirm` hint: a confirmation can never cover such a command;
 2. computes `read_only_reason(cmd, cwd)`;
 3. when the read-only list refuses the command, asks each function of `confirm.GRANTS` with `(role, command, hook_input)`: the first reason lets the command through, an exception counts as no reason;
 4. then the existing `AIMOST_CONFIRM=<id>` path — a valid confirmation is spent and passes (unchanged: a read-only command that carries the prefix is checked here too);
