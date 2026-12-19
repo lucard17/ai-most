@@ -131,6 +131,7 @@ A pressed button answers `mcode` with the option's `optionId` (`selected`); the 
 - The *owner*'s decline, a free-text answer, an answer that matches no button, and no press within `AIMOST_MCODE_ACP_PERM_TIMEOUT_S` (900 s) answer `cancelled`; on the timeout the worker closes the *card* (`Poster.cancel`), and the *card*'s own deadline (`ttl`, the timeout in hours) closes it if the worker is gone.
 - The worker consumes the answer event in the role's inbox only when it is the inbox's single visible unread event (`Inbox.ack_one`); with any other event unread the answer stays for the session's own read.
 - A *card* that cannot be posted (no bot, the *[edge](glossary.md#edge)* not answering) answers `cancelled` with one line in the worker's log, and the turn goes on.
+- A request that carries fewer than two options, or an option with an empty `optionId`, is answered `cancelled` with one line in the worker's log; no *card* is asked.
 
 The worker's log is `<state>/adapters/mcode-acp/<role>.log`; its marker `<state>/adapters/mcode-acp/<role>.json` (`{"pid", "at"}`) exists while it runs.
 `AIMOST_MCODE_ACP_PERMISSION` (§4), `AIMOST_MCODE_ACP_PERM_TIMEOUT_S` and `AIMOST_MCODE_ACP_POLL_S` (1 s, how often the worker looks for the answer) are the settings.

@@ -97,13 +97,13 @@ def _hold(role: str) -> Iterator[bool]:
     moment, so a busy lock is tried again for up to ``HOLD_WAIT_S`` before giving up."""
     f = lock_path(role)
     with open(f, "a") as lf:
-        deadline = time.time() + HOLD_WAIT_S
+        deadline = time.monotonic() + HOLD_WAIT_S
         while True:
             try:
                 oslock.flock(lf, oslock.LOCK_EX | oslock.LOCK_NB)
                 break
             except OSError:
-                if time.time() >= deadline:
+                if time.monotonic() >= deadline:
                     yield False
                     return
                 time.sleep(HOLD_STEP_S)
@@ -570,7 +570,8 @@ def choose(ctx: _Ctx, acp: "_Acp", params: dict) -> dict:
     ids = [str(o.get("optionId") or "") for o in options]
     questionnaire = str(tc.get("kind") or "") == "other" or any(i.startswith("questionnaire:") for i in ids)
     if len(options) < 2 or any(not i for i in ids):
-        ctx.log(f"a permission request with {len(options)} usable option(s) cannot be a card — answered cancelled")
+        ctx.log(f"a permission request with {len(options)} option(s), {sum(1 for i in ids if i)} with an optionId, "
+                "cannot be a card — answered cancelled")
         return cancelled
     try:
         spec = build_spec(ctx.role, tc, options, questionnaire)

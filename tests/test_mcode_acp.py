@@ -511,6 +511,15 @@ class Permission(AcpTest):
         self.assertEqual(self.responses()[0]["result"], {"outcome": {"outcome": "cancelled"}})
         self.assertEqual(FakePoster.instances, [], "no card is asked")
         self.assertIn("cannot be a card", mcode_acp.log_path("mc").read_text())
+        # an option with an empty optionId is no usable option either
+        self.reset_events()
+        self.scenario(requests=[{"toolCall": WRITE_TC,
+                                 "options": WRITE_OPTIONS[:2] + [{"optionId": "", "name": "Deny", "kind": "reject_once"}]}])
+        with self.cover():
+            rc = mcode_acp.run("mc", 1)
+        self.assertEqual(rc, 0, "the turn goes on")
+        self.assertEqual(self.responses()[0]["result"], {"outcome": {"outcome": "cancelled"}})
+        self.assertEqual(FakePoster.instances, [], "no card is asked")
 
     def test_a_long_detail_is_clipped_in_the_title(self):
         tc = dict(WRITE_TC, rawInput={"path": "/x/" + "a" * 500})

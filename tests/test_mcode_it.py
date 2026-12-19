@@ -37,6 +37,7 @@ def session_ids(stream: str) -> set:
 
 
 def session_dir(sid: str) -> Path:
+    # mcode's own layout: *-session_<base64url(session id)>/messages.jsonl under ~/.minimax/v2/sessions (0.8.8)
     tag = base64.urlsafe_b64encode(sid.encode("utf-8")).decode("ascii").rstrip("=")
     hits = list((Path(REAL_HOME) / ".minimax" / "v2" / "sessions").glob(f"*/*/*/*-session_{tag}"))
     if not hits:
@@ -77,7 +78,7 @@ class Wake(SessionTest):
         self.assertEqual(r.returncode, 0, r.stderr or r.stdout)
         log = (self.tmp / "state" / "adapters" / "mcode-acp" / f"{role}.log").read_text(encoding="utf-8")
         self.assertIn(f"({sid})", log)
-        self.assertIn("turn ended", log)
+        self.assertIn("turn ended (end_turn)", log)
         # the turn landed in the noted session, and no other session of mcode received that wake text
         fragment = f"aimost dispatch → {role}"
         root = Path(REAL_HOME) / ".minimax" / "v2" / "sessions"

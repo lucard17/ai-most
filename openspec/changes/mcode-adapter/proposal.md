@@ -29,4 +29,3 @@ Four facts of the harness decide the shape, all recorded live on `mcode` 0.8.8:
 - Affected code: new `src/aimost/adapters/mcode.py` and `src/aimost/mcode_setup.py`; `src/aimost/hooks.py` (the family list, the shell test, the session note by harness); `src/aimost/cli_setup.py` (`--mcode`); `src/aimost/adapters/__init__.py` (the bundled list).
 - Affected tests: new `tests/test_mcode_setup.py` and `tests/test_adapters.py` cases for the `mcode` module; `tests/test_hooks.py` (the shell test, the role by directory).
 - Deployment: a machine with `mcode` runs `aimost setup --mcode` once; each `mcode` role needs a wake entry with `--cwd` and the flags of the design (D4).
-- Needs the *owner*'s answers to Q1 and Q2 before group 1 starts (`design.md`).

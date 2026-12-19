@@ -55,6 +55,6 @@ The matcher of the confirmation and quote guards is `bash|run_code`, and the pee
 
 1. **Q1.** Does a role's directory identify it, or should `aimost wake add` write the map itself so the registry is the only place to edit?
    The design assumes the registry.
-2. **Q2.** Which permission mode should the setup recommend for a role: the harness's own `smart` (asks for each unlisted command, which stops an unattended wake) or `full` (the *bridge*'s guards are then the only gate)?
-   The prototype ran `full`.
+2. **Q2.** Which permission mode should the setup recommend for a role: the harness's own `smart` or `full`?
+   Superseded by the `mcode-acp` change: a live window runs on the *owner*'s `mcode` configuration, and the ACP worker sets its own `permissionMode` (`default`, Ask).
 3. **Q3.** Should `aimost setup --check` warn when an `mcode` entry lacks `--no-ptc`?
