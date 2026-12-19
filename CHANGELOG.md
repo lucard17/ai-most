@@ -3,6 +3,14 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.22 — 2026-12-19
+
+- An `mcode` role's spend is recorded (#276): at every Stop of an `mcode` session whose directory names a role, the inbox hook writes the turn's token usage to `<state>/mcode-usage.jsonl` (one line per new assistant message, dedupe by message id, incremental offset per session); `aimost mcode-usage report [--role R] [--days N] [--json]` sums it per role and model, and `aimost mcode-usage quota [--json]` reads the M Plan remainder (5-hour and weekly percent, reset times) from the provider. The key is `MINIMAX_SUB_KEY` of `~/.config/minimax/key.env` (`AIMOST_MINIMAX_KEY_FILE` names another file) and never appears in the output. See `docs/mcode.md` §7.
+- A closed `mcode` role is woken over the agent-client protocol and its permission requests become chat cards (#277): the dispatcher starts an ACP worker, a permission request goes as a card to the owner and confirmers, and no press within the timeout is a refusal. A live TUI window stays on the user's mode. See `docs/mcode.md` §4–§6, §8.
+- A plugin's grant passes its command in a peer turn (#278): a shell command the read-only list refuses is now asked of the plugins' grants (`confirm.GRANTS`); a reason lets it through, no reason leaves the guard as before, and an exception counts as no reason. A command matching `confirm-deny` is refused in a peer turn too, a grant opens no file-writing tool call and no other command of the turn, and a read-only command asks no grant. See `docs/authority.md` §3.
+- A plugin declaring `grant` among its kinds loads again (#279): `plugins.KINDS` lists `grant`, so a plugin with `KINDS = ("grant",)` no longer fails with `ValueError: unknown kinds ['grant']`.
+- Bridge only; no edge change.
+
 ## 0.2.21 — 2026-12-19
 
 - A command in the shell of an `mcode` session finds its role by its directory (#272): `aimost confirm`, `aimost post` and `aimost remind` run in the `mcode` tools' shell look the role up by the `--cwd` of its entry in the wake registry, as the hooks do. `mcode` gives that shell its own tool variables (`__MAVIS_MCODE_TOOLS_*`), so a terminal outside `mcode` still has no role; an `AIMOST_ROLE` or a Claude Code transcript title wins over the directory.
