@@ -3,6 +3,13 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.21 — 2026-12-19
+
+- A command in the shell of an `mcode` session finds its role by its directory (#272): `aimost confirm`, `aimost post` and `aimost remind` run in the `mcode` tools' shell look the role up by the `--cwd` of its entry in the wake registry, as the hooks do. `mcode` gives that shell its own tool variables (`__MAVIS_MCODE_TOOLS_*`), so a terminal outside `mcode` still has no role; an `AIMOST_ROLE` or a Claude Code transcript title wins over the directory.
+- `aimost setup --mcode` installs the bridge's skills into `mcode`'s user skills directory (#273): `~/.minimax/skills/{inbox,remind,session-mode}/SKILL.md`, so the model sees them. A current file is left alone; `aimost setup --check` fails on a missing or changed skill, and `--remove` takes out only skills that match the shipped ones. A wake typed into a live `mcode` window ends with `/inbox`, which runs the `inbox` skill.
+- `docs/mcode.md`: a closed `mcode` session is resumed only when the entry has `--relaunch on` (#274). Without it `relaunch` is `"warn"` and the dispatcher sends its "nobody to wake" message instead of waking the session with `mcode exec`.
+- Bridge only; no edge change.
+
 ## 0.2.20 — 2026-12-16
 
 - `mcode` (MiniMax Code) is a bundled adapter (#269, #270): `aimost setup --mcode` wires its hooks to the bridge, the dispatcher wakes a role with `mcode exec --session` and nudges a live window, and a hook finds its role by the session's directory — the `--cwd` of the role's entry in the wake registry, or any directory below it (a role at the home directory or at `/` owns only that directory). The guards (peer, confirm, quote) run on `mcode` tools too, `run_code` included. See `docs/mcode.md`.
