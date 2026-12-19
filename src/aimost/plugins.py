@@ -38,7 +38,7 @@ GROUP = "aimost.plugins"
 BUILTIN = {"aimost_gitlab": "gitlab"}   # module → plugin name
 OPTIONAL = {"aimost_health": "health", "aimost_admin": "admin", "aimost_telegram": "telegram"}
 # shipped, off unless listed (PLUGINS / AIMOST_PLUGINS)
-KINDS = ("transport", "source", "delivery", "command", "answer_sink", "text_check", "admission", "notify")
+KINDS = ("transport", "source", "delivery", "command", "answer_sink", "text_check", "admission", "grant", "notify")
 
 # notify channels: plugin name → channel. A channel is an object with ``notify(conn, rows, now=None)``: on each bridge
 # pass it is offered the open questions to the owner (the rows ``waiting`` builds for the pin — key, title, who,
