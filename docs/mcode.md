@@ -55,11 +55,10 @@ The one thing its input carries is the session's `cwd`, so a role's directory is
 Register the role before its session starts:
 
 ```sh
-aimost wake add <role> --adapter mcode --relaunch on --args --cwd --args <dir> --args --no-ptc \
-  --args --permission --args full
+aimost wake add <role> --adapter mcode --relaunch on --args --cwd --args <dir> --args --no-ptc
 ```
 
-- `--relaunch on` lets the dispatcher resume a closed session of the role with `mcode exec` (§5).
+- `--relaunch on` lets the dispatcher resume a closed session of the role with the ACP worker (§5).
   An `mcode` entry without it has `relaunch = "warn"`: a closed role is not woken and the dispatcher sends its "nobody to wake" message instead.
 - `--cwd <dir>` is the directory the session runs in.
   The *adapter* takes the role of a hook from the `--cwd` of the entry of this *adapter* whose directory is the hook's own or the nearest one above it (a role at the home directory or at `/` owns only that directory); of two entries on one directory the first keeps it.
@@ -79,7 +78,7 @@ An `AIMOST_ROLE` or a title of a Claude Code transcript wins over the directory.
 
 | Mode | What `mcode` does | What is left to the guards |
 | ---- | ----------------- | -------------------------- |
-| `smart` | Asks for each command it does not know. An unattended wake stops at its approval prompt. | The guards still refuse in the turns they are written for. |
+| `smart` | Asks for each command it does not know. | The guards still refuse in the turns they are written for. |
 | `full` | Asks nothing. | The guards are the only gate, as with Claude Code's bypass mode; an `aimost confirm` *[card](glossary.md#card)* still holds a dangerous command in a turn the *owner*'s chat message started. |
 
 A live terminal window runs on the permission mode of your own `mcode` configuration (`~/.minimax/config.yaml`); the entry's `--permission` is not passed to `mcode acp`.

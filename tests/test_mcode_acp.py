@@ -130,7 +130,7 @@ class FakePoster:
         self.role = role
         self.via = via
         self.warn = warn or (lambda m: None)
-        self.conn = {"NAME": via or "l17", "OWNER": FakePoster.owner, "CO_OWNERS": FakePoster.co_owners,
+        self.conn = {"NAME": via or "work", "OWNER": FakePoster.owner, "CO_OWNERS": FakePoster.co_owners,
                      "CONFIRMERS": FakePoster.confirmers}
         self.cards = []
         self.cancelled = []
@@ -140,7 +140,7 @@ class FakePoster:
         spec = questions.check(questions.norm_rec(json.loads(json.dumps(spec))))
         qid = questions.new_id()
         self.cards.append({"qid": qid, "spec": spec, "kw": kw})
-        return ["posted (l17, post p1) http://x/pl/p1",
+        return ["posted (work, post p1) http://x/pl/p1",
                 f"question {qid} — the answer comes into the inbox as an answer event"]
 
     def cancel(self, target, why):
@@ -284,6 +284,20 @@ class Worker(AcpTest):
             self.assertEqual(mcode_adapter.live("mc"), "busy")
         self.assertFalse(mcode_acp.running("mc"))
 
+    def test_a_model_that_cannot_be_set_stops_the_worker(self):
+        self.set_entry("mc", ["--cwd", str(self.work), "--no-ptc", "--model", "minimax/M4"])
+        self.scenario(config_error="model")
+        rc = mcode_acp.run("mc", 1)
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("session/prompt", self.methods(), "the turn must not run on another model")
+        self.assertIn("model 'minimax/M4' refused", mcode_acp.log_path("mc").read_text())
+
+    def test_the_acp_arguments_come_from_the_entry(self):
+        args = ["--cwd", "/w", "--no-ptc", "--append-system-prompt", "be brief",
+                "--append-system-prompt-file=/etc/p.txt", "--permission", "full", "--max-steps", "3"]
+        self.assertEqual(mcode_acp.acp_args(args),
+                         ["--no-ptc", "--append-system-prompt", "be brief", "--append-system-prompt-file=/etc/p.txt"])
+
     def test_a_second_worker_does_not_start(self):
         with mcode_acp._hold("mc") as held:
             self.assertTrue(held)
@@ -298,7 +312,7 @@ class Permission(AcpTest):
         self.scenario(requests=[{"toolCall": WRITE_TC, "options": WRITE_OPTIONS}])
 
     def put_answer(self, role, text, declined=False):
-        inbox.Inbox(role).put(text, sender="owner1", kind="answer", via="l17", role="owner", thread="t1",
+        inbox.Inbox(role).put(text, sender="owner1", kind="answer", via="work", role="owner", thread="t1",
                               declined=declined)
 
     def press(self, role, card, label):
@@ -322,14 +336,30 @@ class Permission(AcpTest):
 
     def test_the_card_goes_to_the_thread_of_the_wake(self):
         os.environ["AIMOST_MCODE_ACP_PERM_TIMEOUT_S"] = "7.2"
-        inbox.Inbox("mc").put("please do it", sender="owner1", via="l17", role="owner", thread="t1")
+        inbox.Inbox("mc").put("please do it", sender="owner1", via="work", role="owner", thread="t1")
         with self.cover():
             poster, card = self.card_for(label="Allow once")
         kw = card["kw"]
         self.assertEqual((kw.get("thread"), kw.get("channel")), ("t1", "dm"))
         self.assertEqual(kw.get("to"), "owner1,co1", "the owner and the role's co-owner")
         self.assertAlmostEqual(kw.get("ttl"), 7.2 / 3600, places=9, msg="ttl is the timeout in hours")
-        self.assertEqual(poster.via, "l17")
+        self.assertEqual(poster.via, "work")
+
+    def test_the_card_goes_to_the_owners_last_word_when_the_wake_is_read(self):
+        box = inbox.Inbox("mc")
+        box.put("please do it", sender="owner1", via="work", role="owner", thread="t9")
+        box.unread(ack=True)   # the hook of the turn has read the wake: only the owner's word mark is left
+        with self.cover():
+            poster, card = self.card_for(label="Allow once")
+        kw = card["kw"]
+        self.assertEqual((kw.get("thread"), poster.via), ("t9", "work"), "owner_at names the thread of the wake")
+
+    def test_the_card_falls_back_to_the_connections_direct_message(self):
+        with mock.patch.object(mcode_acp.connections, "own_connection", return_value={"NAME": "conn7"}):
+            with self.cover():
+                poster, card = self.card_for(label="Allow once")
+        kw = card["kw"]
+        self.assertEqual((kw.get("thread"), poster.via), ("", "conn7"), "no thread and no owner request: the DM")
 
     def test_an_allow_once_press_answers_the_request(self):
         with self.cover():
@@ -382,6 +412,19 @@ class Permission(AcpTest):
         self.assertEqual(self.responses()[0]["result"], {"outcome": {"outcome": "cancelled"}})
         self.assertEqual(poster.cancelled, [])
 
+    def test_an_unknown_label_cancels_the_request(self):
+        self.write_scenario()
+        with self.cover():
+            t, rc = self.start()
+            poster = self.wait_card()
+            card = poster.cards[-1]
+            self.press("mc", card, "Maybe later")
+            t.join(timeout=10)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(rc["rc"], 0)
+        self.assertEqual(self.responses()[0]["result"], {"outcome": {"outcome": "cancelled"}})
+        self.assertIn("matches no option", mcode_acp.log_path("mc").read_text())
+
     def test_no_press_in_time_cancels_the_request(self):
         os.environ["AIMOST_MCODE_ACP_PERM_TIMEOUT_S"] = "0.3"
         self.write_scenario()
@@ -404,11 +447,12 @@ class Permission(AcpTest):
             poster, card = self.card_for(label="Allow once")
         box = inbox.Inbox("mc")
         self.assertEqual((box.cursor(), box.unread()), (1, []), "the lone answer event was consumed")
+        self.assertEqual(inbox.owner_at("mc")[1:], ("work", "t1"), "the answer's word is recorded for the next card")
 
         self.reset_events()
         FakePoster.instances = []
         box2 = inbox.Inbox("mc2")
-        box2.put("other", sender="owner1", via="l17", role="owner", thread="t0")
+        box2.put("other", sender="owner1", via="work", role="owner", thread="t0")
         self.write_scenario()
         with self.cover():
             t, rc = self.start("mc2")
@@ -448,7 +492,7 @@ class Permission(AcpTest):
                          {"outcome": {"outcome": "selected", "optionId": "questionnaire:ask_abc:target_opt2"}})
 
     def test_a_card_that_cannot_be_posted_cancels_the_request(self):
-        FakePoster.fail = "session mc has no bot in connection l17 — nothing posted"
+        FakePoster.fail = "session mc has no bot in connection work — nothing posted"
         self.write_scenario()
         with self.cover():
             rc = mcode_acp.run("mc", 1)
@@ -457,6 +501,30 @@ class Permission(AcpTest):
         log = mcode_acp.log_path("mc").read_text()
         self.assertIn("could not be posted", log)
         self.assertIn("turn ended (end_turn)", log)
+
+    def test_a_request_with_too_few_options_is_cancelled(self):
+        self.scenario(requests=[{"toolCall": WRITE_TC,
+                                 "options": [{"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}])
+        with self.cover():
+            rc = mcode_acp.run("mc", 1)
+        self.assertEqual(rc, 0, "the turn goes on")
+        self.assertEqual(self.responses()[0]["result"], {"outcome": {"outcome": "cancelled"}})
+        self.assertEqual(FakePoster.instances, [], "no card is asked")
+        self.assertIn("cannot be a card", mcode_acp.log_path("mc").read_text())
+
+    def test_a_long_detail_is_clipped_in_the_title(self):
+        tc = dict(WRITE_TC, rawInput={"path": "/x/" + "a" * 500})
+        self.scenario(requests=[{"toolCall": tc, "options": WRITE_OPTIONS}])
+        with self.cover():
+            t, rc = self.start()
+            poster = self.wait_card()
+            card = poster.cards[-1]
+            self.press("mc", card, "Deny")
+            t.join(timeout=10)
+        self.assertFalse(t.is_alive())
+        title = card["spec"]["parts"][0]["title"]
+        self.assertLessEqual(len(title), questions.TITLE_MAX)
+        self.assertTrue(title.endswith("…"), title[-8:])
 
     def test_long_and_duplicate_option_names_fit_the_button_limit(self):
         long = "Allow this very particular and extremely long action name once"

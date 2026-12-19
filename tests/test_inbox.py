@@ -723,6 +723,15 @@ class AckOne(IsolatedTest):
         box.put("one", sender="owner1")
         self.assertFalse(box.ack_one(7))
 
+    def test_ack_one_leaves_a_held_event_unread(self):
+        box = inbox.Inbox("mc")
+        box.put("late colleague", role="person", held=True)
+        box.put("answer to ask-aaaa item 1 «q»: Allow once", sender="owner1", kind="answer", role="owner", via="v",
+                thread="t1")
+        self.assertFalse(box.ack_one(2, reader="mcode-acp"))
+        self.assertEqual(box.cursor(), 0, "nothing is passed beside the held event")
+        self.assertEqual(len(box.unread()), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

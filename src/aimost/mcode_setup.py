@@ -368,7 +368,7 @@ def check(out: Out = print) -> int:
             out(f"  ✓ mcode: the bridge's skills in {skills_dir()} are current")
     seen: Dict[str, str] = {}
     for role, args in roles.items():
-        d = mcode._pinned_dir(args)
+        d = mcode.pinned_dir(args)
         if "--no-ptc" not in args:
             out(f"  ! mcode: the entry of {role} lacks --no-ptc: with programmatic tool calling on, a turn's commands "
                 "reach the guards as one `run_code` call that the peer guard refuses whole")

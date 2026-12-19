@@ -25,7 +25,7 @@ Verify: `python3 -m unittest tests.test_mcode_setup tests.test_setup -v` — the
 
 ## 4. The stand
 
-- [x] A run of the real `mcode` on a disposable setup: a wake through `exec`, a guard refusal in a chat-started turn, the nudge into a window; recorded as an integration test that is skipped where `mcode` is absent.
+- [x] A run of the real `mcode` on a disposable setup: a wake through the ACP worker, a guard refusal in a chat-started turn, the nudge into a window; recorded as an integration test that is skipped where `mcode` is absent.
 
 Verify: `AIMOST_IT=1 python3 -m unittest tests.test_mcode_it -v` — the check must catch: a refusal that does not reach the model, a wake that opens a second session.
 

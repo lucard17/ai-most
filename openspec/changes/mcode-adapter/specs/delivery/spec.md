@@ -4,13 +4,13 @@
 The *[bridge](../../../../../docs/glossary.md#bridge)* SHALL bundle a *[harness adapter](../../../../../docs/glossary.md#adapter)* `mcode` for MiniMax Code, and the hooks SHALL treat its sessions as Codex's: the inbox handed at the start of a turn, the *[turn label](../../../../../docs/glossary.md#turn-label)*, the guards, all with `--harness mcode`.
 Whatever differs SHALL be a fact of the *adapter* and not a branch in the hooks beyond the list of the family.
 The *adapter* SHALL wake a role as follows:
-- through `mcode exec` with the entry's arguments, the model flag, the stored session id and the wake prompt;
+- through the detached ACP worker `aimost mcode-acp run <role> --unread <n>` in the role's directory, which resumes the stored session over `mcode acp` (the `mcode-acp` change), and never through `mcode exec`;
 - not at all when the role has no stored session id or no `--cwd` in its entry, the dispatcher then naming which of the two is missing;
 - with the session id noted by the first hook that names the role and never overwritten by a later one.
 
-#### Scenario: a wake through exec
+#### Scenario: a wake through the worker
 - **WHEN** an event waits for role `ops`, whose `mcode` entry has `--cwd` and whose session id is noted
-- **THEN** the dispatcher runs `mcode exec` with the entry's arguments, `--session <id>` and the wake prompt, in that directory
+- **THEN** the *adapter*'s wake is `[<python>, -m, aimost, mcode-acp, run, ops, --unread, <n>]` in that directory, and the *adapter* declares `WAKE_DETACHED`
 Test: `tests/test_adapters.py` (Mcode.test_wake_command) — NEW
 
 #### Scenario: no session yet
@@ -210,7 +210,7 @@ Test: `tests/test_mcode_setup.py` (Check.test_a_changed_skill_is_stale) — NEW
 
 ### Requirement: A role on `mcode` is seen live through its terminal window
 Where a window of the terminal multiplexer carries the role's name in the configured session, the *adapter*'s `live` SHALL answer `busy` while the screen's footer offers to stop a running turn, `idle` while the input line is free, and `none` with no window; anything else SHALL be no answer.
-The *adapter*'s `nudge` SHALL hand the wake text to that window as typed input followed by Enter, which the harness runs as a turn whose own hooks hand the inbox; with no window it SHALL answer `target` and the dispatcher SHALL use the wake through `exec`.
+The *adapter*'s `nudge` SHALL hand the wake text to that window as typed input followed by Enter, which the harness runs as a turn whose own hooks hand the inbox; with no window it SHALL answer `target` and the dispatcher SHALL wake the role over the agent-client protocol (the `mcode-acp` change).
 A role's entry SHALL carry `--no-ptc`, because with programmatic tool calling on, a turn's commands reach the guards as one `run_code` call that the peer guard refuses whole; the *adapter*'s `hint` SHALL name it.
 
 #### Scenario: a busy window
@@ -220,7 +220,7 @@ Test: `tests/test_adapters.py` (Mcode.test_live_busy) — NEW
 
 #### Scenario: the nudge
 - **WHEN** the role's window is idle and the dispatcher nudges it
-- **THEN** the text and Enter are sent to that window and nothing is launched through `exec`
+- **THEN** the text and Enter are sent to that window and no ACP worker is launched
 Test: `tests/test_adapters.py` (Mcode.test_nudge_types_into_the_window) — NEW
 
 #### Scenario: no window

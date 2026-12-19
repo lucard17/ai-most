@@ -63,7 +63,7 @@ def _registry_dirs() -> dict:
     entries with one directory the first in registry order keeps it."""
     out: dict = {}
     for role, args in registry_roles().items():
-        d = _pinned_dir(args)
+        d = pinned_dir(args)
         if d:
             out.setdefault(os.path.realpath(os.path.expanduser(d)), role)
     return out
@@ -192,7 +192,8 @@ def hint(name: str) -> str:
     return f"`mcode` once in the directory its entry names, and {add}" if not d else add
 
 
-def _pinned_dir(args: List[str]) -> Optional[str]:
+def pinned_dir(args: List[str]) -> Optional[str]:
+    """The directory of the entry's ``--cwd`` argument (``--cwd <dir>`` or ``--cwd=<dir>``); None without one."""
     for i, a in enumerate(args):
         if a == "--cwd" and i + 1 < len(args):
             return args[i + 1]
@@ -217,7 +218,7 @@ def wake(name: str, *, model: Optional[str], args: List[str], flags: dict, unrea
     """The detached ACP worker of the role (``mcode_acp``): it reads the entry's args itself and resumes the session
     over ``mcode acp``; the dispatcher starts it detached (``WAKE_DETACHED``) and judges it by the inbox cursor."""
     sid = find(name)
-    d = _pinned_dir([str(x) for x in args])
+    d = pinned_dir([str(x) for x in args])
     if not sid or not d:
         return None
     binary = mcode_bin()

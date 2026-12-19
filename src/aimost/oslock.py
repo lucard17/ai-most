@@ -18,9 +18,10 @@ except ImportError:            # Windows
     import msvcrt
 
 if _fcntl is not None:
-    LOCK_EX, LOCK_NB, LOCK_UN = _fcntl.LOCK_EX, _fcntl.LOCK_NB, _fcntl.LOCK_UN
+    LOCK_EX, LOCK_NB, LOCK_UN, LOCK_SH = _fcntl.LOCK_EX, _fcntl.LOCK_NB, _fcntl.LOCK_UN, _fcntl.LOCK_SH
 else:
     LOCK_EX, LOCK_NB, LOCK_UN = 2, 4, 8
+    LOCK_SH = LOCK_EX          # msvcrt has no shared lock: a shared probe takes the exclusive one
 
 _OFFSET = 0x7FFFFFF0           # within the 32-bit range msvcrt.locking takes; past any file the bridge writes
 _POLL_S = 0.05

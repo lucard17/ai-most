@@ -68,13 +68,18 @@ def log_path(role: str) -> Path:
     return worker_dir() / f"{role}.log"
 
 
+HOLD_WAIT_S = 0.5     # how long ``_hold`` retries a lock a probe of ``running`` holds for an instant
+HOLD_STEP_S = 0.02
+
+
 def running(name: str) -> bool:
-    """True while a worker of ``name`` holds the role's lock: a non-blocking flock probe, taken and dropped at once."""
+    """True while a worker of ``name`` holds the role's lock: a non-blocking shared flock probe, taken and dropped at
+    once — a shared probe does not make another probe see the role as busy."""
     try:
         f = lock_path(name)
         with open(f, "a") as lf:
             try:
-                oslock.flock(lf, oslock.LOCK_EX | oslock.LOCK_NB)
+                oslock.flock(lf, oslock.LOCK_SH | oslock.LOCK_NB)
             except OSError:
                 return True
             try:
@@ -88,14 +93,20 @@ def running(name: str) -> bool:
 
 @contextmanager
 def _hold(role: str) -> Iterator[bool]:
-    """The role's worker lock; yields False when another worker holds it."""
+    """The role's worker lock; yields False when another worker holds it. A probe of ``running`` holds the lock for a
+    moment, so a busy lock is tried again for up to ``HOLD_WAIT_S`` before giving up."""
     f = lock_path(role)
     with open(f, "a") as lf:
-        try:
-            oslock.flock(lf, oslock.LOCK_EX | oslock.LOCK_NB)
-        except OSError:
-            yield False
-            return
+        deadline = time.time() + HOLD_WAIT_S
+        while True:
+            try:
+                oslock.flock(lf, oslock.LOCK_EX | oslock.LOCK_NB)
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    yield False
+                    return
+                time.sleep(HOLD_STEP_S)
         try:
             yield True
         finally:
@@ -195,7 +206,7 @@ class _Ctx:
 
 def _turn(role: str, unread: int, *, model: str, log, err) -> int:
     args = [str(x) for x in mcode_adapter.registry_roles().get(role, [])]
-    cwd = mcode_adapter._pinned_dir(args)
+    cwd = mcode_adapter.pinned_dir(args)
     sid = mcode_adapter.find(role)
     if not sid or not cwd:
         log("no session in the adapter's map or no --cwd in the entry — nothing to resume")
@@ -651,6 +662,5 @@ def _wait(ctx: _Ctx, acp: "_Acp", qid: str, spec: dict, ids: List[str]) -> Tuple
             return None, "mcode ended the turn before an answer"
         left = deadline - time.time()
         if left <= 0:
-            ctx.log(f"card {qid}: no press within {ctx.timeout:g} s")
             return None, f"no press within {ctx.timeout:g} s"
         time.sleep(min(ctx.poll, left))
