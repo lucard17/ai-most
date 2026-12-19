@@ -30,8 +30,10 @@ A second run that finds the block current writes nothing and says so; a changed 
 When your `config.toml` declares hooks inline (`[[hooks.<Event>]]`), nothing is written, since Codex warns about a layer with both forms, and the command prints the same block as TOML for you to add there.
 
 `aimost setup --codex` also checks that `aimost` resolves in a login shell.
-Codex runs a session's commands through one, which rebuilds `PATH` from the profile: a `PATH` set only in the environment of the Codex process does not reach the session, and its `aimost post` fails with `aimost: command not found`.
-Where `bash -lc 'command -v aimost'` prints nothing, the command names the fix, for example `ln -s <plugin>/bin/aimost ~/.local/bin/aimost`.
+Codex runs a session's commands through a login shell — the user's default shell unless told otherwise — which rebuilds `PATH` from the profile: a `PATH` set only in the environment of the Codex process does not reach the session, and its `aimost post` fails with `aimost: command not found`.
+The shell checked is the user's login shell: `$SHELL`, else the account's shell; on Windows `bash`, Git Bash's; a shell that is not a POSIX one (`csh`, `nologin`) or cannot be run falls back to `bash`; `AIMOST_LOGIN_SHELL` names another one to check.
+On macOS that shell is `zsh`, whose profile is `~/.zprofile`, not `~/.bash_profile` — a `PATH` added to the bash profile never reaches a session there.
+Where `<shell> -lc 'command -v aimost'` prints nothing, the command names the fix, for example `ln -s <plugin>/bin/aimost ~/.local/bin/aimost`.
 
 ## 2. Trust the hooks — nothing runs until you do
 
@@ -77,6 +79,8 @@ Codex's own flags go into `--args`, one per occurrence (for example `--args -s -
 Codex 0.174 runs an interactive session through a background `codex app-server` that stays after you close the terminal or the app and keeps the session to itself.
 While it runs, the dispatcher's resume fails with "thread … already has an active writer".
 The dispatcher reads that as a live session: the event stays unread, `dispatch.log` names the session as held by another process, and no wake failure is counted; the open session gets the event at its next turn.
+After you close the terminal or the app the hold can last for some time; the next event resumes the session once it clears (how long that is was not measured).
+A role the bridge wakes is therefore best kept without an open terminal or app: the open session gets what arrives at your next turn, while a wake of its own waits until it is closed and the hold clears.
 
 ## How a Codex turn is guarded
 
@@ -122,6 +126,7 @@ Run both again on a new Codex release: a change of the hook input, the trust key
 ## The CLI and the desktop app together
 
 Seen with the Linux preview of the app (`0.174.0-alpha.17`, in a container) and the CLI 0.174.0; the macOS and Windows apps were not tried.
+On macOS the CLI 0.142 resumed a session from another process: `codex exec resume` wrote its turn into the same session (27 November 2026); ai-most's setup and hooks were not tried there.
 
 On one `CODEX_HOME` they share the login, the settings, the hooks with their trust, and the history of sessions.
 They do not share a live session: one side at a time holds it.

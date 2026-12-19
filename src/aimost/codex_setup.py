@@ -359,9 +359,40 @@ def refresh_code_root(root: Path, out: Out = lambda s: None) -> bool:
 
 
 # ── the commands ───────────────────────────────────────────────────────────────────────────────────────────────────────
+# the shells whose ``-lc 'command -v aimost'`` is the check's own syntax; any other (csh, nologin, a vanished path) is
+# replaced by bash — what the check probed before it learned the user's shell
+_POSIX_SHELLS = ("sh", "bash", "zsh", "dash", "ash", "ksh", "mksh")
+
+
+def login_shell() -> str:
+    """The shell the check probes: the user's own login shell — ``AIMOST_LOGIN_SHELL`` overrides it; on POSIX
+    ``$SHELL``, else the account's shell; ``bash`` where that is not a POSIX shell one can run, and on Windows
+    (Git Bash's)."""
+    sh = os.environ.get("AIMOST_LOGIN_SHELL")
+    if sh:
+        return sh
+    if os.name == "nt":
+        return "bash"
+    sh = os.environ.get("SHELL")
+    if not sh:
+        try:
+            import pwd
+            sh = pwd.getpwuid(os.getuid()).pw_shell
+        except Exception:
+            sh = ""
+    if not sh:
+        return "bash"
+    name = os.path.basename(sh.rstrip("/\\"))
+    if name not in _POSIX_SHELLS:
+        return "bash"
+    if (os.sep in sh or (os.altsep and os.altsep in sh)) and not (os.path.isfile(sh) and os.access(sh, os.X_OK)):
+        return "bash"
+    return sh
+
+
 def login_shell_finds_aimost() -> bool:
     """``aimost`` resolves in a login shell — the shell Codex runs a session's commands through."""
-    sh = os.environ.get("AIMOST_LOGIN_SHELL") or "bash"
+    sh = login_shell()
     try:
         r = subprocess.run([sh, "-lc", "command -v aimost"], capture_output=True, text=True, timeout=15,
                            stdin=subprocess.DEVNULL)
@@ -371,8 +402,10 @@ def login_shell_finds_aimost() -> bool:
 
 
 def _login_line(root: Path) -> str:
-    return ("`aimost` does not resolve in a login shell (`bash -lc 'command -v aimost'` prints nothing), and Codex runs a "
-            "session's commands through one, so its `aimost post` fails — link it into a directory of the login PATH: "
+    sh = login_shell()
+    name = os.path.basename(sh.rstrip("/\\")) or sh
+    return (f"`aimost` does not resolve in a login shell (`{name} -lc 'command -v aimost'` prints nothing), and Codex runs "
+            "a session's commands through one, so its `aimost post` fails — link it into a directory of the login PATH: "
             f"{_link_hint(root)}")
 
 
