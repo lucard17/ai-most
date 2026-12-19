@@ -174,13 +174,15 @@ class Switching(Fresh):
         self.assertEqual(len(cli_who.WHO_SOURCES), len(self._reg[5]) + 2, "gitlab and tools")
 
     def test_grant_gated_by_the_roles_connection(self):
+        """A plugin of the `grant` kind loads, and its grant counts only where the plugin is enabled."""
         self.plugin("ok", """
             NAME = "ok"
-            KINDS = ()
+            KINDS = ("grant",)
             def register(reg):
                 reg.grant(lambda role, cmd, inp: "merge question answered")
         """)
         plugins.load()
+        self.assertEqual(plugins._plugins["ok"].error, "", "a plugin declaring the grant kind is loaded")
         self.conn("a")
         self.assertEqual([g("r", "x", {}) for g in confirm.GRANTS], [None])
         self.conn("a", "PLUGINS=ok\n")
