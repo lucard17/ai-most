@@ -98,6 +98,22 @@ A footer that offers to stop a running turn means busy; a free input line means 
 An idle window gets the wake text typed into it, and the harness runs it as a turn whose own hooks hand the inbox; with no window the wake goes through `exec`, where the entry's `relaunch` is `on` (§3).
 This is the only place where the *bridge* types into a pane for a role.
 
-## 7. What is not here
+## 7. Usage and the plan's remainder
 
-Token counts per turn, the remainder of a plan and chat buttons for the harness's own approval *cards* (over its protocol server, `mcode acp`) are not part of the *bridge*.
+Every Stop of a session whose directory names a role reads the session's `messages.jsonl` from the offset of its previous read and appends one line per assistant message to `<state>/mcode-usage.jsonl`: `at`, `role`, `model`, `session`, `turn`, `message`, `fresh`, `cached`, `cache_write`, `out`.
+A message already in the file is not written twice; a line without its closing newline waits for the next read; a session whose directory names no role records nothing.
+The Stop hook of the inbox does this — nothing is switched on beyond `aimost setup --mcode`.
+
+```sh
+aimost mcode-usage report [--role R] [--days N] [--json]
+aimost mcode-usage quota [--json]
+```
+
+`report` sums the usage file per role and model: turns (distinct turn ids), `fresh`, `cached` and `out` tokens; a broken line is skipped and a missing file is an empty report.
+`quota` asks the provider's endpoint for the plan's remainder: per model the remaining percent of the 5-hour window and of the week, and the time to each reset; `--json` prints its `model_remains` array.
+The key is `MINIMAX_SUB_KEY` in `~/.config/minimax/key.env` (`AIMOST_MINIMAX_KEY_FILE` names another file); it goes as `Authorization: Bearer` and never appears in the output.
+The endpoint is `https://api.minimax.io/v1/token_plan/remains` (`AIMOST_MINIMAX_QUOTA_URL` overrides it); on this plan its `*_total_count` fields are zero and only the percents are meaningful.
+
+## 8. What is not here
+
+Chat buttons for the harness's own approval *cards* (over its protocol server, `mcode acp`) are not part of the *bridge*.

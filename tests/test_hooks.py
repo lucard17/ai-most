@@ -2265,5 +2265,43 @@ class WindowsScratch(unittest.TestCase):
             self.assertFalse(hooks.in_scratch("/c/Windows/x.md", None))
 
 
+class McodeUsageHook(HookTest):
+    """A Stop of an ``mcode`` role records its usage even with an empty inbox (delivery spec: "An ``mcode`` turn records
+    the token usage of its assistant messages")."""
+
+    def test_stop_records_usage_with_an_empty_inbox(self):
+        import base64
+        proj = self.tmp / "mcode-dir"
+        proj.mkdir()
+        wl = self.tmp / "wake.list"
+        wl.write_text('version = 1\n\n[[entry]]\nname = "ops"\nadapter = "mcode"\n'
+                      f'args = {json.dumps(["--cwd", str(proj)])}\n', encoding="utf-8")
+        os.environ["AIMOST_WAKE_LIST"] = str(wl)
+        self.addCleanup(os.environ.pop, "AIMOST_WAKE_LIST", None)
+        home = self.tmp / "minimax"
+        sid = "mvs_abcdef0123456789abcdef0123456789"
+        tag = base64.urlsafe_b64encode(sid.encode()).decode().rstrip("=")
+        d = home / "v2" / "sessions" / "2026" / "12" / "19" / f"16-00-00-000-session_{tag}"
+        d.mkdir(parents=True)
+        (d / "messages.jsonl").write_text(json.dumps({
+            "message_id": "msg-1", "turn_id": "turn_1",
+            "message": {"role": "assistant", "model": "DeepSeek-Flash", "timestamp": 1797670344000,
+                        "usage": {"input": 14795, "output": 424, "cacheRead": 5248, "cacheWrite": 0}}}) + "\n",
+            encoding="utf-8")
+        os.environ["AIMOST_MCODE_HOME"] = str(home)
+        self.addCleanup(os.environ.pop, "AIMOST_MCODE_HOME", None)
+        inp = {"session_id": sid, "turn_id": "turn_1", "cwd": str(proj), "hook_event_name": "Stop"}
+        r = hooks.run("inbox", json.dumps(inp), harness="mcode")
+        self.assertEqual((r.code, r.stdout), (0, ""))
+        from aimost import mcode_usage
+        rows = [json.loads(x) for x in mcode_usage.journal_path().read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(x["role"], x["fresh"], x["out"]) for x in rows], [("ops", 14795, 424)])
+
+    def test_a_claude_stop_records_nothing(self):
+        self.hook("inbox", hook_event_name="Stop")
+        from aimost import mcode_usage
+        self.assertFalse(mcode_usage.journal_path().exists())
+
+
 if __name__ == "__main__":
     unittest.main()
