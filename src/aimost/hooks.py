@@ -330,6 +330,13 @@ def inbox_hook(inp: dict) -> Result:
     name = role_of(sid, inp)
     if not name:
         return PASS
+    if ev == "Stop":   # the turn's tokens, before the inbox decides anything: an empty inbox still spent them
+        try:
+            rec = getattr(facts(inp), "record_usage", None)
+            if callable(rec):
+                rec(hook_input(inp))   # the adapter catches its own errors; the whole 10 s hook budget is ours
+        except (Exception, SystemExit):
+            pass
     if not codex:   # the map of roles: a closed session of the role is found without reading every transcript
         claude_store.note_role(name, sid, inp.get("transcript_path") or None, inp.get("cwd") or None)
     tid, label = "", None

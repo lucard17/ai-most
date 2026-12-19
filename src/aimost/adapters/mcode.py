@@ -197,6 +197,18 @@ def _pinned_dir(args: List[str]) -> Optional[str]:
     return None
 
 
+def record_usage(hook_input: dict) -> int:
+    """Record the token usage of the session the hook input names, when its directory names a role; never raises."""
+    try:
+        role = role_of(hook_input)
+        if not role:
+            return 0
+        from .. import mcode_usage
+        return mcode_usage.record(role, str(hook_input.get("session_id") or ""))
+    except Exception:
+        return 0
+
+
 def wake(name: str, *, model: Optional[str], args: List[str], flags: dict, unread: int) -> Optional[Tuple[List[str], str]]:
     sid = find(name)
     d = _pinned_dir([str(x) for x in args])
