@@ -59,6 +59,9 @@ While the mark exists, the peer guard sees every tool call, and a tool nobody li
   The scratch directories are `/tmp` (or `AIMOST_PEER_TMP`), the directories in `AIMOST_PEER_WRITABLE` (separated by `:`) and the lines of `<config>/peer-writable`.
   A path is resolved to its real location first, so a link out of `/tmp` does not help.
 - A command that starts with `AIMOST_CONFIRM=<id>` passes when that confirmation is unused and within its life (15 minutes by default); see section 4.
+- A command matching `confirm-deny` is refused in a peer turn too: no confirmation and no grant lifts it.
+- A refused shell command passes when a plugin's grant (`confirm.GRANTS`, for example a step of an agreed run) answers a reason for the role, the command and the hook input.
+  The grants are asked only for a command the read-only list refuses, and a grant opens no other command and no file write.
 - **Tools that only read** (for Claude Code `Read`, `Grep`, `Glob`, `WebFetch` and the like) pass.
   Any other tool is refused with a reason that names it: an MCP tool, a subagent tool (`Task`, `Agent`), a tool the harness's adapter does not list.
   The owner adds the tools they know never to write in `<config>/peer-tools`, one name per line, blank lines and `#` comments ignored.
@@ -291,8 +294,14 @@ flowchart TD
     F -- in WRITE_TOOLS, a file tool --> G{every path in a scratch directory}
     G -- yes --> P
     G -- no, or paths unreadable --> X[deny with a hint]
-    F -- Bash --> H{starts with AIMOST_CONFIRM, id fresh and unused}
-    H -- yes --> P
+    F -- Bash --> DN{matches confirm-deny}
+    DN -- yes --> X
+    DN -- no --> GR{refused by the read-only list, and a plugin's grant names it}
+    GR -- yes --> P
+    GR -- no --> H{starts with AIMOST_CONFIRM}
+    H -- yes --> H2{id fresh and unused}
+    H2 -- yes --> P
+    H2 -- no --> X
     H -- no --> I{every command read-only, every redirect in scratch}
     I -- yes --> P
     I -- no --> X
