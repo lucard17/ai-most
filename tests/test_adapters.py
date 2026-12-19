@@ -124,7 +124,7 @@ class FixtureAdapter(AdapterTest):
         self.assertEqual(cli_wake.resolve_adapter("liv"), {"live": True})
         self.assertEqual(cli_wake.resolve_adapter("plain"), {"live": False})
         self.assertEqual(cli_wake.resolve_adapter("claude"), {"live": True})
-        self.assertEqual(cli_wake.resolve_adapter("codex"), {"live": False})
+        self.assertEqual(cli_wake.resolve_adapter("codex"), {"live": True})
         self.assertIsNone(cli_wake.resolve_adapter("broken"))
         self.assertIsNone(cli_wake.resolve_adapter("nosuch"))
         self.assertIsNone(cli_wake.resolve_adapter("../evil"))
@@ -152,9 +152,9 @@ class NudgeShape(AdapterTest):
         self.assertEqual(p.kind, "nobody")
         self.assertIn("aimost wake add w", p.hint)
 
-    def test_the_bundled_claude_adapter_has_a_nudge_and_codex_none(self):
-        self.assertTrue(callable(getattr(adapters.load("claude"), "nudge", None)))
-        self.assertFalse(callable(getattr(codex_adapter, "nudge", None)))
+    def test_the_bundled_adapters_have_a_nudge(self):
+        for name in adapters.BUNDLED:
+            self.assertTrue(callable(getattr(adapters.load(name), "nudge", None)), name)
 
 
 class BrokenAdapter(AdapterTest):
@@ -212,7 +212,8 @@ class FakeCodex(AdapterTest):
 class CodexAdapter(FakeCodex):
     def test_interface(self):
         self.assertEqual((codex_adapter.NAME, codex_adapter.MODEL_FLAG), ("codex", "-m"))
-        self.assertFalse(adapters.has_live(codex_adapter))
+        self.assertTrue(adapters.has_live(codex_adapter))
+        self.assertTrue(codex_adapter.WAKE_DETACHED, "a resume is a whole turn: started detached, judged by the cursor")
         self.assertTrue(adapters.has_live(adapters.load("claude")))
 
     def test_an_unresolved_role_unwakes_with_the_hint_and_resumes_nothing(self):
@@ -232,7 +233,8 @@ class CodexAdapter(FakeCodex):
         self.hooked("cx", "sess-aaa")
         p = self.plan("cx", **self.entry(model="gpt-x"))
         self.assertEqual(p.kind, "launch")
-        self.assertFalse(p.live)
+        self.assertTrue(p.live)
+        self.assertTrue(p.detached)
         cx = p.argv[p.argv.index(self.exe):]               # run through the wrapper that keeps its stderr (``held``)
         self.assertEqual(cx, [self.exe, "exec", "-C", str(self.work), "-m", "gpt-x", "resume", "sess-aaa", cx[8]])
         self.assertIn("cx", cx[8])
@@ -281,6 +283,89 @@ class CodexAdapter(FakeCodex):
             p = self.plan("cx", **self.entry())
             self.assertNotIn("bypassPermissions", " ".join(p.argv))
         self.assertEqual(self.dlog().count("not applied"), 1)
+
+    # ── liveness and nudge: the thread writer lock, the rollout tail, `codex queue`
+
+    def codex_home(self):
+        d = self.tmp / "codex-home"
+        (d / "thread-writer-locks").mkdir(parents=True, exist_ok=True)
+        os.environ["CODEX_HOME"] = str(d)
+        self.addCleanup(os.environ.pop, "CODEX_HOME", None)
+        return d
+
+    def rollout(self, home, events, sid="sess-1"):
+        d = home / "sessions" / "2026" / "12" / "20"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"rollout-2026-12-20T00-00-00-{sid}.jsonl"
+        f.write_text("\n".join(['{"type":"session_meta","payload":{}}']
+                               + [json.dumps({"type": "event_msg", "payload": {"type": e}}) for e in events]) + "\n")
+        return f
+
+    def hold_writer(self, home, sid="sess-1"):
+        from aimost import oslock
+        f = open(home / "thread-writer-locks" / f"{sid}.lock", "a+")
+        oslock.flock(f, oslock.LOCK_EX | oslock.LOCK_NB)
+        self.addCleanup(f.close)
+        return f
+
+    def test_live_none_without_a_hook_named_session(self):
+        self.codex_home()
+        self.assertEqual(codex_adapter.live("cx"), "none")
+
+    def test_live_none_when_no_process_holds_the_writer_lock(self):
+        self.hooked("cx", "sess-1")
+        home = self.codex_home()
+        self.rollout(home, ["task_started", "task_complete"])
+        self.assertEqual(codex_adapter.live("cx"), "none", "a rollout alone is not a live session")
+        (home / "thread-writer-locks" / "sess-1.lock").write_text("")   # a stale lock file is free
+        self.assertEqual(codex_adapter.live("cx"), "none")
+
+    def test_live_idle_and_busy_from_the_lock_and_the_rollout_tail(self):
+        self.hooked("cx", "sess-1")
+        home = self.codex_home()
+        self.rollout(home, ["task_started", "task_complete"])
+        self.hold_writer(home)
+        self.assertEqual(codex_adapter.live("cx"), "idle")
+        self.rollout(home, ["task_started", "task_complete", "task_started"])
+        self.assertEqual(codex_adapter.live("cx"), "busy")
+        self.rollout(home, ["task_started", "turn_aborted"])
+        self.assertEqual(codex_adapter.live("cx"), "idle")
+
+    def test_live_no_answer_when_the_lock_is_held_but_the_rollout_cannot_tell(self):
+        self.hooked("cx", "sess-1")
+        home = self.codex_home()
+        self.hold_writer(home)
+        self.assertIsNone(codex_adapter.live("cx"), "no rollout: the query did not answer")
+        self.rollout(home, [])
+        self.assertIsNone(codex_adapter.live("cx"), "no task event in the rollout")
+
+    def test_nudge_queues_the_wake_prompt_into_the_session(self):
+        self.hooked("cx", "sess-1")
+        seen = []
+
+        def fake_run(argv, **kw):
+            seen.append(argv)
+            return mock.Mock(returncode=0, stdout="Queued message q for thread sess-1.", stderr="")
+
+        with mock.patch.object(codex_adapter.subprocess, "run", side_effect=fake_run):
+            got = codex_adapter.nudge("cx", "aimost dispatch → cx: 2 new in inbox — /inbox")
+        self.assertEqual(got, "ok")
+        self.assertEqual(seen[0][:5], [self.exe, "queue", "--thread", "sess-1", "--message"])
+        self.assertIn("2 new in the inbox", seen[0][5])
+        self.assertIn("aimost inbox unread cx --ack", seen[0][5])
+        self.assertNotIn("/inbox", seen[0][5].split("—")[-1])
+
+    def test_nudge_without_a_session_is_target_and_other_failures_are_fault(self):
+        self.assertEqual(codex_adapter.nudge("cx", "x")[0], "target")
+        self.hooked("cx", "sess-1")
+        with mock.patch.object(codex_adapter.subprocess, "run",
+                               return_value=mock.Mock(returncode=1, stdout="", stderr="Error: no rollout found for thread id sess-1\n")):
+            self.assertEqual(codex_adapter.nudge("cx", "x")[0], "target")
+        with mock.patch.object(codex_adapter.subprocess, "run",
+                               return_value=mock.Mock(returncode=1, stdout="", stderr="Error: something else\n")):
+            self.assertEqual(codex_adapter.nudge("cx", "aimost dispatch → cx: 1 new in inbox — /inbox")[0], "fault")
+        os.environ["AIMOST_CODEX_BIN"] = str(self.tmp / "no-such-codex")
+        self.assertEqual(codex_adapter.nudge("cx", "x")[0], "fault")
 
 
 class Mcode(AdapterTest):
@@ -1079,8 +1164,9 @@ class BundledDocs(unittest.TestCase):
         for m in self.defined(claude) - {"nudge"}:
             setattr(lacking, m, lambda *a, **k: None)
         self.assertNotEqual(self.documented(text, "claude"), self.defined(lacking))
-        self.assertEqual(self.documented(text.replace("| Absent: a live Codex", "| Present: a live Codex"), "codex")
-                         - self.documented(text, "codex"), {"nudge"})
+        self.assertEqual(self.documented(text.replace("| Absent: no list of live sessions, so a Codex session",
+                                                       "| Present: no list of live sessions, so a Codex session"), "codex")
+                         - self.documented(text, "codex"), {"sessions"})
         with self.assertRaises(AssertionError):
             self.column(self.methods_table(text), "gemini")
 

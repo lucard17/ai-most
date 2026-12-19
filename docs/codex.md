@@ -64,23 +64,28 @@ An event is still handed once while both run: the inbox is read through one curs
 Start the session with `AIMOST_ROLE=<role>` in its environment, the role being one whose bot the connection admits (`aimost bot add <role> --admit`).
 The first hook of that session names its session id to the *bridge*; the bundled `codex` *adapter* resumes exactly that session later and never another one.
 
-## 5. Waking a closed session
+## 5. Waking a session
 
 ```sh
-aimost wake add <role> --adapter codex --args -C --args <dir>
+aimost wake add <role> --adapter codex --args -C --args <dir> --relaunch on
 ```
 
 `<dir>` is the directory the session runs in.
-On an event for the role the dispatcher runs `codex exec <args> resume <session id> "<wake prompt>"`; the session reads its inbox through its `UserPromptSubmit` hook and answers in the thread.
+On an event for a closed role the dispatcher runs `codex exec <args> resume <session id> "<wake prompt>"`; the session reads its inbox through its `UserPromptSubmit` hook and answers in the thread.
 Codex's own flags go into `--args`, one per occurrence (for example `--args -s --args workspace-write`).
+`relaunch = "on"` is needed for a closed session to be resumed: the adapter has liveness, so the registry's default `warn` only sends the owner the start hint.
 
-### A session open in the terminal or the app is not resumed
+### A session open in the terminal or the app is nudged, not resumed
 
-Codex 0.174 runs an interactive session through a background `codex app-server` that stays after you close the terminal or the app and keeps the session to itself.
-While it runs, the dispatcher's resume fails with "thread … already has an active writer".
-The dispatcher reads that as a live session: the event stays unread, `dispatch.log` names the session as held by another process, and no wake failure is counted; the open session gets the event at its next turn.
-After you close the terminal or the app the hold can last for some time; the next event resumes the session once it clears (how long that is was not measured).
-A role the bridge wakes is therefore best kept without an open terminal or app: the open session gets what arrives at your next turn, while a wake of its own waits until it is closed and the hold clears.
+Codex 0.174 runs an interactive session through a background `codex app-server` that stays after you close the terminal or the app for about a minute and keeps the session to itself.
+While it runs (or while a `codex exec resume` turn does), the thread's writer lock `$CODEX_HOME/thread-writer-locks/<session>.lock` is held.
+The codex *adapter* probes that lock: held means a live session, and the tail of the session's rollout (`$CODEX_HOME/sessions/…/rollout-*<session>.jsonl`) says whether a turn runs — `task_started` is `busy`, `task_complete` or `turn_aborted` is `idle`.
+An idle live session is nudged with `codex queue --thread <session id> --message <wake prompt>`: the open session, or its daemon, runs the prompt as its next turn, and the session's own hooks hand the inbox.
+A busy session is left alone: its hooks hand the events at its next `Stop` or after a tool call.
+A closed one (the lock is free or gone) is resumed as above.
+The dispatcher's resume refused with "active writer" — a race of the lock probe — is still read as a live session: the event stays unread, `dispatch.log` names the session as held, and no wake failure is counted.
+
+Measured on 19 December 2026 (CLI 0.174.0, daemon 0.179.0, Linux): after closing the terminal the lock stayed held for 52 s, and a queued message in that time ran as a turn; a message queued with no lock waits in Codex's queue and is delivered at the next open of the session — which is why the nudge is sent only to a session whose lock is held.
 
 ## How a Codex turn is guarded
 
@@ -135,6 +140,8 @@ The app reads its list of sessions when it starts: a session begun in the CLI sh
 
 ## Not yet verified
 
-- The setup command, the *turn label*, the patch guard and the repeat at `Stop` on a live Codex: they are covered by the test suite against the hook inputs the probe recorded, not yet run on the stand.
-- A session open in the desktop app receiving a chat event without you typing: the dispatcher's resume starts a CLI copy of the session, not the app's window.
+- The setup command, the *turn label*, the patch guard and the repeat at `Stop` on a live Codex: they are covered by the test suite against the hook inputs the probe recorded.
+  On a live CLI 0.174.0 (19 December 2026, Linux): the hooks trusted in `/hooks` ran in `codex exec`, the first prompt put the session into the map, a peer event woke it by `codex exec resume`, the wake's turn carried the `wake` label, and with `--dangerously-bypass-approvals-and-sandbox` the session ran `aimost inbox put` and the answer arrived.
+  The thread writer lock and the rollout tail as liveness, and `codex queue` as the nudge of an idle open session, were also exercised on that CLI (with its daemon 0.179.0); the patch guard (`apply_patch`) and the repeat at `Stop` were not exercised live.
+- A session open in the desktop app receiving a chat event without you typing: the adapter's `live` should see the app's writer lock and `codex queue` should hand the turn to it; not tried on the app.
 - `.*` reaching an MCP tool and web search, and the hooks inside Codex's own sandbox: the probe has not called them yet.

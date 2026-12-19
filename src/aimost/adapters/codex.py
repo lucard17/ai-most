@@ -1,4 +1,5 @@
-"""The bundled ``codex`` adapter: ``codex exec resume <session> <prompt>``, fire-and-forget (no liveness).
+"""The bundled ``codex`` adapter: a closed session is resumed with ``codex exec resume <session> <prompt>``, a live
+idle one is nudged through ``codex queue``.
 
 The role resolves to a session only through the adapter's own map under the bridge's state directory
 (``adapters/codex-sessions.json``), never through what Codex recorded last (``--last`` is a stranger's session). The map
@@ -6,6 +7,15 @@ has two writers: a session joins it when it first speaks to the bridge through i
 role (``note_session``, called by the hook); a resume this adapter launches keeps the entry it resolved through.
 A codex session is recorded in the directory it started in, so the entry pins it in ``args`` (``-C <dir>``); with none
 pinned the role has no session of its name.
+
+Liveness comes from Codex's own thread writer lock (``$CODEX_HOME/thread-writer-locks/<session>.lock``): held while an
+open terminal, the desktop app, its ``codex app-server`` daemon or a running ``codex exec resume`` writes the session,
+free or gone otherwise. While it is held, the tail of the session's rollout (``$CODEX_HOME/sessions/…/rollout-*``)
+says whether a turn runs: ``task_started`` — ``busy``, ``task_complete`` or ``turn_aborted`` — ``idle``. A live idle
+session is nudged by queueing the wake prompt into the session (``codex queue --thread <id> --message <text>``): the
+open session, or the daemon still holding it, runs it as the next turn, and the session's own hooks hand the inbox.
+A wake launch is declared ``WAKE_DETACHED``: the dispatcher starts it detached and judges it by the inbox cursor, as
+before.
 
 The guards' facts: ``Bash`` and ``apply_patch`` write (a patch's paths read from its headers), and the turn source is the
 *turn label* ``<marks>/<role>.turn`` = ``{"turn_id", "source"}`` that the bridge's own ``UserPromptSubmit`` hook writes
@@ -17,9 +27,12 @@ keeps it through ``codex app-server``) is a live session, not a failed wake: the
 from __future__ import annotations
 
 from .. import oslock
+import glob
 import json
 import os
+import re
 import shutil
+import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
@@ -28,6 +41,8 @@ from .. import paths
 
 NAME = "codex"
 MODEL_FLAG = "-m"
+# The launch is `codex exec resume`, a whole turn: the dispatcher starts it detached and judges the inbox cursor.
+WAKE_DETACHED = True
 # ``compact`` is the harness's; ``wake-up`` and ``self-compact`` are the plugin's, typed into any pane.
 LIFECYCLE = ("compact", "wake-up", "self-compact")
 
@@ -141,7 +156,7 @@ def find(name: str) -> Optional[str]:
 
 def hint(name: str) -> str:
     return (f"`codex` in its directory with `AIMOST_ROLE={name}` set so its hook names the role (it then joins the map "
-            f"this adapter resumes by), and `aimost wake add {name} --adapter codex --args -C --args <dir>`")
+            f"this adapter resumes by), and `aimost wake add {name} --adapter codex --args -C --args <dir> --relaunch on`")
 
 
 def _pinned_dir(args: List[str]) -> Optional[str]:
@@ -156,6 +171,127 @@ def _pinned_dir(args: List[str]) -> Optional[str]:
 def _log(msg: str) -> None:
     from .. import dispatch
     dispatch.log(msg)
+
+
+def codex_home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path(os.path.expanduser("~")) / ".codex")
+
+
+def _writer_held(sid: str) -> bool:
+    """True while Codex's thread writer lock of the session is held by another process (an open terminal or desktop
+    app, its app-server daemon, or a running ``codex exec resume``). The lock file is never created here."""
+    p = codex_home() / "thread-writer-locks" / f"{sid}.lock"
+    try:
+        f = open(p, "r+b")
+    except OSError:
+        return False
+    try:
+        try:
+            oslock.flock(f, oslock.LOCK_SH | oslock.LOCK_NB)
+        except OSError:
+            return True
+        try:
+            oslock.flock(f, oslock.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    finally:
+        f.close()
+
+
+TAIL = 64 * 1024
+TAIL_CAP = 1024 * 1024
+
+
+def _rollout_file(sid: str) -> Optional[str]:
+    root = glob.escape(str(codex_home() / "sessions"))
+    hits = glob.glob(os.path.join(root, "*", "*", "*", f"rollout-*{glob.escape(sid)}*.jsonl"))
+    if not hits:
+        hits = glob.glob(os.path.join(root, "**", f"rollout-*{glob.escape(sid)}*.jsonl"), recursive=True)
+    return max(hits, key=os.path.getmtime) if hits else None
+
+
+def _tail_lines(path: str) -> List[str]:
+    with open(path, "rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        n = TAIL
+        while True:
+            f.seek(max(0, size - n))
+            data = f.read(n)
+            lines = data.decode("utf-8", "replace").splitlines()
+            if size <= n or n >= TAIL_CAP or len(lines) > 1:
+                break
+            n *= 2
+        return lines
+
+
+def _rollout_state(sid: str) -> Optional[str]:
+    """``busy`` while the last task event of the session's rollout is ``task_started``; ``idle`` after ``task_complete``
+    or ``turn_aborted``; None when there is no rollout, it is unreadable or holds no task event."""
+    p = _rollout_file(sid)
+    if not p:
+        return None
+    try:
+        lines = _tail_lines(p)
+    except OSError:
+        return None
+    for ln in reversed(lines):
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or d.get("type") != "event_msg":
+            continue
+        payload = d.get("payload") if isinstance(d.get("payload"), dict) else {}
+        kind = payload.get("type")
+        if kind == "task_started":
+            return "busy"
+        if kind in ("task_complete", "turn_aborted"):
+            return "idle"
+    return None
+
+
+def live(name: str) -> Optional[str]:
+    """``none`` when no process holds the role's session (the writer lock is free or gone); ``busy`` or ``idle`` from
+    the rollout tail while one does; None when the lock is held but the rollout cannot tell."""
+    sid = find(name)
+    if not sid:
+        return "none"
+    if not _writer_held(sid):
+        return "none"
+    return _rollout_state(sid)
+
+
+NEW_IN_RE = re.compile(r": (\d+) new in inbox")
+
+
+def nudge(name: str, text: str, *, fallback: bool = False):
+    """Queue the wake prompt into the role's session (``codex queue``): an open session, or the daemon still holding
+    it, runs it as the next turn. ``ok`` when queued, ``target`` when there is no session to queue into, ``fault``
+    when ``codex queue`` fails for another reason. ``fallback`` is accepted and ignored: the queue is the only way."""
+    sid = find(name)
+    if not sid:
+        return "target", "no session in the adapter map for this role"
+    binary = codex_bin()
+    if shutil.which(binary) is None:
+        return "fault", f"the codex binary {binary!r} is not on PATH"
+    message = text
+    m = NEW_IN_RE.search(text)
+    if m:
+        from .. import dispatch
+        message = dispatch.wake_prompt(name, int(m.group(1)))
+    try:
+        r = subprocess.run([binary, "queue", "--thread", sid, "--message", message],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return "fault", f"codex queue: {type(e).__name__}: {e}"
+    if r.returncode == 0:
+        return "ok"
+    line = " ".join((r.stderr or r.stdout or "").split())[:200] or f"codex queue exited {r.returncode}"
+    if "no rollout found" in line or "invalid thread" in line:
+        return "target", line
+    return "fault", line
 
 
 def wake(name: str, *, model: Optional[str], args: List[str], flags: dict, unread: int) -> Optional[Tuple[List[str], str]]:
