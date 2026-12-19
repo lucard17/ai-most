@@ -8,7 +8,7 @@ While the "peer turn" mark is set, or the harness's *[adapter](../../../../../do
 
 Writing and network commands on a peer's post MUST NOT run without a one-time *[owner](../../../../../docs/glossary.md#owner)* confirmation (`AIMOST_CONFIRM=<id>`) or a plugin's grant: a function of `confirm.GRANTS`, given the role, the command and the hook input, that answers a reason SHALL let that command through, as the confirmation guard asks the same list.
 A command matching `confirm-deny` MUST NOT pass in a peer turn, on a grant or on a confirmation: the deny list is checked before the grants.
-The grants SHALL be asked for a shell command the read-only list refuses and for no other.
+The grants SHALL be asked for a shell command the read-only list refuses and that matches no `confirm-deny` pattern, and for no other.
 A grant MUST NOT pass a file-writing tool call, and an exception in a grant function counts as no reason.
 
 What a file write is — the tool names that write, the paths one writes, and the tools known not to write — is a fact of the harness, named by the bundled *adapter* of the harness whose hook asks (its module constants `WRITE_TOOLS` and `READ_TOOLS`), read without calling the *adapter* and never from a shadowing one.

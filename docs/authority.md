@@ -296,13 +296,13 @@ flowchart TD
     G -- no, or paths unreadable --> X[deny with a hint]
     F -- Bash --> DN{matches confirm-deny}
     DN -- yes --> X
-    DN -- no --> I{every command read-only, every redirect in scratch}
-    I -- yes --> P
-    I -- no --> GR{a plugin's grant names this command}
+    DN -- no --> GR{refused by the read-only list, and a plugin's grant names it}
     GR -- yes --> P
     GR -- no --> H{starts with AIMOST_CONFIRM, id fresh and unused}
     H -- yes --> P
-    H -- no --> X
+    H -- no --> I{every command read-only, every redirect in scratch}
+    I -- yes --> P
+    I -- no --> X
     F -- any other tool --> T{named in peer-tools}
     T -- yes --> P
     T -- no --> X

@@ -1391,7 +1391,10 @@ def peer_guard(inp: dict) -> Result:
     cmd = str(ti.get("command") or "")
     denied = confirm.match(cmd, confirm.patterns("deny"))
     if denied:
-        return deny(inp, f"{pre}; this command is never allowed (pattern «{denied}», confirm-deny). {how}")
+        hint = confirm.deny_hints().get(denied)
+        return deny(inp, f"{pre}; this command is never allowed (pattern «{denied}», confirm-deny). Only by the "
+                         "owner's word in the session itself — write to the owner in the thread what is needed and why."
+                         + (f" Hint: {hint}" if hint else ""))
     ro = read_only_reason(cmd, cwd)
     if ro:
         # a plugin's grant (e.g. a step of an agreed run) passes its own command without a confirmation card; the

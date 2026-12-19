@@ -483,7 +483,7 @@ class PeerGuard(ChatWorld, HookTest):
         seen = []
 
         def grant(role, cmd, inp):
-            seen.append((role, cmd))
+            seen.append((role, cmd, inp.get("tool_name")))
             return "step of an agreed run" if cmd == "ansible-playbook deploy.yml" else None
 
         confirm.GRANTS.append(grant)
@@ -495,9 +495,9 @@ class PeerGuard(ChatWorld, HookTest):
                                              tool_input={"file_path": str(self.ws / "src" / "a.py")})),
                         "a grant opens no file write")
         self.assertPasses("git log -1")
-        self.assertEqual(seen, [(self.ROLE, "ansible-playbook deploy.yml"),
-                                (self.ROLE, "ansible-playbook deploy.yml --check && git push"),
-                                (self.ROLE, "git push origin main")],
+        self.assertEqual(seen, [(self.ROLE, "ansible-playbook deploy.yml", "Bash"),
+                                (self.ROLE, "ansible-playbook deploy.yml --check && git push", "Bash"),
+                                (self.ROLE, "git push origin main", "Bash")],
                          "only a command the read-only list refuses asks the grants")
 
     def test_a_grant_does_not_lift_the_deny_list(self):
@@ -511,6 +511,7 @@ class PeerGuard(ChatWorld, HookTest):
         self.assertEqual(asked, [], "the deny list is checked before the grants")
         self.confirmed("de00de00", commands=["psql -c 'DELETE FROM t WHERE id=1'"])
         self.assertDenied("AIMOST_CONFIRM=de00de00 psql -c 'DELETE FROM t WHERE id=1'")
+        self.assertEqual(asked, [], "a prefixed deny-list command asks no grant either")
 
     def test_a_grant_that_raises_is_no_grant(self):
         """authority spec: a failing grant function abstains; the guard refuses as without it and asks the next one."""
