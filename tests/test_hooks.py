@@ -476,6 +476,56 @@ class PeerGuard(ChatWorld, HookTest):
         self.assertDenied("AIMOST_CONFIRM=c0ffee01 glab mr merge 6 -R g/api")
         self.assertPasses("AIMOST_CONFIRM=c0ffee01 glab mr merge 5 -R g/api")
 
+    def test_a_grant_lets_a_step_command_pass(self):
+        """authority spec: a plugin's grant passes its own shell command in a peer turn; another command and a file write
+        stay refused, and a read-only command asks no grant."""
+        self.peer_post()
+        seen = []
+
+        def grant(role, cmd, inp):
+            seen.append((role, cmd))
+            return "step of an agreed run" if cmd == "ansible-playbook deploy.yml" else None
+
+        confirm.GRANTS.append(grant)
+        self.addCleanup(confirm.GRANTS.pop)
+        self.assertPasses("ansible-playbook deploy.yml")
+        self.assertDenied("ansible-playbook deploy.yml --check && git push")
+        self.assertDenied("git push origin main")
+        self.assertTrue(self.denied(self.hook("peer-guard", tool_name="Write",
+                                             tool_input={"file_path": str(self.ws / "src" / "a.py")})),
+                        "a grant opens no file write")
+        self.assertPasses("git log -1")
+        self.assertEqual(seen, [(self.ROLE, "ansible-playbook deploy.yml"),
+                                (self.ROLE, "ansible-playbook deploy.yml --check && git push"),
+                                (self.ROLE, "git push origin main")],
+                         "only a command the read-only list refuses asks the grants")
+
+    def test_a_grant_does_not_lift_the_deny_list(self):
+        """authority spec: confirm-deny is checked before the grants — nothing lifts it in a peer turn."""
+        self.peer_post()
+        asked = []
+        confirm.GRANTS.append(lambda role, cmd, inp: asked.append(cmd) or "granted")
+        self.addCleanup(confirm.GRANTS.pop)
+        self.assertDenied("psql -c 'DELETE FROM t WHERE id=1'")
+        self.assertDenied("psql -c 'DELETE FROM t WHERE id=1' && git push origin main")
+        self.assertEqual(asked, [], "the deny list is checked before the grants")
+        self.confirmed("de00de00", commands=["psql -c 'DELETE FROM t WHERE id=1'"])
+        self.assertDenied("AIMOST_CONFIRM=de00de00 psql -c 'DELETE FROM t WHERE id=1'")
+
+    def test_a_grant_that_raises_is_no_grant(self):
+        """authority spec: a failing grant function abstains; the guard refuses as without it and asks the next one."""
+        self.peer_post()
+
+        def broken(role, cmd, inp):
+            raise RuntimeError("plugin down")
+
+        confirm.GRANTS.append(broken)
+        confirm.GRANTS.append(lambda role, cmd, inp: "step of an agreed run" if cmd == "ansible-playbook deploy.yml" else None)
+        self.addCleanup(confirm.GRANTS.pop)
+        self.addCleanup(confirm.GRANTS.pop)
+        self.assertPasses("ansible-playbook deploy.yml")
+        self.assertDenied("git push origin main")
+
     def test_relative_redirects_follow_cd_and_cwd(self):
         self.peer_post()
         ws, tools = str(self.ws), str(self.ws / "tools")

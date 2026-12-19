@@ -1389,6 +1389,19 @@ def peer_guard(inp: dict) -> Result:
                              f"{bad[0]}. {how}")
         return PASS
     cmd = str(ti.get("command") or "")
+    denied = confirm.match(cmd, confirm.patterns("deny"))
+    if denied:
+        return deny(inp, f"{pre}; this command is never allowed (pattern «{denied}», confirm-deny). {how}")
+    ro = read_only_reason(cmd, cwd)
+    if ro:
+        # a plugin's grant (e.g. a step of an agreed run) passes its own command without a confirmation card; the
+        # confirmation guard asks the same list. A read-only command asks nobody, and a deny pattern was checked first
+        for fn in confirm.GRANTS:
+            try:
+                if fn(name, cmd, inp):
+                    return PASS
+            except Exception:
+                continue
     m = confirm.LEADING_RE.match(cmd)
     if m:
         refused = merge_refused(name, m.group(1), cmd, inp)
@@ -1402,9 +1415,8 @@ def peer_guard(inp: dict) -> Result:
         if why:
             return deny(inp, f"{pre}; confirmation {m.group(1)} cannot be used: {why}. {how}")
         return PASS
-    why = read_only_reason(cmd, cwd)
-    if why:
-        return deny(inp, f"{pre}: «{why}» is not allowed here, so the whole command is refused. The commands of it "
+    if ro:
+        return deny(inp, f"{pre}: «{ro}» is not allowed here, so the whole command is refused. The commands of it "
                          "that only read — a reply in the thread with `aimost post`, `aimost thread`, `git log` — pass "
                          f"when run as a command on its own. {how}")
     return PASS
