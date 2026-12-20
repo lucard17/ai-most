@@ -308,6 +308,41 @@ class SessionMode(IsolatedTest):
         self.assertIsInstance(d["at"], int)
         self.assertNotEqual(self.aimost("inbox", "global-mode", "on").returncode, 0)
 
+    def test_a_broken_global_file_reads_as_auto(self):
+        f = paths.inbox_dir() / inbox.GLOBAL_MODE_FILE
+        f.parent.mkdir(parents=True, exist_ok=True)
+        for data in (b"", b"on 1700000000\n", b"\xff\xfe\x00"):
+            f.write_bytes(data)
+            self.assertEqual(inbox.global_mode_value(), ("auto", None), data)
+            self.assertEqual(inbox.mode_of("r", has_bot=lambda x: False), ("cli", "default"))
+
+    def test_cli_mode_line_shows_the_global_value_and_the_own_one(self):
+        inbox.set_mode("ops", "chat")
+        inbox.set_global_mode("cli")
+        r = self.aimost("inbox", "mode", "ops", env=self.claude_listing([]))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.startswith("cli (global since "), r.stdout)
+        self.assertIn("own chat", r.stdout)
+        env = self.claude_listing([{"name": "ops", "kind": "background", "status": "idle"}])
+        r = self.aimost("inbox", "mode", "ops", env=env)
+        self.assertIn("→ chat (background; own chat)", r.stdout)
+
+    def test_put_with_global_cli_spares_a_live_background_session(self):
+        inbox.set_global_mode("cli")
+        env = self.claude_listing([{"name": "ops", "kind": "background", "status": "idle"}])
+        r = self.aimost("inbox", "put", "ops", "--from", "hash", "hi", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("CLI mode", r.stderr)
+        r = self.aimost("inbox", "put", "fg", "--from", "hash", "hi", env=self.claude_listing([]))
+        self.assertIn("fg is in CLI mode", r.stderr)
+
+    def test_receipt_follows_the_background_fact_under_global_cli(self):
+        from aimost import link
+        inbox.set_global_mode("cli")
+        with mock.patch("aimost.dispatch.is_background", side_effect=lambda r: r == "ops"):
+            self.assertEqual(link.receipt("ops"), "mailbox_with_mail")
+            self.assertEqual(link.receipt("fg"), "keyboard")
+
     def test_put_into_cli_session_tells_sender(self):
         r = self.aimost("inbox", "put", "mp-harness", "--from", "hash", "hi")
         self.assertEqual(r.returncode, 0)

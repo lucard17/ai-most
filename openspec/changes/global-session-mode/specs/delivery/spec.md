@@ -32,5 +32,20 @@ Test: `tests/test_inbox.py` (SessionMode.test_global_auto_returns_every_role_to_
 
 #### Scenario: a missing file reads as auto
 - **WHEN** no `.global-mode` file exists
-- **THEN** `aimost inbox global-mode --json` prints `{"value": "auto", "at": null}`, and after `aimost inbox global-mode chat` it prints `chat` with the time it was set
+- **THEN** `aimost inbox global-mode --json` prints `{"value": "auto", "at": null}`; after `aimost inbox global-mode chat`, `--json` prints `value` `chat` and `at` the time it was set
 Test: `tests/test_inbox.py` (SessionMode.test_global_mode_json_and_missing_file) — NEW
+
+#### Scenario: a broken global file reads as auto
+- **WHEN** `.global-mode` is empty, holds an unknown value or is not text
+- **THEN** the global mode is `auto` and every role derives its own mode as without the file
+Test: `tests/test_inbox.py` (SessionMode.test_a_broken_global_file_reads_as_auto) — NEW
+
+#### Scenario: the guards keep the role's own label under a global mode
+- **WHEN** the global mode is `cli` and the role has its own mode `chat`, or the global mode is `chat` and the role's own mode is `cli`
+- **THEN** the question guards decide where a blocking question goes and whether a *[card](../../../../../docs/glossary.md#card)* to the *owner* is refused by the role's own mode, exactly as without the global mode
+Test: `tests/test_hooks.py` (AskGuard.test_global_mode_does_not_change_where_the_question_goes, AskGuardAuto.test_global_mode_leaves_the_auto_place_alone) — NEW
+
+#### Scenario: a live background session keeps the mail receipt and the put line under a global cli
+- **WHEN** the global mode is `cli` and a session named `ops` is live in the background
+- **THEN** a chat post to `ops` gets the mail receipt rather than the keyboard, and `aimost inbox put ops` does not print that `ops` is in CLI mode; a session not in the background gets the keyboard receipt and that line
+Test: `tests/test_inbox.py` (SessionMode.test_receipt_follows_the_background_fact_under_global_cli, SessionMode.test_put_with_global_cli_spares_a_live_background_session) — NEW

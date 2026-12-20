@@ -183,7 +183,8 @@ def load_routes(c: Connection) -> Tuple[List[dict], Optional[Path]]:
 # ── receipts ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def receipt(role: str) -> str:
     try:
-        mode = inbox.mode_of(role)[0]
+        from . import dispatch
+        mode = inbox.mode_of(role, background=dispatch.is_background(role))[0]
     except Exception:
         mode = "chat"
     return "keyboard" if mode == "cli" else "mailbox_with_mail"

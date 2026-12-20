@@ -103,7 +103,8 @@ def main(argv: List[str]) -> int:
             # without --from — the sending session's own name (AIMOST_ROLE or its title), not an anonymous «?»
             box.put(a.text, sender=a.sender or inbox.session_name() or "", kind=a.kind, via=a.via, role=a.sender_role, channel=a.channel,
                     thread=a.thread, post=a.post)
-            if inbox.mode_of(a.role)[0] == "cli":
+            from . import dispatch
+            if inbox.mode_of(a.role, background=dispatch.is_background(a.role))[0] == "cli":
                 print(f"aimost inbox: {a.role} is in CLI mode — it is woken if idle and live, otherwise it answers when its owner runs /inbox (event stored)",
                       file=sys.stderr)
             return 0

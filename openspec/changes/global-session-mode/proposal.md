@@ -14,6 +14,6 @@ No value in the *[bridge](../../../docs/glossary.md#bridge)* puts every role in 
 ## Impact
 
 - Affected specs: `delivery` (one requirement added).
-- Affected code: `src/aimost/inbox.py` (`global_mode_value`, `set_global_mode`, `global_mode_line`; `mode_of`, `mode_line`), `src/aimost/cli_inbox.py` (`global-mode`).
-- Affected tests: `tests/test_inbox.py` (SessionMode).
+- Affected code: `src/aimost/inbox.py` (`global_mode_value`, `set_global_mode`, `global_mode_line`; `mode_of`, `mode_line`), `src/aimost/cli_inbox.py` (`global-mode`; the put line passes the background fact), `src/aimost/hooks.py` (`ask_guard`, `card_guard` read the role's own mode file, never the global mode), `src/aimost/link.py` (`receipt` passes the background fact).
+- Affected tests: `tests/test_inbox.py` (SessionMode), `tests/test_hooks.py` (AskGuard, AskGuardAuto).
 - Deployment: none — no file means `auto`, the behaviour of today; the switch in the panel of `ai-most-agents` calls `aimost inbox global-mode`.
