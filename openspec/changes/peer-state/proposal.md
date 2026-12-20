@@ -14,7 +14,7 @@ Those commands write the role's own state and nothing else, yet the peer guard r
   A line whose expression does not compile is skipped.
 - In a peer turn a shell command matching a template SHALL pass, as a command of the read-only list does.
   A variable set before the command — an assignment, a `for`/`select` loop variable, `read`, `printf -v` — or earlier in the chain makes it no state command; a wrapper before it matches no template, and a command word with `$`, a back-tick, a glob or a brace expansion MUST NOT pass.
-  A command named by a path inside a *scratch directory* at that point of the chain MUST NOT pass, and a `cd` behind `&&`, `||`, `|` or inside an `if`/loop/group command leaves the directory unknown so a relative path does not pass.
+  A command named by a path inside a *scratch directory* at that point of the chain MUST NOT pass, and a `cd` that may not change the directory of the rest of the chain (`&&`, `||`, `|`, `|&`, `&`, an `if`/loop/group) leaves the directory unknown so a relative path does not pass.
   A command with a read rule of its own is checked by that rule, never by a template.
   A command matching `confirm-deny` MUST NOT pass on a template either — as the command itself or inside a substitution — and another command of the chain is checked as usual.
 - A state template opens no file-writing tool call; files still pass only into the scratch directories.

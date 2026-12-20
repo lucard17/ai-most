@@ -16,7 +16,7 @@ A variable set before the command — an assignment, a `for`/`select` loop varia
 A wrapper before it matches no template, and a command word carrying `$`, a back-tick, a glob or a brace expansion MUST NOT pass: the expansion, not the word matched, would pick the file.
 
 A command named by a path inside a *[scratch directory](../../../../../docs/glossary.md#scratch-directory)* (as of that point of the chain) MUST NOT pass on a template: the session may have written that file itself.
-A `cd` that may not run — behind `&&`, `||`, `|`, or inside an `if`/loop/group command — leaves the directory unknown, so a relative path MUST NOT pass on a template.
+A `cd` that may not change the directory of the rest of the chain — behind `&&`, `||`, `|`, `|&`, `&`, or inside an `if`/loop/group command — leaves the directory unknown, so a relative path MUST NOT pass on a template.
 
 A command with a read rule of its own is checked by that rule, never by a template.
 A state template MUST NOT pass a command matching `confirm-deny`, as the command itself or inside a substitution; it opens no file-writing tool call, and another command of the chain is checked as usual.
