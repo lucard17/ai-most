@@ -445,28 +445,41 @@ class PeerGuard(ChatWorld, HookTest):
         self.assertDenied("dbq -w 'delete'")
 
     def test_a_state_command_passes_in_a_peer_turn(self):
-        """authority spec: <config>/peer-state templates let a peer turn write the session's own state — self-compact,
-        a step mark, a reminder — and nothing else: arguments after the template are free, a variable or a wrapper
-        before the command, another command of the chain and a write outside scratch stay refused."""
+        """authority spec: <config>/peer-state templates let a peer turn write the session's own state — compress its
+        context, mark a step, set a reminder — and nothing else: arguments after the template are free, a variable
+        (an assignment, a loop variable, `read`) or a wrapper before the command, a command named by a path in a
+        scratch directory, a command with a read rule of its own, another command of the chain and a write outside
+        scratch stay refused."""
         cfg = paths.config_dir()
         cfg.mkdir(parents=True, exist_ok=True)
-        (cfg / "peer-state").write_text("# l17: state writes\n"
-                                        "aia compact request\n"
-                                        "self-compact request\n"
-                                        "sl-deploy-window (done|wait|skip|now)\n")
+        (cfg / "peer-state").write_text("# owner: state writes\n"
+                                        "state-cli compact request\n"
+                                        "compact request\n"
+                                        "deploy-window (done|wait|skip|now)\n"
+                                        "aimost remind add\n")
         self.peer_post()
-        for c in ['aia compact request "focus"', "aia compact request", "self-compact request 'x'",
-                  "/home/l17/p/l17/agents/bin/self-compact request x",
-                  "cd repo && aia compact request x", "sl-deploy-window done 2 --proof x",
-                  "sl-deploy-window wait 2 --why 'l17' --until 18:00", "sl-deploy-window skip 3 --why x",
-                  "sl-deploy-window now"]:
+        for c in ['state-cli compact request "focus"', "state-cli compact request", "compact request 'x'",
+                  "/opt/tools/compact request x", "cd repo && state-cli compact request x",
+                  "deploy-window done 2 --proof x", "deploy-window wait 2 --why 'owner' --until 18:00",
+                  "deploy-window skip 3 --why x", "deploy-window now",
+                  'aimost remind add 15:00 "check the run"', "aimost remind list"]:
             self.assertPasses(c)
-        for c in ["mytool sync", "aia compact", "aia compact other x", "self-compact", "sl-deploy-window kill",
-                  "sl-deploy-window ${ACTION}", "AIMOST_ROLE=other aia compact request x",
-                  "AIMOST_ROLE=other; aia compact request x", "env AIMOST_ROLE=other aia compact request x",
-                  "time aia compact request x", "timeout 30 aia compact request x",
-                  "aia compact request x && git push origin main", "aia compact request x; rm -rf /home/x",
-                  "aia compact request x > /home/x", 'aia compact request "$(git push)"']:
+        self.assertPasses("./state-cli compact request x", cwd=str(self.ws))
+        for c in ["mytool sync", "state-cli compact", "state-cli compact other x", "compact", "deploy-window kill",
+                  "deploy-window ${ACTION}", "AIMOST_ROLE=other state-cli compact request x",
+                  "AIMOST_ROLE=other; state-cli compact request x", "env AIMOST_ROLE=other state-cli compact request x",
+                  "time state-cli compact request x", "timeout 30 state-cli compact request x",
+                  "for AIMOST_ROLE in other; do state-cli compact request x; done",
+                  "for X in 1; do deploy-window done 1; done",
+                  "read AIMOST_ROLE < f; state-cli compact request x",
+                  f"{self.scratch.as_posix()}/state-cli compact request x",
+                  f"{self.ws.as_posix()}/temp/compact request x",
+                  f"cd {self.ws.as_posix()}/temp && ./compact request x",
+                  "state-cli compact request x && git push origin main",
+                  "state-cli compact request x; rm -rf /home/x",
+                  "state-cli compact request x > /home/x", 'state-cli compact request "$(git push)"',
+                  "aimost remind add --role other 15:00 x", "aimost remind add 15:00 $X",
+                  "aimost remind add 15:00 a*"]:
             self.assertDenied(c)
 
     def test_a_broken_state_template_is_skipped_and_an_unreadable_file_adds_nothing(self):
@@ -474,24 +487,28 @@ class PeerGuard(ChatWorld, HookTest):
         template and the guard refuses the state commands as without it."""
         cfg = paths.config_dir()
         cfg.mkdir(parents=True, exist_ok=True)
-        (cfg / "peer-state").write_text("aia compact (\nself-compact request\n")
+        (cfg / "peer-state").write_text("state-cli compact (\ncompact request\n")
         self.peer_post()
-        self.assertDenied("aia compact request x")
-        self.assertPasses("self-compact request x")
+        self.assertDenied("state-cli compact request x")
+        self.assertPasses("compact request x")
         (cfg / "peer-state").unlink()
         (cfg / "peer-state").mkdir()   # a directory cannot be read as the file
-        self.assertDenied("self-compact request x")
+        self.assertDenied("compact request x")
         self.assertEqual(hooks.peer_state_templates()[1], False)
 
     def test_the_deny_list_is_checked_before_a_state_template(self):
-        """authority spec: a command matching confirm-deny never runs in a peer turn, on a state template either."""
+        """authority spec: a command matching confirm-deny never runs in a peer turn, on a state template either —
+        not as the command itself and not inside a substitution."""
         cfg = paths.config_dir()
         cfg.mkdir(parents=True, exist_ok=True)
-        (cfg / "peer-state").write_text("sl-deploy-window (done|wait|skip|now)\n")
-        (cfg / "confirm-deny").write_text("\\bsl-deploy-window\\b\\s+skip\\b\n")
+        (cfg / "peer-state").write_text("deploy-window (done|wait|skip|now)\n")
+        (cfg / "confirm-deny").write_text("^deploy-window\\s+skip\n")
         self.peer_post()
-        self.assertPasses("sl-deploy-window done 1 --proof x")
-        self.assertDenied("sl-deploy-window skip 1 --why x")
+        self.assertPasses("deploy-window done 1 --proof x")
+        self.assertPasses("echo $(deploy-window done 1)")
+        self.assertDenied("deploy-window skip 1 --why x")
+        self.assertDenied("echo $(deploy-window skip 1)")
+        self.assertDenied('echo "x $(deploy-window skip 1)"')
 
     def test_edit_write_only_in_scratch(self):
         self.peer_post()

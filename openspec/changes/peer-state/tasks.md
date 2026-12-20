@@ -10,7 +10,7 @@ Verify: `AIMOST_IT=0 python3 -m unittest tests.test_hooks.PeerGuard tests.test_s
 
 ## 2. Documents
 
-- [x] `docs/authority.md` §3 (the `peer-state` file and its rules), the peer guard's decision chart and §7 (the trusted settings files).
+- [x] `docs/authority.md` §3 (the `peer-state` file and its rules), the peer guard's decision chart and §7 (the trusted settings files); `SECURITY.md` (the trusted owner files).
 
 Verify: `python3 -m unittest tests.test_glossary tests.test_openspec_shape tests.test_prose_lines -v` — the check must catch: a term used without its link, a requirement without its test.
 

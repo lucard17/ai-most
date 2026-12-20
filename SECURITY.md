@@ -23,7 +23,7 @@ That rests on the server's default permissions, under which a bot cannot edit or
 The bridge and the edge must be updated together: a new bridge with an old edge gets no card, and an old bridge with a new edge gets no press counted.
 The edge must also be unreachable from the machines that run agents: it trusts a press by the callback's user id, and `aimost setup --check` warns when it answers from the machine.
 
-The rule does not stop a command the guard's patterns do not recognise (for instance a direct call of the code host's merge API with `curl`), nor an edit of the owner's files the session can write (`peer-tools`, `peer-readonly`, `confirm-patterns`, `confirm-deny`, the marks `.chat` and `.peer`).
+The rule does not stop a command the guard's patterns do not recognise (for instance a direct call of the code host's merge API with `curl`), nor an edit of the owner's files the session can write (`peer-tools`, `peer-readonly`, `peer-state`, `confirm-patterns`, `confirm-deny`, the marks `.chat` and `.peer`).
 These are not protected while the session and the bridge share an operating-system user; the remedy is OS-level isolation.
 
 A role session is trusted but steerable: the hooks, the confirmations and the sender weights guard against its mistakes and against text it was fed, not against a session that sets out to defeat its own machine.

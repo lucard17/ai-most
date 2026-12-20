@@ -1069,18 +1069,31 @@ def peer_state_templates() -> Tuple[List[List["re.Pattern"]], bool]:
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
-def state_command(words: List[str], templates, assigned: Sequence[str] = ()) -> bool:
+def state_command(words: List[str], templates, assigned: Sequence[str] = (),
+                  cwd: Optional[str] = None) -> bool:
     """Whether the words of a command segment start with a template of peer-state: the basename of the first word
     matches the template's first expression and the arguments match the rest in order. A variable before the command
     or set earlier in the chain makes it no state command: a variable may change what the command writes, as for
-    ``aimost remind``."""
+    ``aimost remind``. A command named by a path inside a scratch directory is refused: the session may have written
+    that file itself."""
     if not words or assigned or ASSIGNMENT.match(words[0]):
         return False
-    head, args = os.path.basename(words[0]), words[1:]
+    head = words[0]
+    if "/" in head or (os.sep != "/" and os.sep in head) or head.startswith("~"):
+        p = _from_git_bash(os.path.expanduser(head))
+        if p is None:
+            return False
+        if not os.path.isabs(p):
+            if cwd is None:
+                return False
+            p = os.path.join(cwd, p)
+        if in_scratch(p, cwd):
+            return False
+    name, args = os.path.basename(head), words[1:]
     for pats in templates:
         if len(pats) > len(args) + 1:
             continue
-        if pats[0].fullmatch(head) and all(p.fullmatch(a) for p, a in zip(pats[1:], args)):
+        if pats[0].fullmatch(name) and all(p.fullmatch(a) for p, a in zip(pats[1:], args)):
             return True
     return False
 
@@ -1298,12 +1311,17 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         if w and w[0] in ("for", "select"):
             if len(w) < 2 or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", w[1]):
                 return w[0] + " (not a plain word list)"
+            assigned.append(w[1] + "=")   # the loop variable is set for every command inside the loop
             continue
         while w and w[0] in SHELL_WORDS:
             w = w[1:]
-        if state_command(w, state, assigned):
+        # A command with a read rule of its own (aimost remind, git, …) is checked by that rule, never a template.
+        if w and os.path.basename(w[0]) not in READ_RULES and state_command(w, state, assigned, cwd):
+            hit = confirm.match(shlex.join(w), confirm.patterns("deny"))
+            if hit:
+                return f"a state template never passes confirm-deny «{hit}»: {shlex.join(w)}"
             continue
-        while w and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0]):
+        while w and ASSIGNMENT.match(w[0]):
             assigned.append(w[0].split("=", 1)[0] + "=")
             w = w[1:]
         # xargs <flags> <command> — the command it calls is checked; an unknown flag or an abbreviated long one is
@@ -1336,18 +1354,20 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
                 assigned.append("env")
                 # -S/--split-string runs a string as a command line, -u takes a value read as the command here
                 for x in w[1:]:
-                    if not x.startswith("-") and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", x):
+                    if not x.startswith("-") and not ASSIGNMENT.match(x):
                         break                                 # the command: its own options are its rule's
                     if x.startswith("-") and x not in ENV_OPTS:
                         return f"env {x}"
             w = w[1:]
-            while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or re.match(r"^[A-Za-z_]+=", w[0])):
-                if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0]):
+            while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or ASSIGNMENT.match(w[0])):
+                if ASSIGNMENT.match(w[0]):
                     assigned.append(w[0].split("=", 1)[0] + "=")
                 w = w[1:]
         if not w:
             continue
         headw, args = os.path.basename(w[0]), w[1:]
+        if headw == "read":
+            assigned += [x + "=" for x in args if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", x)]
         rule = READ_RULES.get(headw)
         if rule:
             why = rule(args, PeerContext(cwd, in_scratch, assigned, raw))

@@ -7,11 +7,16 @@ While the "peer turn" mark is set, or the harness's *[adapter](../../../../../do
 - relative paths, resolved against a `cd` in the chain or the session directory.
 
 `<config>/peer-state` names commands that write the session's own state — compressing its context, marking a step of a deploy window, setting a *[reminder](../../../../../docs/glossary.md#reminder)*.
-The file holds one command template per line, blank lines and `#` comments ignored; a template is whitespace-separated words, each a regular expression matched whole, the first against the basename of the command and the following against its arguments in order; words after the template are free arguments.
+The file holds one command template per line, blank lines and `#` comments ignored; a template is whitespace-separated words, each a regular expression matched whole, the first against the basename of the command and the following against its arguments in order.
+Words after the template are free arguments, so an option that must not pass is matched by a template word.
 A line whose expression does not compile is skipped.
 
-A shell command matching a template SHALL pass, as a command of the read-only list does; a variable before the command or set earlier in the chain makes it no state command, and a wrapper before it matches no template.
-A state template MUST NOT pass a command matching `confirm-deny`, opens no file-writing tool call, and another command of the chain is checked as usual.
+A shell command matching a template SHALL pass, as a command of the read-only list does.
+A variable set before the command — an assignment, a `for`/`select` loop variable, `read` — or anywhere earlier in the chain makes it no state command, and a wrapper before it matches no template.
+A command named by a path inside a *[scratch directory](../../../../../docs/glossary.md#scratch-directory)* MUST NOT pass on a template: the session may have written that file itself.
+
+A command with a read rule of its own is checked by that rule, never by a template.
+A state template MUST NOT pass a command matching `confirm-deny`, as the command itself or inside a substitution; it opens no file-writing tool call, and another command of the chain is checked as usual.
 The templates are trusted as they stand, like those of `peer-readonly`; a file that cannot be read adds no template, which `aimost setup --check` says.
 
 Writing and network commands on a peer's post MUST NOT run without a one-time *[owner](../../../../../docs/glossary.md#owner)* confirmation (`AIMOST_CONFIRM=<id>`) or a plugin's grant: a function of `confirm.GRANTS`, given the role, the command and the hook input, that answers a reason SHALL let that command through, as the confirmation guard asks the same list.
@@ -38,8 +43,8 @@ A harness whose *adapter* names no `WRITE_TOOLS` has no peer guard, which `aimos
 Test: `tests/test_hooks.py` (PeerGuard); oracle `chat-peer-guard.test.sh`
 
 #### Scenario: a state command passes
-- **WHEN** `<config>/peer-state` holds the template `aia compact request`, and in a peer turn the session calls `aia compact request "focus"` or `sl-deploy-window done 2 --proof x` under its template
-- **THEN** both pass; a command that does not match a template, a variable before the command or set earlier in the chain, a wrapper before it, another command of the chain and a write outside the scratch directories are still refused
+- **WHEN** `<config>/peer-state` holds the templates `state-cli compact request` and `deploy-window (done|wait|skip|now)`, and in a peer turn the session calls `state-cli compact request "focus"` or `deploy-window done 2 --proof x`
+- **THEN** both pass; a command that does not match a template, a variable (an assignment, a loop variable, `read`) before the command or set earlier in the chain, a wrapper before it, a path inside a *scratch directory*, a command with a read rule of its own, another command of the chain and a write outside the scratch directories are still refused
 Test: `tests/test_hooks.py` (PeerGuard.test_a_state_command_passes_in_a_peer_turn) — NEW
 
 #### Scenario: a broken template and an unreadable file
@@ -48,8 +53,8 @@ Test: `tests/test_hooks.py` (PeerGuard.test_a_state_command_passes_in_a_peer_tur
 Test: `tests/test_hooks.py` (PeerGuard.test_a_broken_state_template_is_skipped_and_an_unreadable_file_adds_nothing), `tests/test_setup.py` (GuardCheck.test_an_unreadable_peer_state_is_named) — NEW
 
 #### Scenario: a state template does not lift the deny list
-- **WHEN** in a peer turn the command matches a template of `peer-state` and a `confirm-deny` pattern
-- **THEN** refused with the deny list's hint; the command is not confirmed and no grant is asked
+- **WHEN** in a peer turn the command matches a template of `peer-state` and a `confirm-deny` pattern, as the command itself or inside a substitution
+- **THEN** refused — as the command itself with the deny list's hint, inside a substitution by the state check; the command is not confirmed and no grant is asked
 Test: `tests/test_hooks.py` (PeerGuard.test_the_deny_list_is_checked_before_a_state_template) — NEW
 
 #### Scenario: a grant lets a step command pass

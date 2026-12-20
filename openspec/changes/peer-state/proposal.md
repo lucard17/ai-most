@@ -10,11 +10,12 @@ Those commands write the role's own state and nothing else, yet the peer guard r
 
 - The *owner* names state commands in `<config>/peer-state`: one command template per line, blank lines and `#` comments ignored.
   A template is words separated by spaces; each word is a regular expression matched whole — the first against the basename of the command, the following against its arguments in order.
-  Words after the template are free arguments.
+  Words after the template are free arguments, so an option that must not pass is matched by a template word.
   A line whose expression does not compile is skipped.
 - In a peer turn a shell command matching a template SHALL pass, as a command of the read-only list does.
-  A variable before the command or set earlier in the chain makes it no state command, and a wrapper before it matches no template.
-  A command matching `confirm-deny` MUST NOT pass on a template either, and another command of the chain is checked as usual.
+  A variable set before the command — an assignment, a `for`/`select` loop variable, `read` — or earlier in the chain makes it no state command, and a wrapper before it matches no template.
+  A command named by a path inside a *scratch directory* MUST NOT pass, and a command with a read rule of its own is checked by that rule, never by a template.
+  A command matching `confirm-deny` MUST NOT pass on a template either — as the command itself or inside a substitution — and another command of the chain is checked as usual.
 - A state template opens no file-writing tool call; files still pass only into the scratch directories.
   The templates are trusted as they stand, like those of `peer-readonly`.
   A file that cannot be read adds no template, and `aimost setup --check` says so.
@@ -25,7 +26,7 @@ Those commands write the role's own state and nothing else, yet the peer guard r
 - Affected specs: `authority` ("A peer-started turn is read-only" modified).
 - Affected code: `src/aimost/hooks.py` (`peer_state_templates`, `state_command`, `read_only_reason`), `src/aimost/firstrun.py` (the setup check).
 - Affected tests: `tests/test_hooks.py` (PeerGuard: three tests), `tests/test_setup.py` (GuardCheck: one test).
-- Affected documents: `docs/authority.md` §3, the peer guard's decision chart and §7.
+- Affected documents: `docs/authority.md` §3, the peer guard's decision chart and §7; `SECURITY.md` (the trusted *owner* files).
 - Deployment: the *[bridge](../../../docs/glossary.md#bridge)* alone; a machine with no `peer-state` file sees no change.
   Adding `CronCreate`, `CronDelete` and `ScheduleWakeup` to `<config>/peer-tools`, and a role's home to `peer-writable` when it lies outside the scratch directories, is the *owner*'s configuration.
 - Out of scope: tools of the harness (`CronCreate`, `CronDelete`, `ScheduleWakeup`) — those are named in `peer-tools`; the scheduled turn's confirmation guard, which no state command matches.
