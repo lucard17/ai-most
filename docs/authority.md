@@ -60,6 +60,7 @@ While the mark exists, the peer guard sees every tool call, and a tool nobody li
   A line whose expression does not compile is skipped; a variable set before the command (an assignment, a `for`/`select` loop variable, `read`, `printf -v`) or earlier in the chain makes it no state command, and a wrapper before it matches no template.
   A command word carrying `$`, a back-tick, a glob or a brace expansion is refused: the expansion, not the word matched, would pick the file.
   A command with a read rule of its own (`aimost remind`, `git`, …) is checked by that rule, never by a template, and a command named by a path inside a scratch directory (as of that point of the chain) is refused: the session may have written that file itself.
+  A `cd` that may not run — behind `&&`, `||`, `|`, or inside an `if`/loop/group command — leaves the directory unknown, and a relative path then does not pass.
   A state template passes no command matching `confirm-deny` — as the command itself or inside a substitution — and opens no file write; a file that cannot be read adds no template, which `aimost setup --check` says.
 - **Edit, Write and NotebookEdit** pass only for a file inside a scratch directory.
   The scratch directories are `/tmp` (or `AIMOST_PEER_TMP`), the directories in `AIMOST_PEER_WRITABLE` (separated by `:`) and the lines of `<config>/peer-writable`.

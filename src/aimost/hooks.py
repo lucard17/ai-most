@@ -1161,6 +1161,36 @@ HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(\\)?(['\"]?)([A-Za-z_][A-Za-z0-9_]*
 REDIRECTS = (">", ">>", ">|", "&>", "&>>", "2>", "2>>")
 
 
+OPENERS = ("if", "while", "until", "for", "select")
+CLOSERS = ("fi", "done")
+
+
+def _control_delta(words: List[str]) -> Tuple[int, int]:
+    """(how many open ``if``/``while``/``until``/``for``/``select`` constructs a segment starts or ends, and the same
+    for a ``{``/``}`` group): only command-position words count — after shell grammar words and assignments — and the
+    scan stops at the first command word."""
+    d = b = 0
+    for x in words:
+        if ASSIGNMENT.match(x):
+            continue
+        if x in OPENERS:
+            d += 1
+            continue
+        if x in CLOSERS:
+            d -= 1
+            continue
+        if x == "{":
+            b += 1
+            continue
+        if x == "}":
+            b -= 1
+            continue
+        if x in SHELL_WORDS:
+            continue
+        break
+    return d, b
+
+
 def _cd_to(words: List[str], cwd: Optional[str]) -> Optional[str]:
     """The directory after this segment: ``cd`` behind shell grammar words, assignments and the shell's own wrappers
     counts as a ``cd`` — ``! cd …``, ``{ cd …; }``, ``then cd …``, ``time [-p] cd …`` (the ``time`` keyword only at
@@ -1310,6 +1340,9 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     seg_cwds: List[Optional[str]] = []
     cur: List[str] = []
     redir = []
+    depth = 0                # open if/while/until/for/select constructs: a `cd` inside may not run
+    brace_cond = 0           # `{ … }` opened under a condition: its `cd` may not run either
+    cond = False             # this segment follows && / || / | / & / ( — its `cd` may not run
     i = 0
     while i < len(toks):
         t = toks[i]
@@ -1324,7 +1357,16 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         if t and set(t) <= set(";&|()"):
             segs.append(cur)
             seg_cwds.append(cwd)        # the directory this segment runs in, before its own `cd`
-            cwd = _cd_to(cur, cwd)
+            eff_cond = cond or depth > 0 or brace_cond > 0
+            new = _cd_to(cur, cwd)
+            cwd = None if (new != cwd and eff_cond) else new
+            d, b = _control_delta(cur)
+            depth = max(0, depth + d)
+            if b > 0 and eff_cond:
+                brace_cond += b
+            elif b < 0:
+                brace_cond = max(0, brace_cond + b)
+            cond = t != ";"
             cur = []
         elif t == "<":
             # the file read in; a separator after it (``< <(…)``, now `` < ; …``) is not a file and ends the segment
