@@ -294,26 +294,48 @@ class SessionMode(IsolatedTest):
         inbox.set_mode("r", "chat")
         inbox.set_global_mode("chat")
         self.assertEqual(inbox.mode_of("r", has_bot=lambda x: False)[0], "chat")
-        self.assertEqual(self.aimost("inbox", "global-mode", "auto").stdout.strip(), "auto (each role uses its own mode)")
+        out = self.aimost("inbox", "global-mode", "auto").stdout.strip()
+        self.assertRegex(out, r"^auto \(since \d\d\.\d\d \d\d:\d\d; each role uses its own mode\)$")
         self.assertEqual(inbox.mode_of("r", has_bot=lambda x: False)[1][:5], "label")
         self.assertEqual(inbox.mode_of("q", has_bot=lambda x: False), ("cli", "default"))
+
+    def test_global_off_removes_the_global_file_and_returns_every_role_to_its_own_mode(self):
+        inbox.set_mode("r", "chat")
+        inbox.set_global_mode("chat")
+        self.assertTrue((paths.inbox_dir() / inbox.GLOBAL_MODE_FILE).exists())
+        r = self.aimost("inbox", "global-mode", "off")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "off (no global mode — each role uses its own mode)")
+        self.assertFalse((paths.inbox_dir() / inbox.GLOBAL_MODE_FILE).exists())
+        self.assertEqual(inbox.global_mode_value(), ("off", None))
+        self.assertEqual(inbox.mode_of("r", has_bot=lambda x: False)[1][:5], "label")
+        self.assertEqual(self.aimost("inbox", "global-mode", "off").returncode, 0)
+        self.assertEqual(json.loads(self.aimost("inbox", "global-mode", "--json").stdout), {"value": "off", "at": None})
 
     def test_global_mode_json_and_missing_file(self):
         r = self.aimost("inbox", "global-mode", "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout), {"value": "auto", "at": None})
+        self.assertEqual(json.loads(r.stdout), {"value": "off", "at": None})
         inbox.set_global_mode("chat")
         d = json.loads(self.aimost("inbox", "global-mode", "--json").stdout)
         self.assertEqual(d["value"], "chat")
         self.assertIsInstance(d["at"], int)
         self.assertNotEqual(self.aimost("inbox", "global-mode", "on").returncode, 0)
 
-    def test_a_broken_global_file_reads_as_auto(self):
+    def test_global_off_refuses_when_the_file_is_a_directory(self):
+        f = paths.inbox_dir() / inbox.GLOBAL_MODE_FILE
+        f.mkdir(parents=True, exist_ok=True)
+        r = self.aimost("inbox", "global-mode", "off")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("cannot remove", r.stderr)
+        self.assertTrue(f.is_dir())
+
+    def test_a_broken_global_file_reads_as_off(self):
         f = paths.inbox_dir() / inbox.GLOBAL_MODE_FILE
         f.parent.mkdir(parents=True, exist_ok=True)
         for data in (b"", b"on 1700000000\n", b"\xff\xfe\x00"):
             f.write_bytes(data)
-            self.assertEqual(inbox.global_mode_value(), ("auto", None), data)
+            self.assertEqual(inbox.global_mode_value(), ("off", None), data)
             self.assertEqual(inbox.mode_of("r", has_bot=lambda x: False), ("cli", "default"))
 
     def test_cli_mode_line_shows_the_global_value_and_the_own_one(self):

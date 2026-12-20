@@ -57,8 +57,8 @@ def main(argv: List[str]) -> int:
     md.add_argument("value", nargs="?", choices=["chat", "cli", "auto"])
     md.add_argument("--if-unset", action="store_true")
 
-    gm = sub.add_parser("global-mode", help="global session mode over every role: auto|chat|cli")
-    gm.add_argument("value", nargs="?", choices=["auto", "chat", "cli"])
+    gm = sub.add_parser("global-mode", help="global session mode over every role: off|cli|auto|chat")
+    gm.add_argument("value", nargs="?", choices=["off", "cli", "auto", "chat"])
     gm.add_argument("--json", action="store_true", help="one object: value and the time it was set")
 
     kn = sub.add_parser("known", help="whether the bridge knows each role and would wake it closed (reads only)")
