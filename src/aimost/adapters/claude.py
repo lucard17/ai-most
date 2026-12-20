@@ -288,8 +288,9 @@ def _courier_nudge(name: str, text: str):
     try:
         wakecourier.start()
         argv = wakecourier.launch_argv(dispatch.claude_bin(), wid, name, text)
-        rc = dispatch.wake_run(name, argv, cwd=_wake_dir(), timeout=dispatch.wake_timeout(),
-                               env=wakecourier.launch_env(os.environ))
+        env = wakecourier.launch_env(os.environ)
+        env.update(_session_env(name))
+        rc = dispatch.wake_run(name, argv, cwd=_wake_dir(), timeout=dispatch.wake_timeout(), env=env)
         v = wakecourier.take(wid)
     except OSError as e:
         rc, v = 127, None
@@ -326,8 +327,21 @@ def _model_nudge(name: str, text: str):
     if settings:
         argv += ["--settings", settings]
     argv.append(prompt)
-    rc = dispatch.wake_run(name, argv, cwd=_wake_dir(), timeout=120)
+    env = dict(os.environ)
+    env.update(_session_env(name))
+    rc = dispatch.wake_run(name, argv, cwd=_wake_dir(), timeout=120, env=env)
     return "ok" if rc == 0 else ("target", f"claude -p exit {rc}")
+
+
+def _session_env(name: str) -> dict:
+    """What a message to the role's live session needs besides this process's environment: the session's own Claude
+    Code configuration directory when it is not this process's (a provider folder's own) — the message is addressed
+    there; {} for the process's own directory or no session."""
+    try:
+        from .. import claude_store
+        return claude_store.session_env(name)
+    except Exception:
+        return {}
 
 
 def nudge(name: str, text: str, *, fallback: bool = False):

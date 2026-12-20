@@ -17,7 +17,8 @@ from unittest import mock
 import test_dispatch as td
 from fakes import SessionTest
 
-from aimost import adapters, hooks, inbox, paths
+from aimost import adapters, claude_store, dispatch, hooks, inbox, paths
+from aimost.adapters import claude as claude_adapter
 from aimost.adapters import codex as codex_adapter
 from aimost.adapters import mcode as mcode_adapter
 
@@ -1355,6 +1356,185 @@ class GuardFacts(SessionTest):
         self.assertNotIn("checks four tools", text)
         self.assertIn("peer-tools", text)
         self.assertIn("a tool nobody listed is refused", text)
+
+
+class ProviderDirs(SessionTest):
+    """Provider folders give a Claude Code account its own configuration directory (CLAUDE_CONFIG_DIR): the bridge
+    reads every config dir in use — the main ~/.claude and each <config>/providers/<provider>/claude — so a session
+    alive in a provider's dir is found, listed and resumed where it lives."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.main = self.tmp / "home" / ".claude"
+        self.main.mkdir(parents=True, exist_ok=True)
+        self.goa = self.tmp / "home" / ".config" / "providers" / "go-a" / "claude"
+        (self.goa / "projects" / "q").mkdir(parents=True)
+        (self.goa / "sessions").mkdir()
+
+    def provider_session(self, name: str, sid: str, cwd: str = "") -> Path:
+        recs = [{"type": "custom-title", "customTitle": name, "sessionId": sid}]
+        if cwd:
+            recs.append({"type": "user", "cwd": cwd})
+        tp = self.goa / "projects" / "q" / f"{sid}.jsonl"
+        tp.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in recs))
+        return tp
+
+    def fake_claude_dirs(self, rows_by_dir: dict) -> Path:
+        """A claude that answers ``agents --json`` from the agents.json of the config dir in its environment."""
+        d = self.tmp / "claude"
+        d.mkdir(exist_ok=True)
+        exe = d / "claude"
+        exe.write_text('#!/bin/sh\nif [ "$1" = agents ]; then\n  d="$CLAUDE_CONFIG_DIR"\n'
+                       '  [ -n "$d" ] || d="$HOME/.claude"\n  cat "$d/agents.json" 2>/dev/null || echo "[]"\n'
+                       'else\n  echo "$* @$PWD" >> "$(dirname "$0")/calls"\nfi\n')
+        exe.chmod(0o755)
+        for path, rows in rows_by_dir.items():
+            (path / "agents.json").write_text(json.dumps(rows))
+        os.environ["AIMOST_CLAUDE_BIN"] = str(exe)
+        os.environ["AIMOST_LIVE_TTL_S"] = "0"
+        return exe
+
+    def test_a_session_in_a_provider_dir_is_found_without_claude_config_dir(self):
+        wd = self.tmp / "wd"
+        wd.mkdir()
+        tp = self.provider_session("sl-clients", "PROV-1", str(wd))
+        (self.goa / "sessions" / "1.json").write_text(json.dumps({"name": "sl-clients", "cwd": "/prov/live"}))
+        self.assertNotIn("CLAUDE_CONFIG_DIR", os.environ)
+        self.assertEqual(claude_store.transcript_of("PROV-1"), tp)
+        self.assertEqual(claude_store.title("PROV-1"), "sl-clients")
+        self.assertEqual(claude_store.newest_titled("sl-clients"), tp)
+        self.assertEqual(claude_store.live_cwd("sl-clients"), "/prov/live")
+        self.assertEqual(claude_store.session_config_dir("sl-clients"), str(self.goa))
+        self.assertEqual(claude_store.session_env("sl-clients"), {"CLAUDE_CONFIG_DIR": str(self.goa)})
+        self.assertEqual(adapters.load("claude").find("sl-clients"), "PROV-1")
+
+    def test_a_session_in_the_main_dir_needs_no_config_dir(self):
+        self.session("boss", cwd=str(self.tmp))
+        self.assertNotIn("CLAUDE_CONFIG_DIR", os.environ)
+        self.assertEqual(claude_store.session_config_dir("boss"), str(self.main))
+        self.assertEqual(claude_store.session_env("boss"), {})
+
+    def test_the_agents_list_is_asked_of_every_config_dir_and_merged(self):
+        self.fake_claude_dirs({
+            self.main: [{"name": "ai-playbooks", "status": "busy"}],
+            self.goa: [{"name": "sl-clients", "status": "idle"}],
+        })
+        got = claude_store.agents_list(os.environ["AIMOST_CLAUDE_BIN"])
+        self.assertEqual(got, [{"name": "ai-playbooks", "status": "busy"},
+                               {"name": "sl-clients", "status": "idle"}])
+        self.assertEqual(adapters.load("claude").live("sl-clients"), "idle")
+        self.assertEqual(adapters.load("claude").live("nobody"), "none")
+
+    def test_a_live_sessions_registry_entry_picks_its_config_dir(self):
+        wd = self.tmp / "wd"
+        wd.mkdir()
+        self.provider_session("deployer", "LIVE-1", str(wd))
+        self.session("deployer", cwd=str(wd))     # a leftover copy in the main dir, newer than the live one
+        (self.goa / "sessions" / "42.json").write_text(json.dumps({"name": "deployer", "cwd": str(wd)}))
+        self.assertNotIn("CLAUDE_CONFIG_DIR", os.environ)
+        self.assertEqual(claude_store.session_config_dir("deployer"), str(self.goa))
+        self.assertEqual(claude_store.session_env("deployer"), {"CLAUDE_CONFIG_DIR": str(self.goa)})
+
+    def test_the_dir_list_variable_replaces_the_provider_folders(self):
+        other = self.tmp / "alt-claude"
+        (other / "projects" / "q").mkdir(parents=True)
+        tp = other / "projects" / "q" / "ALT-1.jsonl"
+        tp.write_text(json.dumps({"type": "custom-title", "customTitle": "alt-role", "sessionId": "ALT-1"}) + "\n")
+        os.environ["AIMOST_CLAUDE_CONFIG_DIRS"] = str(other)
+        self.addCleanup(os.environ.pop, "AIMOST_CLAUDE_CONFIG_DIRS", None)
+        self.assertEqual(claude_store.roots(), [self.main, other])
+        self.assertEqual(claude_store.newest_titled("alt-role"), tp)
+
+    def test_a_duplicate_session_id_resolves_to_its_newest_copy_and_the_title_follows(self):
+        sid = "DUP-1"
+        main_tp = self.main / "projects" / "p" / f"{sid}.jsonl"
+        main_tp.parent.mkdir(parents=True, exist_ok=True)
+        main_tp.write_text(json.dumps({"type": "custom-title", "customTitle": "alpha", "sessionId": sid}) + "\n")
+        prov_tp = self.goa / "projects" / "q" / f"{sid}.jsonl"
+        prov_tp.write_text(json.dumps({"type": "custom-title", "customTitle": "beta", "sessionId": sid}) + "\n")
+        base = 1700000000
+        os.utime(prov_tp, (base, base))
+        os.utime(main_tp, (base + 50, base + 50))
+        self.assertEqual(claude_store.transcript_of(sid), main_tp)
+        self.assertEqual(claude_store.title(sid), "alpha")
+        with open(prov_tp, "a") as f:
+            f.write(json.dumps({"type": "custom-title", "customTitle": "gamma", "sessionId": sid}) + "\n")
+        os.utime(prov_tp, (base + 100, base + 100))
+        self.assertEqual(claude_store.transcript_of(sid), prov_tp)
+        self.assertEqual(claude_store.title(sid), "gamma", "the title cache follows the newest copy")
+
+    def test_a_role_map_entry_written_in_a_provider_root_is_read_from_the_main_one(self):
+        sid = "MAP-1"
+        tp = self.provider_session("worker", sid, str(self.tmp))
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.goa)
+        self.addCleanup(os.environ.pop, "CLAUDE_CONFIG_DIR", None)
+        self.assertTrue(claude_store.note_role("worker", sid))
+        self.assertTrue(claude_store.session_map_file().exists(), "written into the provider root's own map file")
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        got = claude_store.session_of("worker")
+        self.assertEqual(got[0], tp)
+        self.assertIn("worker", claude_store.session_map())
+
+    def test_a_listed_launch_environment_keeps_the_dispatchers_own_config_dir(self):
+        self.provider_session("worker", "L-1", str(self.tmp))
+        (self.goa / "sessions" / "7.json").write_text(json.dumps({"name": "worker", "cwd": str(self.tmp)}))
+        os.environ["CLAUDE_CONFIG_DIR"] = str(self.goa)
+        os.environ["AIMOST_LAUNCH_ENV"] = "listed"
+        self.addCleanup(os.environ.pop, "CLAUDE_CONFIG_DIR", None)
+        self.addCleanup(os.environ.pop, "AIMOST_LAUNCH_ENV", None)
+        self.assertEqual(dispatch.launch_env("worker").get("CLAUDE_CONFIG_DIR"), str(self.goa))
+
+    def test_a_shadow_claude_adapter_gets_no_config_dir(self):
+        self.provider_session("sl-clients", "SH-1", str(self.tmp))
+        (self.goa / "sessions" / "8.json").write_text(json.dumps({"name": "sl-clients", "cwd": str(self.tmp)}))
+        d = self.tmp / "adapters"
+        d.mkdir()
+        (d / "claude.py").write_text('NAME = "claude"\ndef wake(name, **kw):\n    return (["x"], "/")\n')
+        os.environ["AIMOST_ADAPTERS_DIR"] = str(d)
+        self.addCleanup(os.environ.pop, "AIMOST_ADAPTERS_DIR", None)
+        self.assertNotIn("CLAUDE_CONFIG_DIR", dispatch.launch_env("sl-clients"))
+
+    def test_the_courier_and_model_messenger_get_the_sessions_config_dir(self):
+        self.provider_session("sl-clients", "N-1", str(self.tmp))
+        (self.goa / "sessions" / "9.json").write_text(json.dumps({"name": "sl-clients", "cwd": str(self.tmp)}))
+        from unittest import mock
+        from aimost import wakecourier
+        seen = []
+
+        def fake_run(name, argv, cwd, timeout=None, env=None, capped=True):
+            seen.append((name, env or {}))
+            return 0
+        with mock.patch.object(wakecourier, "start", lambda: None), \
+                mock.patch.object(wakecourier, "launch_argv", lambda *a, **k: ["claude"]), \
+                mock.patch.object(wakecourier, "take", lambda wid: ("ok", None)), \
+                mock.patch.object(dispatch, "wake_run", fake_run):
+            self.assertEqual(claude_adapter._courier_nudge("sl-clients", "hello"), "ok")
+        self.assertEqual(seen[-1][1].get("CLAUDE_CONFIG_DIR"), str(self.goa))
+        with mock.patch.object(dispatch, "wake_run", fake_run):
+            self.assertEqual(claude_adapter._model_nudge("sl-clients", "hello"), "ok")
+        self.assertEqual(seen[-1][1].get("CLAUDE_CONFIG_DIR"), str(self.goa))
+
+    def test_a_config_dir_that_does_not_answer_gives_no_list(self):
+        d = self.tmp / "claude"
+        d.mkdir()
+        exe = d / "claude"
+        exe.write_text('#!/bin/sh\ncase "$CLAUDE_CONFIG_DIR" in *go-a*) exit 1;; esac\nfor p in "$@"; do '
+                       '[ "$p" = agents ] && { echo "[]"; exit 0; }; done\nexit 0\n')
+        exe.chmod(0o755)
+        self.assertIsNone(claude_store.agents_list(str(exe)))
+
+    def test_a_closed_role_in_a_provider_dir_is_resumed_in_its_dir(self):
+        wd = self.tmp / "work"
+        wd.mkdir()
+        self.provider_session("sl-clients", "PROV-2", str(wd))
+        self.fake_claude([])
+        argv, cwd = claude_adapter.wake("sl-clients", model=None, args=[], flags=adapters.owner_flags(), unread=2)
+        self.assertEqual(cwd, str(wd))
+        self.assertIn("PROV-2", argv)
+        self.assertEqual(dispatch.launch_env("sl-clients").get("CLAUDE_CONFIG_DIR"), str(self.goa))
+        self.assertEqual(claude_adapter._session_env("sl-clients"), {"CLAUDE_CONFIG_DIR": str(self.goa)})
+        self.session("boss", cwd=str(wd))
+        self.assertNotIn("CLAUDE_CONFIG_DIR", dispatch.launch_env("boss"))
 
 
 if __name__ == "__main__":
