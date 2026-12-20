@@ -1162,30 +1162,39 @@ REDIRECTS = (">", ">>", ">|", "&>", "&>>", "2>", "2>>")
 
 
 def _cd_to(words: List[str], cwd: Optional[str]) -> Optional[str]:
-    """The directory after this segment: ``cd`` behind shell grammar words, assignments and the shell wrappers
-    (``! cd …``, ``{ cd …; }``, ``then cd …``, ``command cd …``, ``time cd …``) counts as a ``cd``. Behind ``nice``,
-    ``timeout`` or ``env`` the shell runs an external program, where ``cd`` is no builtin and the directory stays;
-    ``command -v cd`` / ``-V cd`` only looks the name up."""
+    """The directory after this segment: ``cd`` behind shell grammar words, assignments and the shell's own wrappers
+    counts as a ``cd`` — ``! cd …``, ``{ cd …; }``, ``then cd …``, ``time [-p] cd …`` (the ``time`` keyword only at
+    the head of the segment) and ``command [-p] cd …`` (a nested ``command`` is the builtin again). Behind ``nice``,
+    ``timeout`` or ``env``, behind ``command time`` or ``command -v cd``, or after an option none of these take, the
+    shell runs something else (or nothing) and the directory stays."""
     w = list(words)
     while w:
         if w[0] in SHELL_WORDS or ASSIGNMENT.match(w[0]):
             w = w[1:]
             continue
-        if w[0] in WRAPPERS:
-            name = w[0]
-            if name in ("nice", "timeout", "env"):
-                return cwd
+        if w[0] == "time":                # a keyword only as the head of the segment
             w = w[1:]
-            opts = []
-            while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or ASSIGNMENT.match(w[0])):
-                if w[0] in ("-n", "--adjustment", "-s", "--signal", "-k", "--kill-after") and len(w) > 1:
-                    w = w[2:]
-                else:
-                    opts.append(w[0])
-                    w = w[1:]
-            if name == "command" and any(("v" in o or "V" in o) for o in opts):
+            while w and w[0] in ("-p", "--"):
+                w = w[1:]
+            if w and w[0].startswith("-"):
                 return cwd
             continue
+        if w[0] == "command":
+            w = w[1:]
+            while w and w[0].startswith("-"):
+                if w[0] == "--":
+                    w = w[1:]
+                    break
+                if w[0] != "-p":
+                    return cwd            # -v/-V only looks the name up; another option runs nothing of the sort
+                w = w[1:]
+            if w and w[0] == "command":
+                continue
+            if not w or w[0] != "cd":     # `command time cd`, `command nice cd` — external programs
+                return cwd
+            continue
+        if w[0] in WRAPPERS:              # nice, timeout, env: an external program, `cd` is no builtin there
+            return cwd
         break
     if not w or w[0] != "cd":
         return cwd
