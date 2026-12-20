@@ -1357,12 +1357,15 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         if t and set(t) <= set(";&|()"):
             segs.append(cur)
             seg_cwds.append(cwd)        # the directory this segment runs in, before its own `cd`
-            eff_cond = cond or depth > 0 or brace_cond > 0
+            d, b = _control_delta(cur)
+            # a cd that may not run in the parent shell: after && / || / | / & / ( , inside an open if or loop, inside
+            # a { … } group, or behind the very operator that sends this segment to a subshell (&, |, |&)
+            eff_cond = (cond or depth > 0 or brace_cond > 0 or d > 0 or b > 0
+                        or t in ("&", "|", "|&"))
             new = _cd_to(cur, cwd)
             cwd = None if (new != cwd and eff_cond) else new
-            d, b = _control_delta(cur)
             depth = max(0, depth + d)
-            if b > 0 and eff_cond:
+            if b > 0:
                 brace_cond += b
             elif b < 0:
                 brace_cond = max(0, brace_cond + b)
