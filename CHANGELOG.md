@@ -3,6 +3,13 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.23 — 2026-12-20
+
+- A Codex role is woken while its session is open (#283): the bundled `codex` adapter probes liveness from the session's thread writer lock and rollout tail (`live`: `idle`/`busy`) and nudges a live window through `codex queue --thread <id> --message <wake prompt>` instead of failing with "active writer"; `codex exec resume` stays detached and judged by the inbox cursor, and a closed session is resumed only with `relaunch = "on"` (the hint names `--relaunch on`). `codex queue` also runs a queued turn while the app-server daemon still holds the lock, so the nudge goes only when the lock is held. See `docs/codex.md` §5, `docs/adapters.md`.
+- A global inbox mode over every role (#284): `.global-mode` in the inbox directory (`auto`, the default and a missing file, keeps every role's own mode) and `aimost inbox global-mode [auto|chat|cli] [--json]`; setting it leaves the role mode files untouched, so `auto` returns every role to its own mode. A live background session stays in `chat` under `cli`, and a role's own label still decides where its questions go and whether receipts pass. See `openspec/changes/global-session-mode`.
+- `docs/codex.md`: a Codex role reaches its provider through `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` of its own environment (the dispatcher's for a bridge-woken session, the shell's for a terminal one), and its `--args` need full permissions (`--dangerously-bypass-approvals-and-sandbox`, or `-s danger-full-access` with `-c approval_policy="never"`) for commands that write or reach the network; the live pilot run is recorded under "Not yet verified" (#282).
+- Bridge only; no edge change.
+
 ## 0.2.22 — 2026-12-19
 
 - An `mcode` role's spend is recorded (#276): at every Stop of an `mcode` session whose directory names a role, the inbox hook writes the turn's token usage to `<state>/mcode-usage.jsonl` (one line per new assistant message, dedupe by message id, incremental offset per session); `aimost mcode-usage report [--role R] [--days N] [--json]` sums it per role and model, and `aimost mcode-usage quota [--json]` reads the M Plan remainder (5-hour and weekly percent, reset times) from the provider. The key is `MINIMAX_SUB_KEY` of `~/.config/minimax/key.env` (`AIMOST_MINIMAX_KEY_FILE` names another file) and never appears in the output. See `docs/mcode.md` §7.
