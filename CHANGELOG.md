@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.26 — 2026-12-21
+
+- The bridge reads every Claude Code configuration directory in use (#290): the process's own (`CLAUDE_CONFIG_DIR`, else `~/.claude`), each provider folder's own (`<config home>/providers/<provider>/claude`, existing directories) and the main `~/.claude` (`AIMOST_CLAUDE_CONFIG_DIRS`, `os.pathsep`, replaces the list after the first). A session id found in several resolves to its most recently written transcript and the title cache follows it; `claude agents --json` is asked of each directory with its own `CLAUDE_CONFIG_DIR` and the rows are merged under one deadline, `None` when a query does not answer. A closed launch and a message to a live session (courier, model messenger) carry the session's `CLAUDE_CONFIG_DIR` when its directory is not the main one — for a live role the one whose session registry lists it; a shadowing claude adapter gets none. See `openspec/changes/claude-config-dirs`.
+- Bridge only; no edge change.
+
 ## 0.2.25 — 2026-12-20
 
 - The global session mode gains `off` (#288): `off` means no global mode is set — `aimost inbox global-mode off` removes `.global-mode`, and a missing, empty, unreadable or unknown file reads as `off`; `cli`, `auto` and `chat` are still written with the time, and `off` and `auto` return every role to its own mode. `aimost inbox global-mode [off|cli|auto|chat] [--json]` prints `value: off, at: null` when unset, and the `auto` line names the time it was set like the other written values; a failed unlink reports an error instead of a traceback. See `openspec/changes/global-session-mode`.
