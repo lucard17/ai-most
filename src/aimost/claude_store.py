@@ -112,8 +112,23 @@ def root_of_transcript(p: Path) -> Optional[str]:
 
 
 def session_config_dir(name: str) -> Optional[str]:
-    """The Claude Code configuration directory that holds the role's session (its transcript), or None — no such
-    session among the directories the bridge reads."""
+    """The Claude Code configuration directory of the role's session: the directory whose session registry
+    (``sessions/*.json``) lists a live session of that name, else the directory that holds the role's session
+    transcript; None — no such session among the directories the bridge reads."""
+    if not name:
+        return None
+    for r in roots():
+        try:
+            files = sorted((r / "sessions").glob("*.json"))
+        except OSError:
+            continue
+        for f in files:
+            try:
+                s = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(s, dict) and s.get("name") == name:
+                return str(r)
     got = session_of(name)
     return root_of_transcript(got[0]) if got else None
 
@@ -122,12 +137,13 @@ CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR"
 
 
 def session_env(name: str) -> dict:
-    """The environment a launch or a message to the role's session needs besides the dispatcher's own: the session
-    that lives in a provider folder's own Claude Code configuration directory is addressed in that directory
-    (``CLAUDE_CONFIG_DIR``); the process's own directory needs nothing. {} — no session, or the process's own dir."""
+    """The environment a launch or a message to the role's session needs besides the dispatcher's own: a session that
+    lives in a configuration directory other than the main ``~/.claude`` is addressed in that directory
+    (``CLAUDE_CONFIG_DIR``) — a launch environment that keeps only listed variables would lose the dispatcher's own
+    one. {} — no session, or the main directory, which is the default."""
     try:
         cd = session_config_dir(name)
-        if cd and os.path.realpath(cd) != os.path.realpath(str(root())):
+        if cd and os.path.realpath(cd) != os.path.realpath(str(main_root())):
             return {CONFIG_DIR_VAR: cd}
     except Exception:
         pass
@@ -498,14 +514,15 @@ def title(sid: str, transcript: Optional[str] = None) -> Optional[str]:
     if not sid or not re.match(r"^[A-Za-z0-9-]{1,80}$", sid):
         return None
     cache = paths.inbox_dir() / ".names" / sid
+    tp = transcript_of(sid)   # the newest copy across the configuration directories: a moved one is followed
+    want = str(transcript) if transcript else (str(tp) if tp else None)
     try:
         c = json.loads(cache.read_text())
         name, path, off = c["name"], c["path"], int(c["off"])
     except (OSError, ValueError, KeyError, TypeError):
-        tp = transcript_of(sid)
-        name, path, off = None, str(tp) if tp else None, 0
-    if transcript and path != str(transcript):
-        name, path, off = None, str(transcript), 0
+        name, path, off = None, want, 0
+    if want is not None and path != want:
+        name, path, off = None, want, 0
     if not path:
         return None
     try:
@@ -637,10 +654,14 @@ def agents_list(binary: str, timeout: float = 20) -> Optional[list]:
     ``CLAUDE_CONFIG_DIR``), the rows merged into one list; [] without Claude Code (only command wakes then), None when
     a query did not answer."""
     out: list = []
+    deadline = time.monotonic() + timeout   # the timeout bounds the whole list, not each query
     for r in roots():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
         env = dict(os.environ, CLAUDE_CONFIG_DIR=str(r))
         try:
-            res = subprocess.run([binary, "agents", "--json"], capture_output=True, text=True, timeout=timeout, env=env)
+            res = subprocess.run([binary, "agents", "--json"], capture_output=True, text=True, timeout=left, env=env)
         except FileNotFoundError:
             return []
         except (OSError, subprocess.TimeoutExpired):
