@@ -57,6 +57,10 @@ def main(argv: List[str]) -> int:
     md.add_argument("value", nargs="?", choices=["chat", "cli", "auto"])
     md.add_argument("--if-unset", action="store_true")
 
+    gm = sub.add_parser("global-mode", help="global session mode over every role: auto|chat|cli")
+    gm.add_argument("value", nargs="?", choices=["auto", "chat", "cli"])
+    gm.add_argument("--json", action="store_true", help="one object: value and the time it was set")
+
     kn = sub.add_parser("known", help="whether the bridge knows each role and would wake it closed (reads only)")
     kn.add_argument("roles", nargs="+", metavar="role")
     kn.add_argument("--json", action="store_true", help="one object per role, in the order given")
@@ -70,6 +74,15 @@ def main(argv: List[str]) -> int:
             if not n:
                 return 1
             print(n)
+            return 0
+        if a.cmd == "global-mode":
+            if a.value:
+                inbox.set_global_mode(a.value)
+            if a.json:
+                value, at = inbox.global_mode_value()
+                print(json.dumps({"value": value, "at": at}))
+            else:
+                print(inbox.global_mode_line())
             return 0
         if a.cmd == "mode":
             if a.value == "cli":
@@ -90,7 +103,8 @@ def main(argv: List[str]) -> int:
             # without --from — the sending session's own name (AIMOST_ROLE or its title), not an anonymous «?»
             box.put(a.text, sender=a.sender or inbox.session_name() or "", kind=a.kind, via=a.via, role=a.sender_role, channel=a.channel,
                     thread=a.thread, post=a.post)
-            if inbox.mode_of(a.role)[0] == "cli":
+            from . import dispatch
+            if inbox.mode_of(a.role, background=dispatch.is_background(a.role))[0] == "cli":
                 print(f"aimost inbox: {a.role} is in CLI mode — it is woken if idle and live, otherwise it answers when its owner runs /inbox (event stored)",
                       file=sys.stderr)
             return 0

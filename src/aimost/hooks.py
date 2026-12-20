@@ -487,7 +487,8 @@ def _cards_to(cmd: str) -> List[Optional[List[str]]]:
 
 def card_guard(inp: dict, name: str) -> Result:
     """The mirror of the ask guard (authority spec): where the terminal is the place to ask the owner — label ``cli``,
-    or ``auto`` with a bot when the owner typed after their latest chat word — a question card to the owner is refused."""
+    or ``auto`` with a bot when the owner typed after their latest chat word — a question card to the owner is refused.
+    The role's own mode file is the label; a global mode never decides where a question goes."""
     cards = _cards_to(str((inp.get("tool_input") or {}).get("command") or ""))
     if not cards:
         return PASS
@@ -495,9 +496,9 @@ def card_guard(inp: dict, name: str) -> Result:
     owner = (conn or {}).get("OWNER", "")
     if not any(to is None or (owner and owner in to) for to in cards):
         return PASS
-    mode, source = inbox.mode_of(name, background=background_of(inp))
-    if source.startswith("label"):
-        if mode != "cli":
+    own = inbox.mode_value(name)[0]
+    if own in ("chat", "cli"):
+        if own != "cli":
             return PASS
         why = "its mode is cli"
     else:
@@ -514,10 +515,11 @@ def card_guard(inp: dict, name: str) -> Result:
 
 
 def ask_guard(inp: dict) -> Result:
-    """A session with a bot asks the owner where the owner spoke last (authority spec): mode ``cli`` — the terminal,
-    mode ``chat`` — chat; ``auto`` (a background session too: its effective mode is only for waking) — the terminal when the owner typed (this turn, or recently) after their latest chat
-    word, else chat in that word's thread. On the shell tool — the mirror: no card to the owner where the terminal is
-    the place (``card_guard``)."""
+    """A session with a bot asks the owner where the owner spoke last (authority spec): the role's own mode file —
+    ``cli`` asks in the terminal, ``chat`` in chat; ``auto`` (also a background session: its effective mode is only for
+    waking, and a global mode never decides where a question goes) — the terminal when the owner typed (this turn, or
+    recently) after their latest chat word, else chat in that word's thread. On the shell tool — the mirror: no card
+    to the owner where the terminal is the place (``card_guard``)."""
     if not paths.inbox_dir().is_dir() or inp.get("agent_id"):
         return PASS
     if inp.get("tool_name") not in (None, "AskUserQuestion"):
@@ -528,14 +530,14 @@ def ask_guard(inp: dict) -> Result:
     name = role_of(inp.get("session_id") or "", inp)
     if not name:
         return PASS
-    mode, source = inbox.mode_of(name, background=background_of(inp))
-    if mode == "cli":
+    own = inbox.mode_value(name)[0]
+    if own == "cli":
         return PASS  # CLI mode: the terminal is the way to ask
     conn = connections.own_connection(name)
     if not conn or not connections.bot(conn, name):
         return PASS
     via, who, thread, why = conn["NAME"], conn.get("OWNER", ""), "", ""
-    if not source.startswith("label"):
+    if own != "chat":
         place, v, thread, typed, at = inbox.ask_place(name, str(inp.get("transcript_path") or ""),
                                                        "codex" if is_codex(inp) else "claude")
         if place == "terminal":
@@ -546,7 +548,7 @@ def ask_guard(inp: dict) -> Result:
                "to chat. Questions always in the terminal — `/session-config mode cli` (or `/agent mode <role> cli`).")
     q = " / ".join(str(x.get("question") or "") for x in (inp.get("tool_input") or {}).get("questions") or []
                    if isinstance(x, dict))[:300]
-    where = f"--thread {thread}" if thread else ("--thread <task thread>" if source.startswith("label") else "")
+    where = f"--thread {thread}" if thread else ("--thread <task thread>" if own == "chat" else "")
     cmd = " ".join(x for x in ("aimost post", f"--via {via}", where, f"--to {who}") if x)
     return deny(inp, (
         f"🗨 aimost ask-guard: session «{name}» has a bot in chat — this blocking question is asked in Mattermost, not in "

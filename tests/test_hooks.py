@@ -1494,6 +1494,19 @@ class AskGuard(HookTest):
         inbox.set_mode(self.ROLE, "cli")
         self.assertEqual(self.ask(self.sid).stdout, "", "CLI mode — the terminal is the way")
 
+    def test_global_mode_does_not_change_where_the_question_goes(self):
+        inbox.set_mode(self.ROLE, "chat")
+        inbox.set_global_mode("cli")
+        r = self.ask(self.sid)
+        self.assertTrue(self.denied(r), "own chat label under a global cli still asks in chat")
+        self.assertIn("aimost post --via it --thread <task thread> --to owner1 --ask", r.stdout)
+        self.assertEqual(self.card(self.sid, 'aimost post --via it --ask "Merge X?" "1" "2"').stdout, "",
+                         "own chat label allows the card under a global cli")
+        inbox.set_mode(self.ROLE, "cli")
+        inbox.set_global_mode("chat")
+        self.assertEqual(self.ask(self.sid).stdout, "", "own cli label under a global chat still asks in the terminal")
+        self.assertTrue(self.denied(self.card(self.sid, 'aimost post --via it --ask "Merge X?" "1" "2"')))
+
 
 class SessionMode(HookTest):
     """delivery spec, "`/session-mode` answers in the terminal without a model turn"."""
@@ -1682,6 +1695,15 @@ class AskGuardAuto(AskGuard):
         r = self.ask(self.sid)   # nobody typed, no chat event — chat, the DM form
         self.assertTrue(self.denied(r))
         self.assertIn("aimost post --via it --to owner1 --ask", r.stdout)
+
+    def test_global_mode_leaves_the_auto_place_alone(self):
+        self.append(self.sid, self.user("human", "do X", offset_s=-120))
+        self.owner_event(kind="answer", thread="t1")
+        for g in ("cli", "chat"):
+            inbox.set_global_mode(g)
+            r = self.ask(self.sid)
+            self.assertTrue(self.denied(r), g)
+            self.assertIn("--thread t1", r.stdout)
 
 
 # ── the guards' harness facts come from the bundled adapter (authority and delivery: guard-seam) ────────────────────────

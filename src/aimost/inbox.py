@@ -7,6 +7,8 @@ session. Storage, all under ``paths.inbox_dir()`` (mode 0700, the trust boundary
     <role>.cursor   how many lines have been handed out
     <role>.lock     flock target: two readers never hand out the same event twice
     <role>.mode     "auto|chat|cli <epoch>" — the session mode the owner set; a missing file reads as auto
+    .global-mode    "auto|chat|cli <epoch>" — the global session mode over every role: auto keeps each role's own,
+                    chat or cli puts every session there (a live background session stays in chat under cli)
     <role>.mute     thread ids that do not wake the role (a mention still does)
     <role>.follow   foreign thread ids the role gets in full
     <role>.ids      ids of forwarded events already taken (a repeated send is not stored twice)
@@ -530,6 +532,47 @@ def _bot_file_exists(role: str) -> bool:
 
 
 MODES = ("auto", "chat", "cli")
+GLOBAL_MODE_FILE = ".global-mode"   # no role mode file ends with "-mode", so this name cannot collide with one
+
+
+def global_mode_value(directory: Optional[Path] = None) -> Tuple[str, Optional[int]]:
+    """(value, epoch it was set): what the global mode file holds — ``auto``, ``chat`` or ``cli``. A missing, empty or
+    unreadable file is ``auto`` (epoch None): every role keeps its own mode."""
+    d = Path(directory) if directory else paths.inbox_dir()
+    try:
+        m, *rest = (d / GLOBAL_MODE_FILE).read_text().split()
+    except (OSError, ValueError):
+        return "auto", None
+    if m not in MODES:
+        return "auto", None
+    return m, (int(rest[0]) if rest and rest[0].isdigit() else None)
+
+
+def set_global_mode(value: str, directory: Optional[Path] = None) -> None:
+    """Write the global mode: ``auto`` — every role keeps its own mode; ``chat`` or ``cli`` — every session's
+    effective mode is that value (a live background session stays in chat under ``cli``). No role's mode file is
+    touched, so ``auto`` returns every role to its own mode."""
+    if value not in MODES:
+        raise InboxError("mode is cli|chat|auto")
+    d = paths.private_dir(Path(directory) if directory else paths.inbox_dir())
+    tmp = d / (GLOBAL_MODE_FILE + ".tmp")
+    tmp.write_text(f"{value} {int(time.time())}\n")
+    paths.replace(tmp, d / GLOBAL_MODE_FILE)
+
+
+def _global_source(at: Optional[int]) -> str:
+    return "global" + (" since " + datetime.fromtimestamp(at).strftime("%d.%m %H:%M") if at else "")
+
+
+def global_mode_line(directory: Optional[Path] = None) -> str:
+    """The line ``aimost inbox global-mode`` prints: the value first; chat or cli name when it was set and what the
+    value does to every role."""
+    g, at = global_mode_value(directory)
+    if g == "auto":
+        return "auto (each role uses its own mode)"
+    since = datetime.fromtimestamp(at).strftime("%d.%m %H:%M") if at else ""
+    what = "every session in chat" if g == "chat" else "every session in cli, live background sessions in chat"
+    return f"{g} (since {since}; {what})" if since else f"{g} ({what})"
 
 
 def mode_value(role: str, directory: Optional[Path] = None) -> Tuple[str, Optional[int]]:
@@ -549,13 +592,20 @@ def mode_of(role: str, directory: Optional[Path] = None,
             has_bot: Callable[[str], bool] = _has_bot_default, read_only: bool = False,
             background: bool = False) -> Tuple[str, str]:
     """(effective mode, source). chat — the inbox wakes the session and delivers mid-turn; cli — the session is cut off:
-    no waking, events wait for /inbox. ``chat`` and ``cli`` written in the mode file win (source ``label …``). ``auto``
-    (also a missing file) derives: ``background`` — the caller's fact that the session is live in the background (its
-    hook's environment, the adapter's session rows) — then the wake list, then an own bot, else cli. Nothing is written
-    for the fact: it is the caller's to give on every read. The effective mode never decides where a question goes.
+    no waking, events wait for /inbox. A global mode ``chat`` or ``cli`` wins over everything (source ``global …``),
+    save that a session live in the background stays in chat under a global ``cli`` (source ``background``). ``chat``
+    and ``cli`` written in the role's mode file win over derivation (source ``label …``). ``auto`` (also a missing
+    file) derives: ``background`` — the caller's fact that the session is live in the background (its hook's
+    environment, the adapter's session rows) — then the wake list, then an own bot, else cli. Nothing is written for
+    the fact: it is the caller's to give on every read. The effective mode never decides where a question goes.
     ``read_only`` (``aimost trace``): writes nothing — no bot cache, no directory — and asks no chat server and no
     transcript: the bot cache whatever its age, else the role's token file."""
     d = Path(directory) if directory else paths.inbox_dir()
+    g, gat = global_mode_value(d)
+    if g in ("chat", "cli"):
+        if g == "cli" and background:
+            return "chat", "background"
+        return g, _global_source(gat)
     value, at = mode_value(role, d)
     if value in ("chat", "cli"):
         return value, "label" + (" since " + datetime.fromtimestamp(at).strftime("%d.%m %H:%M") if at else "")
@@ -592,8 +642,17 @@ def mode_of(role: str, directory: Optional[Path] = None,
 def mode_line(role: str, directory: Optional[Path] = None, has_bot: Callable[[str], bool] = _has_bot_default,
               background: bool = False) -> str:
     """The line ``aimost inbox mode <role>`` prints: the value first; for ``auto`` an arrow and the effective mode with
-    its source; for ``chat`` and ``cli`` when it was set and where questions go."""
+    its source; for ``chat`` and ``cli`` when it was set and where questions go. While the global mode is ``chat`` or
+    ``cli`` the line shows the global value and the role's own value beside it."""
+    g, gat = global_mode_value(directory)
     value, at = mode_value(role, directory)
+    if g in ("chat", "cli"):
+        since = datetime.fromtimestamp(gat).strftime("%d.%m %H:%M") if gat else ""
+        gs = f"global since {since}" if since else "global"
+        m, src = mode_of(role, directory, has_bot=has_bot, background=background)
+        if m != g:
+            return f"{g} ({gs}) → {m} ({src}; own {value})"
+        return f"{g} ({gs}; own {value})"
     if value != "auto":
         since = datetime.fromtimestamp(at).strftime("%d.%m %H:%M") if at else ""
         where = "questions in the terminal" if value == "cli" else "questions in chat"
