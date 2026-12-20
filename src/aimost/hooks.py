@@ -1162,9 +1162,25 @@ REDIRECTS = (">", ">>", ">|", "&>", "&>>", "2>", "2>>")
 
 
 def _cd_to(words: List[str], cwd: Optional[str]) -> Optional[str]:
-    if not words or words[0] != "cd":
+    """The directory after this segment: ``cd`` behind shell grammar words, assignments and wrappers (the forms bash
+    runs too — ``! cd …``, ``{ cd …; }``, ``then cd …``, ``command cd …``, ``time cd …``) counts as a ``cd``."""
+    w = list(words)
+    while w:
+        if w[0] in SHELL_WORDS or ASSIGNMENT.match(w[0]):
+            w = w[1:]
+            continue
+        if w[0] in WRAPPERS:
+            w = w[1:]
+            while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or ASSIGNMENT.match(w[0])):
+                if w[0] in ("-n", "--adjustment", "-s", "--signal", "-k", "--kill-after") and len(w) > 1:
+                    w = w[2:]
+                else:
+                    w = w[1:]
+            continue
+        break
+    if not w or w[0] != "cd":
         return cwd
-    a = [x for x in words[1:] if x not in ("-P", "-L", "--")]
+    a = [x for x in w[1:] if x not in ("-P", "-L", "--")]
     if not a:
         return os.path.expanduser("~")
     if a[0] == "-" or "$" in a[0] or (cwd is None and not os.path.isabs(os.path.expanduser(a[0]))):
