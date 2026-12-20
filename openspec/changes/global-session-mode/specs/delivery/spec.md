@@ -1,18 +1,19 @@
 ## ADDED Requirements
 
 ### Requirement: Global session mode
-A global session mode SHALL be one of three values, written in the inbox directory file `.global-mode`: `auto` (the default — a missing or unreadable file reads as `auto`), `chat` or `cli`.
-In `auto` every session's mode SHALL be its role's own mode, derived as without the file.
+A global session mode SHALL be one of four values: `off`, `cli`, `auto` or `chat`.
+`off` is no global mode set — the inbox directory file `.global-mode` is absent (an empty, unreadable or unknown file also reads as `off`) — and every session's mode SHALL be its role's own mode, derived as without the file.
+`cli`, `auto` and `chat` SHALL be written to `.global-mode`; in `auto` every session's mode SHALL be its role's own mode, derived as without the file.
 
 In `chat` every session's effective mode SHALL be `chat` with the source `global since <day> <time>`.
 In `cli` every session's effective mode SHALL be `cli` with that source, save a session live in the background, which keeps the effective mode `chat` with the source `background` (a live background session MUST NOT be set to `cli`).
 
 The global mode SHALL be the *[owner](../../../../../docs/glossary.md#owner)*'s choice only: no hook, dispatcher or launch writes the file.
-Setting it MUST leave every role's mode file untouched, so that `auto` returns each role to its own mode.
+Setting it MUST leave every role's mode file untouched, so that `off` or `auto` returns each role to its own mode.
 
 The global mode SHALL NOT decide where a question goes (authority spec).
 
-`aimost inbox global-mode auto|chat|cli` SHALL write the value; `aimost inbox global-mode [--json]` SHALL print the line with the value first, or one JSON object with `value` and `at` (`null` when unset).
+`aimost inbox global-mode off|cli|auto|chat` SHALL write the value (`off` removes `.global-mode`); `aimost inbox global-mode [--json]` SHALL print the line with the value first, or one JSON object with `value` and `at` (`null` when unset or `off`).
 While the global mode is `chat` or `cli`, `aimost inbox mode <role>` and the terminal lines of `/session-mode` and `/agent mode <role>` SHALL show the global value first and the role's own value as `own <value>`.
 
 #### Scenario: the global mode puts every role in chat
@@ -30,15 +31,20 @@ Test: `tests/test_inbox.py` (SessionMode.test_global_cli_spares_a_live_backgroun
 - **THEN** `r` is `chat` with a source starting `label`, and `q` derives `cli` as without the file
 Test: `tests/test_inbox.py` (SessionMode.test_global_auto_returns_every_role_to_its_own_mode) — NEW
 
-#### Scenario: a missing file reads as auto
+#### Scenario: off removes the global mode file
+- **WHEN** the *owner* runs `aimost inbox global-mode off` while `.global-mode` holds `chat` and the role `r` has its own mode `chat`
+- **THEN** `.global-mode` does not exist, `global_mode_value()` is `("off", None)`, `aimost inbox global-mode --json` prints `{"value": "off", "at": null}`, the line starts `off (no global mode`, and `r` is `chat` with a source starting `label`
+Test: `tests/test_inbox.py` (SessionMode.test_global_off_removes_the_global_file_and_returns_every_role_to_its_own_mode) — NEW
+
+#### Scenario: a missing file reads as off
 - **WHEN** no `.global-mode` file exists
-- **THEN** `aimost inbox global-mode --json` prints `{"value": "auto", "at": null}`; after `aimost inbox global-mode chat`, `--json` prints `value` `chat` and `at` the time it was set
+- **THEN** `aimost inbox global-mode --json` prints `{"value": "off", "at": null}`; after `aimost inbox global-mode chat`, `--json` prints `value` `chat` and `at` the time it was set
 Test: `tests/test_inbox.py` (SessionMode.test_global_mode_json_and_missing_file) — NEW
 
-#### Scenario: a broken global file reads as auto
+#### Scenario: a broken global file reads as off
 - **WHEN** `.global-mode` is empty, holds an unknown value or is not text
-- **THEN** the global mode is `auto` and every role derives its own mode as without the file
-Test: `tests/test_inbox.py` (SessionMode.test_a_broken_global_file_reads_as_auto) — NEW
+- **THEN** the global mode is `off` and every role derives its own mode as without the file
+Test: `tests/test_inbox.py` (SessionMode.test_a_broken_global_file_reads_as_off) — NEW
 
 #### Scenario: the guards keep the role's own label under a global mode
 - **WHEN** the global mode is `cli` and the role has its own mode `chat`, or the global mode is `chat` and the role's own mode is `cli`
