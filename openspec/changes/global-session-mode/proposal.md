@@ -1,0 +1,19 @@
+# Global session mode over every role: `global-session-mode`
+
+## Why
+
+The inbox mode is a file per role: switching every role to `chat` before leaving the desk, or back to `cli` at the terminal, means one command per role, and a role missing from the list keeps the old mode.
+No value in the *[bridge](../../../docs/glossary.md#bridge)* puts every role in one mode at once; the *[owner](../../../docs/glossary.md#owner)* has to remember which roles were changed and undo them one by one.
+
+## What changes
+
+- A global mode file `.global-mode` in the inbox directory holds `auto`, `chat` or `cli`: `auto` (the default, also a missing file) keeps every role's own mode; `chat` puts every session in `chat`; `cli` puts every session in `cli`, save a session live in the background, which stays in `chat` (a live background session must not be set to `cli`).
+- `aimost inbox global-mode [auto|chat|cli] [--json]` writes the value and prints it; while the global mode is `chat` or `cli`, `aimost inbox mode <role>` and the terminal lines of `/session-mode` and `/agent mode <role>` show the global value first and the role's own value beside it.
+- Setting the global mode leaves every role's mode file untouched: the switch lies over the personal modes, and `auto` returns every role to its own mode.
+
+## Impact
+
+- Affected specs: `delivery` (one requirement added).
+- Affected code: `src/aimost/inbox.py` (`global_mode_value`, `set_global_mode`, `global_mode_line`; `mode_of`, `mode_line`), `src/aimost/cli_inbox.py` (`global-mode`).
+- Affected tests: `tests/test_inbox.py` (SessionMode).
+- Deployment: none — no file means `auto`, the behaviour of today; the switch in the panel of `ai-most-agents` calls `aimost inbox global-mode`.

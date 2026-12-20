@@ -264,6 +264,50 @@ class SessionMode(IsolatedTest):
         for value in ("chat", "auto"):
             self.assertEqual(self.aimost("inbox", "mode", "ops", value, env=env).returncode, 0)
 
+    def test_global_chat_overrides_a_roles_own_mode(self):
+        inbox.set_mode("r", "cli")
+        r = self.aimost("inbox", "global-mode", "chat")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.aimost("inbox", "global-mode").stdout.startswith("chat (since "))
+        mode, src = inbox.mode_of("r", has_bot=lambda x: False)
+        self.assertEqual(mode, "chat")
+        self.assertTrue(src.startswith("global since "), src)
+        self.assertEqual(inbox.mode_of("q", has_bot=lambda x: False, background=True)[0], "chat")
+        self.assertEqual(inbox.mode_value("r")[0], "cli", "the role's own mode file is untouched")
+        self.assertTrue(inbox.mode_line("r", has_bot=lambda x: False).startswith("chat (global since "))
+        self.assertIn("own cli", inbox.mode_line("r", has_bot=lambda x: False))
+
+    def test_global_cli_spares_a_live_background_session(self):
+        inbox.set_global_mode("cli")
+        self.assertEqual(inbox.mode_of("r", has_bot=lambda x: False, background=True), ("chat", "background"))
+        mode, src = inbox.mode_of("r", has_bot=lambda x: False)
+        self.assertEqual(mode, "cli")
+        self.assertTrue(src.startswith("global"), src)
+        line = inbox.mode_line("r", has_bot=lambda x: False)
+        self.assertTrue(line.startswith("cli (global since "), line)
+        self.assertIn("own auto", line)
+        bg = inbox.mode_line("r", has_bot=lambda x: False, background=True)
+        self.assertTrue(bg.startswith("cli (global since "), bg)
+        self.assertIn("→ chat (background; own auto)", bg)
+
+    def test_global_auto_returns_every_role_to_its_own_mode(self):
+        inbox.set_mode("r", "chat")
+        inbox.set_global_mode("chat")
+        self.assertEqual(inbox.mode_of("r", has_bot=lambda x: False)[0], "chat")
+        self.assertEqual(self.aimost("inbox", "global-mode", "auto").stdout.strip(), "auto (each role uses its own mode)")
+        self.assertEqual(inbox.mode_of("r", has_bot=lambda x: False)[1][:5], "label")
+        self.assertEqual(inbox.mode_of("q", has_bot=lambda x: False), ("cli", "default"))
+
+    def test_global_mode_json_and_missing_file(self):
+        r = self.aimost("inbox", "global-mode", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"value": "auto", "at": None})
+        inbox.set_global_mode("chat")
+        d = json.loads(self.aimost("inbox", "global-mode", "--json").stdout)
+        self.assertEqual(d["value"], "chat")
+        self.assertIsInstance(d["at"], int)
+        self.assertNotEqual(self.aimost("inbox", "global-mode", "on").returncode, 0)
+
     def test_put_into_cli_session_tells_sender(self):
         r = self.aimost("inbox", "put", "mp-harness", "--from", "hash", "hi")
         self.assertEqual(r.returncode, 0)
