@@ -1174,7 +1174,9 @@ def _cd_to(words: List[str], cwd: Optional[str]) -> Optional[str]:
             continue
         if w[0] == "time":                # a keyword only as the head of the segment
             w = w[1:]
-            while w and w[0] in ("-p", "--"):
+            if w and w[0] == "-p":
+                w = w[1:]
+            if w and w[0] == "--":
                 w = w[1:]
             if w and w[0].startswith("-"):
                 return cwd

@@ -468,6 +468,8 @@ class PeerGuard(ChatWorld, HookTest):
         self.assertPasses(f"command cd {self.ws.as_posix()} && ./state-cli compact request x")
         self.assertPasses(f"time cd {self.ws.as_posix()} && ./state-cli compact request x")
         self.assertPasses(f"time -p cd {self.ws.as_posix()} && ./state-cli compact request x")
+        self.assertPasses(f"time -- cd {self.ws.as_posix()} && ./state-cli compact request x")
+        self.assertPasses(f"time -p -- cd {self.ws.as_posix()} && ./state-cli compact request x")
         for c in ["mytool sync", "state-cli compact", "state-cli compact other x", "compact", "deploy-window kill",
                   "deploy-window ${ACTION}", "AIMOST_ROLE=other state-cli compact request x",
                   "AIMOST_ROLE=other; state-cli compact request x", "env AIMOST_ROLE=other state-cli compact request x",
@@ -496,6 +498,9 @@ class PeerGuard(ChatWorld, HookTest):
                   f"cd {self.ws.as_posix()}/temp && command time cd && ./compact request x",
                   f"cd {self.ws.as_posix()}/temp && command -p time cd && ./compact request x",
                   f"cd {self.ws.as_posix()}/temp && time -v cd && ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp; time -p -p cd; ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp; time -- -- cd; ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp; time -- -p cd; ./compact request x",
                   "$TMPDIR/state-cli compact request x", "$AIMOST_PEER_TMP/compact request x",
                   "/opt/*/compact request x", "{/opt/a,/tmp/b}/compact request x",
                   "state-cli compact request x && git push origin main",
