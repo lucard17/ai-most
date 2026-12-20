@@ -309,7 +309,7 @@ class GuardCheck(IsolatedTest):
         (cfg / "peer-state").rmdir()
         bad, out = self.lines()
         self.assertEqual(bad, 0, "a missing file is an empty one")
-        (cfg / "peer-state").write_text("aia compact request\n")
+        (cfg / "peer-state").write_text("compact request\n")
         bad, out = self.lines()
         self.assertEqual(bad, 0, out)
         self.assertFalse([x for x in out if "peer-state" in x], out)

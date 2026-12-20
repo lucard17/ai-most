@@ -12,9 +12,10 @@ Words after the template are free arguments, so an option that must not pass is 
 A line whose expression does not compile is skipped.
 
 A shell command matching a template SHALL pass, as a command of the read-only list does.
-A variable set before the command — an assignment, a `for`/`select` loop variable, `read` — or anywhere earlier in the chain makes it no state command, and a wrapper before it matches no template.
-A command named by a path inside a *[scratch directory](../../../../../docs/glossary.md#scratch-directory)* MUST NOT pass on a template: the session may have written that file itself.
+A variable set before the command — an assignment, a `for`/`select` loop variable, `read`, `printf -v` — or anywhere earlier in the chain makes it no state command.
+A wrapper before it matches no template, and a command word carrying `$`, a back-tick, a glob or a brace expansion MUST NOT pass: the expansion, not the word matched, would pick the file.
 
+A command named by a path inside a *[scratch directory](../../../../../docs/glossary.md#scratch-directory)* (as of that point of the chain) MUST NOT pass on a template: the session may have written that file itself.
 A command with a read rule of its own is checked by that rule, never by a template.
 A state template MUST NOT pass a command matching `confirm-deny`, as the command itself or inside a substitution; it opens no file-writing tool call, and another command of the chain is checked as usual.
 The templates are trusted as they stand, like those of `peer-readonly`; a file that cannot be read adds no template, which `aimost setup --check` says.

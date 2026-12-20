@@ -446,10 +446,10 @@ class PeerGuard(ChatWorld, HookTest):
 
     def test_a_state_command_passes_in_a_peer_turn(self):
         """authority spec: <config>/peer-state templates let a peer turn write the session's own state — compress its
-        context, mark a step, set a reminder — and nothing else: arguments after the template are free, a variable
-        (an assignment, a loop variable, `read`) or a wrapper before the command, a command named by a path in a
-        scratch directory, a command with a read rule of its own, another command of the chain and a write outside
-        scratch stay refused."""
+        context, mark a step, set a reminder — and nothing else: arguments after the template are free; a variable
+        (an assignment, a loop variable, `read`, `printf -v`) or a wrapper before the command, a command word with an
+        expansion or a glob, a path inside a scratch directory at that point of the chain, a command with a read rule
+        of its own, another command of the chain and a write outside scratch stay refused."""
         cfg = paths.config_dir()
         cfg.mkdir(parents=True, exist_ok=True)
         (cfg / "peer-state").write_text("# owner: state writes\n"
@@ -472,9 +472,17 @@ class PeerGuard(ChatWorld, HookTest):
                   "for AIMOST_ROLE in other; do state-cli compact request x; done",
                   "for X in 1; do deploy-window done 1; done",
                   "read AIMOST_ROLE < f; state-cli compact request x",
+                  "printf -v AIMOST_ROLE other; state-cli compact request x",
+                  "printf -vAIMOST_ROLE other; state-cli compact request x",
+                  "printf -v AIMOST_ROLE other; aimost remind add 15:00 x",
+                  "read AIMOST_ROLE < f; aimost remind add 15:00 x",
+                  "for AIMOST_ROLE in other; do aimost remind add 15:00 x; done",
                   f"{self.scratch.as_posix()}/state-cli compact request x",
                   f"{self.ws.as_posix()}/temp/compact request x",
                   f"cd {self.ws.as_posix()}/temp && ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp && ./compact request x && cd {self.ws.as_posix()}",
+                  "$TMPDIR/state-cli compact request x", "$AIMOST_PEER_TMP/compact request x",
+                  "/opt/*/compact request x", "{/opt/a,/tmp/b}/compact request x",
                   "state-cli compact request x && git push origin main",
                   "state-cli compact request x; rm -rf /home/x",
                   "state-cli compact request x > /home/x", 'state-cli compact request "$(git push)"',

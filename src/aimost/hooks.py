@@ -1079,6 +1079,8 @@ def state_command(words: List[str], templates, assigned: Sequence[str] = (),
     if not words or assigned or ASSIGNMENT.match(words[0]):
         return False
     head = words[0]
+    if any(c in head for c in "$`*?[]{}"):
+        return False   # an expansion or a glob would decide which file runs, not the word matched here
     if "/" in head or (os.sep != "/" and os.sep in head) or head.startswith("~"):
         p = _from_git_bash(os.path.expanduser(head))
         if p is None:
@@ -1269,6 +1271,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     except ValueError:
         return "cannot parse the command (quotes)"
     segs: List[List[str]] = []
+    seg_cwds: List[Optional[str]] = []
     cur: List[str] = []
     redir = []
     i = 0
@@ -1283,8 +1286,9 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             i += 2
             continue
         if t and set(t) <= set(";&|()"):
-            cwd = _cd_to(cur, cwd)
             segs.append(cur)
+            seg_cwds.append(cwd)        # the directory this segment runs in, before its own `cd`
+            cwd = _cd_to(cur, cwd)
             cur = []
         elif t == "<":
             # the file read in; a separator after it (``< <(…)``, now `` < ; …``) is not a file and ends the segment
@@ -1295,6 +1299,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             cur.append(t)
         i += 1
     segs.append(cur)
+    seg_cwds.append(cwd)
     for tgt, at in redir:
         if tgt in ("/dev/null", "&1", "&2", "1", "2") or re.match(r"^&?\d$", tgt):
             continue
@@ -1305,7 +1310,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     read = READ | _extra_read()
     state, _ = peer_state_templates()
     assigned: List[str] = []
-    for w in segs:
+    for w, seg_cwd in zip(segs, seg_cwds):
         # Shell grammar is not a command: the list of a for/select loop is words (substitutions in it are their own
         # segments); after do/then/else/while/if/{/! comes the command that is checked.
         if w and w[0] in ("for", "select"):
@@ -1316,7 +1321,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         while w and w[0] in SHELL_WORDS:
             w = w[1:]
         # A command with a read rule of its own (aimost remind, git, …) is checked by that rule, never a template.
-        if w and os.path.basename(w[0]) not in READ_RULES and state_command(w, state, assigned, cwd):
+        if w and os.path.basename(w[0]) not in READ_RULES and state_command(w, state, assigned, seg_cwd):
             hit = confirm.match(shlex.join(w), confirm.patterns("deny"))
             if hit:
                 return f"a state template never passes confirm-deny «{hit}»: {shlex.join(w)}"
@@ -1368,9 +1373,17 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         headw, args = os.path.basename(w[0]), w[1:]
         if headw == "read":
             assigned += [x + "=" for x in args if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", x)]
+        elif headw == "printf":
+            for k, x in enumerate(args):
+                if x == "--":
+                    break
+                if x == "-v" and k + 1 < len(args):
+                    assigned.append(args[k + 1].split("[", 1)[0] + "=")
+                elif x.startswith("-v") and len(x) > 2:
+                    assigned.append(x[2:].split("[", 1)[0] + "=")
         rule = READ_RULES.get(headw)
         if rule:
-            why = rule(args, PeerContext(cwd, in_scratch, assigned, raw))
+            why = rule(args, PeerContext(seg_cwd, in_scratch, assigned, raw))
             if why:
                 return why
             continue
