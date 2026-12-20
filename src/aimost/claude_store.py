@@ -1,11 +1,12 @@
 """The one reader of Claude Code's directories (spec: delivery — "Everything the bridge reads from Claude Code's
 directories ... SHALL be read by one module").
 
-Here and nowhere else: where a session's transcript lives (``CLAUDE_CONFIG_DIR`` or ``~/.claude``), the title of a
-session (read once, then incrementally), the newest session of a title (an index of every transcript's latest title,
-read the same way), the first working directory a transcript records, the registry of live sessions, the tail of a
-transcript, and the ``claude agents --json`` list. Hooks read through this module directly —
-they never ask the discovered adapter, which an owner may replace (design D5, Q1).
+Here and nowhere else: where a session's transcript lives (under every Claude Code configuration directory the bridge
+reads — ``CLAUDE_CONFIG_DIR`` or ``~/.claude``, and each provider folder's own ``<config>/providers/<provider>/claude``),
+the title of a session (read once, then incrementally), the newest session of a title (an index of every transcript's
+latest title, read the same way), the first working directory a transcript records, the registry of live sessions, the
+tail of a transcript, and the ``claude agents --json`` list (asked of every directory, merged). Hooks read through this
+module directly — they never ask the discovered adapter, which an owner may replace (design D5, Q1).
 
 Transcripts grow to hundreds of MB and the services have a memory cap: nothing here loads one whole — a title is
 read as a stream (one line in memory), a tail is a seek, a cache keeps the offset read so far.
@@ -30,14 +31,107 @@ TAIL_BYTES = 4 << 20   # how much of a transcript's end ``tail_lines`` reads
 
 
 def root() -> Path:
-    """Claude Code's configuration directory: ``CLAUDE_CONFIG_DIR``, else ``~/.claude``."""
+    """Claude Code's configuration directory of this process: ``CLAUDE_CONFIG_DIR``, else ``~/.claude``."""
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.path.expanduser("~")) / ".claude")
 
 
+def main_root() -> Path:
+    """The user's main Claude Code configuration directory, ``~/.claude`` (whatever ``CLAUDE_CONFIG_DIR`` says)."""
+    return Path(os.path.expanduser("~")) / ".claude"
+
+
+def providers_root() -> Path:
+    """The provider folders' directory: ``$XDG_CONFIG_HOME/providers``, else ``~/.config/providers``."""
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(xdg) / "providers"
+
+
+def roots() -> List[Path]:
+    """Every Claude Code configuration directory the bridge reads: this process's own (``CLAUDE_CONFIG_DIR`` or
+    ``~/.claude``) first, then each provider folder's own (``<providers>/<provider>/claude`` existing directories) and
+    the main ``~/.claude``, without duplicates. ``AIMOST_CLAUDE_CONFIG_DIRS`` (``os.pathsep``) replaces the list after
+    the first (tests, isolation)."""
+    out: List[Path] = [root()]
+    env = os.environ.get("AIMOST_CLAUDE_CONFIG_DIRS")
+    if env is not None:
+        extra = [Path(os.path.expanduser(p)) for p in env.split(os.pathsep) if p]
+    else:
+        extra = []
+        try:
+            extra = sorted(p for p in providers_root().glob("*/claude") if p.is_dir())
+        except OSError:
+            extra = []
+        extra.append(main_root())
+    for p in extra:
+        try:
+            if p.is_dir() and all(os.path.realpath(p) != os.path.realpath(q) for q in out):
+                out.append(p)
+        except OSError:
+            continue
+    return out
+
+
 def transcript_of(sid: str) -> Optional[Path]:
-    """The path of a session's transcript (``projects/*/<id>.jsonl``), None — not found."""
-    hits = sorted((root() / "projects").glob(f"*/{sid}.jsonl")) if sid else []
-    return hits[0] if hits else None
+    """The path of a session's transcript (``projects/*/<id>.jsonl``) under any configuration directory the bridge
+    reads; the most recently written copy when the same session id exists in several, None — not found."""
+    if not sid:
+        return None
+    hits: List[Path] = []
+    for r in roots():
+        try:
+            hits += sorted((r / "projects").glob(f"*/{sid}.jsonl"))
+        except OSError:
+            continue
+    if not hits:
+        return None
+    if len(hits) == 1:
+        return hits[0]
+
+    def mtime(p: Path) -> float:
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return -1.0
+    return max(hits, key=mtime)
+
+
+def root_of_transcript(p: Path) -> Optional[str]:
+    """The Claude Code configuration directory that holds the transcript ``p`` (``<root>/projects/<project>/<id>.jsonl``)
+    among the directories the bridge reads, str; None — none of them."""
+    try:
+        resolved = Path(p).resolve()
+    except OSError:
+        return None
+    for r in roots():
+        try:
+            if r.resolve() in resolved.parents:
+                return str(r)
+        except OSError:
+            continue
+    return None
+
+
+def session_config_dir(name: str) -> Optional[str]:
+    """The Claude Code configuration directory that holds the role's session (its transcript), or None — no such
+    session among the directories the bridge reads."""
+    got = session_of(name)
+    return root_of_transcript(got[0]) if got else None
+
+
+CONFIG_DIR_VAR = "CLAUDE_CONFIG_DIR"
+
+
+def session_env(name: str) -> dict:
+    """The environment a launch or a message to the role's session needs besides the dispatcher's own: the session
+    that lives in a provider folder's own Claude Code configuration directory is addressed in that directory
+    (``CLAUDE_CONFIG_DIR``); the process's own directory needs nothing. {} — no session, or the process's own dir."""
+    try:
+        cd = session_config_dir(name)
+        if cd and os.path.realpath(cd) != os.path.realpath(str(root())):
+            return {CONFIG_DIR_VAR: cd}
+    except Exception:
+        pass
+    return {}
 
 
 def last_active(sid: str) -> Optional[int]:
@@ -54,24 +148,29 @@ def last_active(sid: str) -> Optional[int]:
 # transcripts (a stat each) and reads only the bytes appended since the offset — the tree (gigabytes) is read once, not
 # per lookup. It is kept in memory and in a file per Claude Code root next to the bridge's state, so a short-lived
 # process starts from it too.
-_index: dict = {"root": None, "files": {}, "saved": 0.0}
+_indexes: dict = {}    # projects dir → {"files": {path: entry}, "saved": float} — one per Claude Code root
 _index_lock = threading.Lock()
 _STALE_TMP_S = 3600   # a temporary index file this old was left by a killed process
 
 
-def index_file() -> Path:
-    """Where the index of the current root is kept: ``title-index-<hash of the root>.json`` in
-    ``AIMOST_TITLE_INDEX_DIR``, else in the state directory — each root its own file, so processes of two roots
-    (``CLAUDE_CONFIG_DIR``) do not overwrite each other's index."""
-    base = str(root() / "projects")
+def _project_bases() -> List[str]:
+    """``<root>/projects`` of every configuration directory the bridge reads."""
+    return [str(r / "projects") for r in roots()]
+
+
+def index_file(base: Optional[str] = None) -> Path:
+    """Where the index of titles of the projects directory ``base`` (default: the root of this process) is kept:
+    ``title-index-<hash of base>.json`` in ``AIMOST_TITLE_INDEX_DIR``, else in the state directory — each root its
+    own file, so processes of two roots (``CLAUDE_CONFIG_DIR``) do not overwrite each other's index."""
+    base = base or str(root() / "projects")
     d = Path(os.environ.get("AIMOST_TITLE_INDEX_DIR") or paths.state_dir())
     return d / f"title-index-{hashlib.sha256(base.encode()).hexdigest()[:12]}.json"
 
 
 def forget() -> None:
-    """Drop the index held in memory (the file stays): the next lookup starts from the file, as a new process does."""
+    """Drop the index held in memory (the files stay): the next lookup starts from the files, as a new process does."""
     with _index_lock:
-        _index.update(root=None, files={}, saved=0.0)
+        _indexes.clear()
 
 
 def _entry_ok(v: object) -> bool:
@@ -81,28 +180,37 @@ def _entry_ok(v: object) -> bool:
             and isinstance(v[1], (int, float)) and not isinstance(v[1], bool) and (v[3] is None or isinstance(v[3], str)))
 
 
-def _load(base: str) -> None:
+def _load(base: str, st: dict) -> None:
     files: dict = {}
     saved = 0.0
     try:
-        f = index_file()
+        f = index_file(base)
         d = json.loads(f.read_text())
         if isinstance(d, dict) and d.get("root") == base and isinstance(d.get("files"), dict):
             files = {k: v for k, v in d["files"].items() if _entry_ok(v)}   # a bad entry is read again, not trusted
             saved = f.stat().st_mtime
     except (OSError, ValueError, TypeError):
         pass
-    _index.update(root=base, files=files, saved=saved)
+    st.update(files=files, saved=saved)
 
 
-def _save() -> None:
-    f = index_file()
+def _state(base: str) -> dict:
+    """The in-memory index of one projects directory, loaded from its file on first use (callers hold the lock)."""
+    st = _indexes.get(base)
+    if st is None:
+        st = _indexes[base] = {"files": {}, "saved": 0.0}
+        _load(base, st)
+    return st
+
+
+def _save(base: str, st: dict) -> None:
+    f = index_file(base)
     tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
     try:
         paths.private_dir(f.parent)
-        tmp.write_text(json.dumps({"root": _index["root"], "files": _index["files"]}, separators=(",", ":")))
+        tmp.write_text(json.dumps({"root": base, "files": st["files"]}, separators=(",", ":")))
         paths.replace(tmp, f)
-        _index["saved"] = time.time()
+        st["saved"] = time.time()
     except OSError:
         try:
             tmp.unlink()
@@ -118,32 +226,35 @@ def _save() -> None:
 
 
 def titles() -> dict:
-    """Every transcript's latest custom title: ``{path: [size, mtime, offset read, title or None, inode]}``, brought up
-    to date by reading only what was appended to each transcript since the last read; a transcript that got shorter or
-    was replaced (another inode) is read again from its start, a removed one leaves, one that cannot be read is skipped
-    for this lookup. The file is rewritten when a title or the set of transcripts changed, else at most every
-    ``AIMOST_TITLE_INDEX_SAVE_S`` seconds (60)."""
-    base = root() / "projects"
+    """Every transcript's latest custom title, across every configuration directory the bridge reads:
+    ``{path: [size, mtime, offset read, title or None, inode]}``, brought up to date by reading only what was appended
+    to each transcript since the last read; a transcript that got shorter or was replaced (another inode) is read
+    again from its start, a removed one leaves, one that cannot be read is skipped for this lookup. Each root's file
+    is rewritten when a title or the set of transcripts changed, else at most every ``AIMOST_TITLE_INDEX_SAVE_S``
+    seconds (60)."""
+    out: dict = {}
     with _index_lock:
-        if _index["root"] != str(base):
-            _load(str(base))
-        old = _index["files"]
-        files: dict = {}
-        moved = changed = False
-        for p in sorted(base.glob("*/*.jsonl")) if base.is_dir() else []:
-            k = str(p)
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            e, c, m = _update(k, st, old.get(k))
-            changed, moved = changed or c, moved or m
-            if e is not None:
-                files[k] = e
-        changed = changed or len(files) != len(old) or any(k not in files for k in old)
-        _index["files"] = files
-        _maybe_save(changed, moved)
-        return dict(files)
+        for base in _project_bases():
+            st = _state(base)
+            old = st["files"]
+            files: dict = {}
+            moved = changed = False
+            b = Path(base)
+            for p in sorted(b.glob("*/*.jsonl")) if b.is_dir() else []:
+                k = str(p)
+                try:
+                    s = p.stat()
+                except OSError:
+                    continue
+                e, c, m = _update(k, s, old.get(k))
+                changed, moved = changed or c, moved or m
+                if e is not None:
+                    files[k] = e
+            changed = changed or len(files) != len(old) or any(k not in files for k in old)
+            st["files"] = files
+            _maybe_save(base, st, changed, moved)
+            out.update(files)
+    return out
 
 
 def _update(k: str, st: os.stat_result, e: Optional[list]) -> Tuple[Optional[list], bool, bool]:
@@ -161,35 +272,38 @@ def _update(k: str, st: os.stat_result, e: Optional[list]) -> Tuple[Optional[lis
     return [st.st_size, st.st_mtime, e[2], e[3], st.st_ino], changed, False
 
 
-def _maybe_save(changed: bool, moved: bool) -> None:
+def _maybe_save(base: str, st: dict, changed: bool, moved: bool) -> None:
     try:
         every = float(os.environ.get("AIMOST_TITLE_INDEX_SAVE_S") or 60)
     except ValueError:
         every = 60.0
-    if changed or (moved and time.time() - _index["saved"] >= every):
-        _save()
+    if changed or (moved and time.time() - st["saved"] >= every):
+        _save(base, st)
 
 
 def latest_titles(stats: List[Tuple[Path, os.stat_result]]) -> dict:
     """The latest title of just these transcripts, through the index: each is read only for what was appended since the
     index last read it (from its start when the index has not seen it), and the index keeps what was read — the other
     transcripts are neither listed nor read. ``{path: title or None}``; a transcript that cannot be read is left out."""
-    base = root() / "projects"
     out: dict = {}
     with _index_lock:
-        if _index["root"] != str(base):
-            _load(str(base))
-        files = _index["files"]
-        changed = moved = False
-        for p, st in stats:
-            k = str(p)
-            e, c, m = _update(k, st, files.get(k))
-            if e is None or e is files.get(k):
-                continue                     # could not be read: no answer for it
-            changed, moved = changed or c, moved or m
-            files[k] = e
-            out[k] = e[3]
-        _maybe_save(changed, moved)
+        for base in _project_bases():
+            b = Path(base)
+            mine = [(p, s) for p, s in stats if b in Path(p).parents]
+            if not mine:
+                continue
+            st = _state(base)
+            files = st["files"]
+            changed = moved = False
+            for p, s in mine:
+                k = str(p)
+                e, c, m = _update(k, s, files.get(k))
+                if e is None or e is files.get(k):
+                    continue                     # could not be read: no answer for it
+                changed, moved = changed or c, moved or m
+                files[k] = e
+                out[k] = e[3]
+            _maybe_save(base, st, changed, moved)
     return out
 
 
@@ -210,10 +324,11 @@ def newest_titled(name: str) -> Optional[Path]:
 _memo: Optional[dict] = None   # role → lookup, inside ``one_pass``
 
 
-def session_map_file() -> Path:
+def session_map_file(base: Optional[str] = None) -> Path:
     """``session-map-<hash of the root>.json`` in ``AIMOST_SESSION_MAP_DIR``, else in the state directory — per Claude
-    Code root, like the index of titles: a session id means something only under its own root."""
-    base = str(root() / "projects")
+    Code root, like the index of titles: a session id means something only under its own root. ``base`` is the root's
+    projects directory; the root of this process by default."""
+    base = base or str(root() / "projects")
     d = Path(os.environ.get("AIMOST_SESSION_MAP_DIR") or paths.state_dir())
     return d / f"session-map-{hashlib.sha256(base.encode()).hexdigest()[:12]}.json"
 
@@ -224,14 +339,25 @@ def _map_entry_ok(v: object) -> bool:
             and isinstance(v.get("at"), (int, float)) and not isinstance(v.get("at"), bool))
 
 
-def session_map() -> dict:
-    """The map, role → entry; a missing or corrupt file is an empty map (the next write replaces it), a bad entry is
-    dropped."""
+def _read_map(f: Path) -> dict:
+    """One root's map file, role → entry; a missing or corrupt file is an empty map, a bad entry is dropped."""
     try:
-        d = json.loads(session_map_file().read_text())
+        d = json.loads(f.read_text())
     except (OSError, ValueError):
         return {}
     return {k: v for k, v in d.items() if isinstance(k, str) and _map_entry_ok(v)} if isinstance(d, dict) else {}
+
+
+def session_map() -> dict:
+    """The map, role → entry, over every configuration directory the bridge reads (a role found in several: its
+    newest entry); a missing or corrupt file is an empty map (the next write replaces it), a bad entry is dropped."""
+    out: dict = {}
+    for base in _project_bases():
+        for k, v in _read_map(session_map_file(base)).items():
+            cur = out.get(k)
+            if cur is None or v["at"] >= cur["at"]:
+                out[k] = v
+    return out
 
 
 def note_role(role: str, sid: str, transcript: Optional[str] = None, cwd: Optional[str] = None) -> bool:
@@ -246,14 +372,14 @@ def note_role(role: str, sid: str, transcript: Optional[str] = None, cwd: Option
     try:
         if not role or not sid or title(sid) != role:   # the cache path the hooks and the lookup share
             return False
-        m = session_map()
+        f = session_map_file()
+        m = _read_map(f)
         e = m.get(role)
         if e is not None and e["sid"] == sid:
             return False
         tp = Path(transcript) if transcript else transcript_of(sid)
         start = (first_cwd(tp) if tp else None) or cwd
         m[role] = {"sid": sid, "cwd": start, "at": time.time()}
-        f = session_map_file()
         tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
         try:
             paths.private_dir(f.parent)
@@ -292,18 +418,20 @@ def _from_map(name: str) -> Optional[Tuple[Path, Optional[str]]]:
     e = session_map().get(name)
     if e is None:
         return None
-    base = root() / "projects"
     own: Optional[Tuple[Path, os.stat_result]] = None
     others: List[Tuple[Path, os.stat_result]] = []
-    for p in sorted(base.glob("*/*.jsonl")) if base.is_dir() else []:
-        try:
-            st = p.stat()
-        except OSError:
-            continue
-        if p.stem == e["sid"] and own is None:
-            own = (p, st)
-        else:
-            others.append((p, st))
+    for base in _project_bases():
+        b = Path(base)
+        for p in sorted(b.glob("*/*.jsonl")) if b.is_dir() else []:
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if p.stem == e["sid"]:
+                if own is None or st.st_mtime > own[1].st_mtime:   # the same id in two roots: the copy still written
+                    own = (p, st)
+            else:
+                others.append((p, st))
     if own is None or title(e["sid"], str(own[0])) != name:
         return None
     since = min(e["at"], own[1].st_mtime) - _slack()
@@ -487,29 +615,43 @@ def transcript_cwd(p: Path) -> Optional[str]:
 
 # ── the registry of live sessions, the session list ────────────────────────────────────────────────────────────────────
 def live_cwd(name: str) -> Optional[str]:
-    """The start directory of a live session of that name, from the registry (``sessions/*.json``)."""
-    for f in (root() / "sessions").glob("*.json"):
+    """The start directory of a live session of that name, from the registries (``sessions/*.json``) of every
+    configuration directory the bridge reads."""
+    for r in roots():
         try:
-            s = json.loads(f.read_text())
-        except (OSError, ValueError):
+            files = sorted((r / "sessions").glob("*.json"))
+        except OSError:
             continue
-        if s.get("name") == name and s.get("cwd"):
-            return s["cwd"]
+        for f in files:
+            try:
+                s = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            if s.get("name") == name and s.get("cwd"):
+                return s["cwd"]
     return None
 
 
 def agents_list(binary: str, timeout: float = 20) -> Optional[list]:
-    """``<binary> agents --json``; [] without Claude Code (only command wakes then), None if it did not answer."""
-    try:
-        r = subprocess.run([binary, "agents", "--json"], capture_output=True, text=True, timeout=timeout)
-    except FileNotFoundError:
-        return []
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if r.returncode != 0:
-        return None
-    try:
-        a = json.loads(r.stdout or "[]")
-    except ValueError:
-        return None
-    return a if isinstance(a, list) else None
+    """``<binary> agents --json`` asked of every configuration directory the bridge reads (each with its own
+    ``CLAUDE_CONFIG_DIR``), the rows merged into one list; [] without Claude Code (only command wakes then), None when
+    a query did not answer."""
+    out: list = []
+    for r in roots():
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(r))
+        try:
+            res = subprocess.run([binary, "agents", "--json"], capture_output=True, text=True, timeout=timeout, env=env)
+        except FileNotFoundError:
+            return []
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if res.returncode != 0:
+            return None
+        try:
+            a = json.loads(res.stdout or "[]")
+        except ValueError:
+            return None
+        if not isinstance(a, list):
+            return None
+        out += a
+    return out

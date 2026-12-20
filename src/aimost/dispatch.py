@@ -402,7 +402,23 @@ def launch_env(name: str, known: Optional[Dict[str, object]] = None) -> Dict[str
         keep = {k: v for k, v in os.environ.items() if not _hit(k, dn, dp)}
     keep = {k: v for k, v in keep.items() if not (provider and k.startswith(provider))}
     keep["AIMOST_ROLE"] = name
+    keep.update(_session_env(name))
     return keep
+
+
+def _session_env(name: str) -> Dict[str, str]:
+    """What a closed launch of the role needs to find its session: the claude adapter's session that lives in a
+    provider folder's own Claude Code configuration directory is resumed in that directory (its config dir variable);
+    the dispatcher's own environment names the main one. Empty when the session is in the process's own directory, the
+    adapter is not claude, or the lookup fails."""
+    try:
+        ent = wake_entries().get(name) or {}
+        if str(ent.get("adapter") or _default_adapter()) != "claude":
+            return {}
+        from . import claude_store
+        return claude_store.session_env(name)
+    except Exception:
+        return {}
 
 
 def wake_detached(name: str, argv: List[str], cwd: str) -> int:
