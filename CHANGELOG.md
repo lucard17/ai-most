@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.25 — 2026-12-20
+
+- The global session mode gains `off` (#288): `off` means no global mode is set — `aimost inbox global-mode off` removes `.global-mode`, and a missing, empty, unreadable or unknown file reads as `off`; `cli`, `auto` and `chat` are still written with the time, and `off` and `auto` return every role to its own mode. `aimost inbox global-mode [off|cli|auto|chat] [--json]` prints `value: off, at: null` when unset, and the `auto` line names the time it was set like the other written values; a failed unlink reports an error instead of a traceback. See `openspec/changes/global-session-mode`.
+- Bridge only; no edge change.
+
 ## 0.2.24 — 2026-12-20
 
 - A role writes its own state in a peer turn (#286): the owner names state commands in `<config>/peer-state` — one command template per line, words as whole-word regular expressions (the first against the command's basename, the rest against its arguments in order, a free tail after them). In a peer turn a shell command matching a template passes the read-only guard as a command of the read-only list does: an assignment before it (`for`/`select`, `read`, `printf -v`), a wrapper, a command with a read rule of its own, a path in a scratch directory, a command word with `$`, a back-tick, a glob or a brace expansion, or a `cd` that may leave the directory unknown does not pass; a command matching `confirm-deny` stays refused, also inside a substitution; a template opens no file-writing tool call. `aimost setup --check` names an unreadable `<config>/peer-state`. See `openspec/changes/peer-state`, `docs/authority.md` §3.
