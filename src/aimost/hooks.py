@@ -1041,6 +1041,65 @@ def _extra_read() -> set:
     return {x.strip() for x in lines if x.strip() and not x.startswith("#")}
 
 
+def peer_state_templates() -> Tuple[List[List["re.Pattern"]], bool]:
+    """(the templates of ``<config>/peer-state`` — commands a peer turn may run to write the session's own state, such
+    as self-compact, a step mark or a reminder — each split into compiled word patterns, whether the file could be
+    read). One template per line, words separated by spaces: each word is a regular expression matched whole, the first
+    against the basename of the command, the following against its arguments in order; words after the template are
+    free arguments. A line whose expression does not compile is skipped. A missing file is an empty one; a file that
+    cannot be read adds no template, and ``aimost setup --check`` says so."""
+    try:
+        lines = (paths.config_dir() / "peer-state").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return [], True
+    except (OSError, ValueError):
+        return [], False
+    out: List[List["re.Pattern"]] = []
+    for ln in lines:
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        try:
+            out.append([re.compile(x) for x in s.split()])
+        except re.error:
+            continue
+    return out, True
+
+
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def state_command(words: List[str], templates, assigned: Sequence[str] = (),
+                  cwd: Optional[str] = None) -> bool:
+    """Whether the words of a command segment start with a template of peer-state: the basename of the first word
+    matches the template's first expression and the arguments match the rest in order. A variable before the command
+    or set earlier in the chain makes it no state command: a variable may change what the command writes, as for
+    ``aimost remind``. A command named by a path inside a scratch directory is refused: the session may have written
+    that file itself."""
+    if not words or assigned or ASSIGNMENT.match(words[0]):
+        return False
+    head = words[0]
+    if any(c in head for c in "$`*?[]{}"):
+        return False   # an expansion or a glob would decide which file runs, not the word matched here
+    if "/" in head or (os.sep != "/" and os.sep in head) or head.startswith("~"):
+        p = _from_git_bash(os.path.expanduser(head))
+        if p is None:
+            return False
+        if not os.path.isabs(p):
+            if cwd is None:
+                return False
+            p = os.path.join(cwd, p)
+        if in_scratch(p, cwd):
+            return False
+    name, args = os.path.basename(head), words[1:]
+    for pats in templates:
+        if len(pats) > len(args) + 1:
+            continue
+        if pats[0].fullmatch(name) and all(p.fullmatch(a) for p, a in zip(pats[1:], args)):
+            return True
+    return False
+
+
 def _user_temp() -> Optional[str]:
     """The user's temp directory on Windows, None when it is not one: ``tempfile`` falls back to the current directory
     (or to any writable one) when the temp variables point nowhere usable — that is no scratch."""
@@ -1102,10 +1161,76 @@ HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(\\)?(['\"]?)([A-Za-z_][A-Za-z0-9_]*
 REDIRECTS = (">", ">>", ">|", "&>", "&>>", "2>", "2>>")
 
 
+OPENERS = ("if", "while", "until", "for", "select")
+CLOSERS = ("fi", "done")
+
+
+def _control_delta(words: List[str]) -> Tuple[int, int]:
+    """(how many open ``if``/``while``/``until``/``for``/``select`` constructs a segment starts or ends, and the same
+    for a ``{``/``}`` group): only command-position words count — after shell grammar words and assignments — and the
+    scan stops at the first command word."""
+    d = b = 0
+    for x in words:
+        if ASSIGNMENT.match(x):
+            continue
+        if x in OPENERS:
+            d += 1
+            continue
+        if x in CLOSERS:
+            d -= 1
+            continue
+        if x == "{":
+            b += 1
+            continue
+        if x == "}":
+            b -= 1
+            continue
+        if x in SHELL_WORDS:
+            continue
+        break
+    return d, b
+
+
 def _cd_to(words: List[str], cwd: Optional[str]) -> Optional[str]:
-    if not words or words[0] != "cd":
+    """The directory after this segment: ``cd`` behind shell grammar words, assignments and the shell's own wrappers
+    counts as a ``cd`` — ``! cd …``, ``{ cd …; }``, ``then cd …``, ``time [-p] cd …`` (the ``time`` keyword only at
+    the head of the segment) and ``command [-p] cd …`` (a nested ``command`` is the builtin again). Behind ``nice``,
+    ``timeout`` or ``env``, behind ``command time`` or ``command -v cd``, or after an option none of these take, the
+    shell runs something else (or nothing) and the directory stays."""
+    w = list(words)
+    while w:
+        if w[0] in SHELL_WORDS or ASSIGNMENT.match(w[0]):
+            w = w[1:]
+            continue
+        if w[0] == "time":                # a keyword only as the head of the segment
+            w = w[1:]
+            if w and w[0] == "-p":
+                w = w[1:]
+            if w and w[0] == "--":
+                w = w[1:]
+            if w and w[0].startswith("-"):
+                return cwd
+            continue
+        if w[0] == "command":
+            w = w[1:]
+            while w and w[0].startswith("-"):
+                if w[0] == "--":
+                    w = w[1:]
+                    break
+                if w[0] != "-p":
+                    return cwd            # -v/-V only looks the name up; another option runs nothing of the sort
+                w = w[1:]
+            if w and w[0] == "command":
+                continue
+            if not w or w[0] != "cd":     # `command time cd`, `command nice cd` — external programs
+                return cwd
+            continue
+        if w[0] in WRAPPERS:              # nice, timeout, env: an external program, `cd` is no builtin there
+            return cwd
+        break
+    if not w or w[0] != "cd":
         return cwd
-    a = [x for x in words[1:] if x not in ("-P", "-L", "--")]
+    a = [x for x in w[1:] if x not in ("-P", "-L", "--")]
     if not a:
         return os.path.expanduser("~")
     if a[0] == "-" or "$" in a[0] or (cwd is None and not os.path.isabs(os.path.expanduser(a[0]))):
@@ -1212,8 +1337,12 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
     except ValueError:
         return "cannot parse the command (quotes)"
     segs: List[List[str]] = []
+    seg_cwds: List[Optional[str]] = []
     cur: List[str] = []
     redir = []
+    depth = 0                # open if/while/until/for/select constructs: a `cd` inside may not run
+    brace_cond = 0           # `{ … }` opened under a condition: its `cd` may not run either
+    cond = False             # this segment follows && / || / | / & / ( — its `cd` may not run
     i = 0
     while i < len(toks):
         t = toks[i]
@@ -1226,8 +1355,21 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             i += 2
             continue
         if t and set(t) <= set(";&|()"):
-            cwd = _cd_to(cur, cwd)
             segs.append(cur)
+            seg_cwds.append(cwd)        # the directory this segment runs in, before its own `cd`
+            d, b = _control_delta(cur)
+            # a cd that may not run in the parent shell: after && / || / | / & / ( , inside an open if or loop, inside
+            # a { … } group, or behind the very operator that sends this segment to a subshell (&, |, |&)
+            eff_cond = (cond or depth > 0 or brace_cond > 0 or d > 0 or b > 0
+                        or t in ("&", "|", "|&"))
+            new = _cd_to(cur, cwd)
+            cwd = None if (new != cwd and eff_cond) else new
+            depth = max(0, depth + d)
+            if b > 0:
+                brace_cond += b
+            elif b < 0:
+                brace_cond = max(0, brace_cond + b)
+            cond = t != ";"
             cur = []
         elif t == "<":
             # the file read in; a separator after it (``< <(…)``, now `` < ; …``) is not a file and ends the segment
@@ -1238,6 +1380,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             cur.append(t)
         i += 1
     segs.append(cur)
+    seg_cwds.append(cwd)
     for tgt, at in redir:
         if tgt in ("/dev/null", "&1", "&2", "1", "2") or re.match(r"^&?\d$", tgt):
             continue
@@ -1246,17 +1389,25 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         if not in_scratch(tgt, at):
             return f"writes the file {tgt}"
     read = READ | _extra_read()
+    state, _ = peer_state_templates()
     assigned: List[str] = []
-    for w in segs:
+    for w, seg_cwd in zip(segs, seg_cwds):
         # Shell grammar is not a command: the list of a for/select loop is words (substitutions in it are their own
         # segments); after do/then/else/while/if/{/! comes the command that is checked.
         if w and w[0] in ("for", "select"):
             if len(w) < 2 or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", w[1]):
                 return w[0] + " (not a plain word list)"
+            assigned.append(w[1] + "=")   # the loop variable is set for every command inside the loop
             continue
         while w and w[0] in SHELL_WORDS:
             w = w[1:]
-        while w and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0]):
+        # A command with a read rule of its own (aimost remind, git, …) is checked by that rule, never a template.
+        if w and os.path.basename(w[0]) not in READ_RULES and state_command(w, state, assigned, seg_cwd):
+            hit = confirm.match(shlex.join(w), confirm.patterns("deny"))
+            if hit:
+                return f"a state template never passes confirm-deny «{hit}»: {shlex.join(w)}"
+            continue
+        while w and ASSIGNMENT.match(w[0]):
             assigned.append(w[0].split("=", 1)[0] + "=")
             w = w[1:]
         # xargs <flags> <command> — the command it calls is checked; an unknown flag or an abbreviated long one is
@@ -1289,21 +1440,31 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
                 assigned.append("env")
                 # -S/--split-string runs a string as a command line, -u takes a value read as the command here
                 for x in w[1:]:
-                    if not x.startswith("-") and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", x):
+                    if not x.startswith("-") and not ASSIGNMENT.match(x):
                         break                                 # the command: its own options are its rule's
                     if x.startswith("-") and x not in ENV_OPTS:
                         return f"env {x}"
             w = w[1:]
-            while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or re.match(r"^[A-Za-z_]+=", w[0])):
-                if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0]):
+            while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or ASSIGNMENT.match(w[0])):
+                if ASSIGNMENT.match(w[0]):
                     assigned.append(w[0].split("=", 1)[0] + "=")
                 w = w[1:]
         if not w:
             continue
         headw, args = os.path.basename(w[0]), w[1:]
+        if headw == "read":
+            assigned += [x + "=" for x in args if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", x)]
+        elif headw == "printf":
+            for k, x in enumerate(args):
+                if x == "--":
+                    break
+                if x == "-v" and k + 1 < len(args):
+                    assigned.append(args[k + 1].split("[", 1)[0] + "=")
+                elif x.startswith("-v") and len(x) > 2:
+                    assigned.append(x[2:].split("[", 1)[0] + "=")
         rule = READ_RULES.get(headw)
         if rule:
-            why = rule(args, PeerContext(cwd, in_scratch, assigned, raw))
+            why = rule(args, PeerContext(seg_cwd, in_scratch, assigned, raw))
             if why:
                 return why
             continue

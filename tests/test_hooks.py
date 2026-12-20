@@ -444,6 +444,109 @@ class PeerGuard(ChatWorld, HookTest):
         self.assertPasses("dbq 'select 1'")
         self.assertDenied("dbq -w 'delete'")
 
+    def test_a_state_command_passes_in_a_peer_turn(self):
+        """authority spec: <config>/peer-state templates let a peer turn write the session's own state — compress its
+        context, mark a step, set a reminder — and nothing else: arguments after the template are free; a variable
+        (an assignment, a loop variable, `read`, `printf -v`) or a wrapper before the command, a command word with an
+        expansion or a glob, a path inside a scratch directory at that point of the chain, a command with a read rule
+        of its own, another command of the chain and a write outside scratch stay refused."""
+        cfg = paths.config_dir()
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "peer-state").write_text("# owner: state writes\n"
+                                        "state-cli compact request\n"
+                                        "compact request\n"
+                                        "deploy-window (done|wait|skip|now)\n"
+                                        "aimost remind add\n")
+        self.peer_post()
+        for c in ['state-cli compact request "focus"', "state-cli compact request", "compact request 'x'",
+                  "/opt/tools/compact request x", "cd repo && state-cli compact request x",
+                  "deploy-window done 2 --proof x", "deploy-window wait 2 --why 'owner' --until 18:00",
+                  "deploy-window skip 3 --why x", "deploy-window now",
+                  'aimost remind add 15:00 "check the run"', "aimost remind list"]:
+            self.assertPasses(c)
+        self.assertPasses("./state-cli compact request x", cwd=str(self.ws))
+        self.assertPasses(f"command cd {self.ws.as_posix()} && ./state-cli compact request x")
+        self.assertPasses(f"time cd {self.ws.as_posix()} && ./state-cli compact request x")
+        self.assertPasses(f"time -p cd {self.ws.as_posix()} && ./state-cli compact request x")
+        self.assertPasses(f"time -- cd {self.ws.as_posix()} && ./state-cli compact request x")
+        self.assertPasses(f"time -p -- cd {self.ws.as_posix()} && ./state-cli compact request x")
+        for c in ["mytool sync", "state-cli compact", "state-cli compact other x", "compact", "deploy-window kill",
+                  "deploy-window ${ACTION}", "AIMOST_ROLE=other state-cli compact request x",
+                  "AIMOST_ROLE=other; state-cli compact request x", "env AIMOST_ROLE=other state-cli compact request x",
+                  "time state-cli compact request x", "timeout 30 state-cli compact request x",
+                  "for AIMOST_ROLE in other; do state-cli compact request x; done",
+                  "for X in 1; do deploy-window done 1; done",
+                  "read AIMOST_ROLE < f; state-cli compact request x",
+                  "printf -v AIMOST_ROLE other; state-cli compact request x",
+                  "printf -vAIMOST_ROLE other; state-cli compact request x",
+                  "printf -v AIMOST_ROLE other; aimost remind add 15:00 x",
+                  "read AIMOST_ROLE < f; aimost remind add 15:00 x",
+                  "for AIMOST_ROLE in other; do aimost remind add 15:00 x; done",
+                  f"{self.scratch.as_posix()}/state-cli compact request x",
+                  f"{self.ws.as_posix()}/temp/compact request x",
+                  f"cd {self.ws.as_posix()}/temp && ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp && ./compact request x && cd {self.ws.as_posix()}",
+                  f"command cd {self.ws.as_posix()}/temp && ./compact request x",
+                  f"{{ cd {self.ws.as_posix()}/temp; }}; ./compact request x",
+                  f"if true; then cd {self.ws.as_posix()}/temp; fi; ./compact request x",
+                  f"! cd {self.ws.as_posix()}/temp; ./compact request x",
+                  f"time cd {self.ws.as_posix()}/temp; ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp && command -v cd && ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp && command -V cd && ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp && timeout 5 cd && ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp && nice cd && ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp && command time cd && ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp && command -p time cd && ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp && time -v cd && ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp; time -p -p cd; ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp; time -- -- cd; ./compact request x",
+                  f"cd {self.ws.as_posix()}/temp; time -- -p cd; ./compact request x",
+                  f"cd {self.scratch.as_posix()} && false && cd /; ./compact request x",
+                  f"cd {self.scratch.as_posix()} && true || cd /; ./compact request x",
+                  f"cd {self.scratch.as_posix()} && if false; then cd /; fi; ./compact request x",
+                  f"cd {self.scratch.as_posix()} && while false; do cd /; done; ./compact request x",
+                  f"cd {self.scratch.as_posix()} && false && {{ true; cd /; }}; ./compact request x",
+                  f"cd {self.scratch.as_posix()}; cd / & ./compact request x",
+                  f"cd {self.scratch.as_posix()}; cd / | cat; ./compact request x",
+                  f"cd {self.scratch.as_posix()}; {{ cd /; }} & ./compact request x",
+                  f"cd {self.scratch.as_posix()}; {{ cd /; }} | cat; ./compact request x",
+                  "$TMPDIR/state-cli compact request x", "$AIMOST_PEER_TMP/compact request x",
+                  "/opt/*/compact request x", "{/opt/a,/tmp/b}/compact request x",
+                  "state-cli compact request x && git push origin main",
+                  "state-cli compact request x; rm -rf /home/x",
+                  "state-cli compact request x > /home/x", 'state-cli compact request "$(git push)"',
+                  "aimost remind add --role other 15:00 x", "aimost remind add 15:00 $X",
+                  "aimost remind add 15:00 a*"]:
+            self.assertDenied(c)
+
+    def test_a_broken_state_template_is_skipped_and_an_unreadable_file_adds_nothing(self):
+        """authority spec: a line whose expression does not compile is skipped; a file that cannot be read adds no
+        template and the guard refuses the state commands as without it."""
+        cfg = paths.config_dir()
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "peer-state").write_text("state-cli compact (\ncompact request\n")
+        self.peer_post()
+        self.assertDenied("state-cli compact request x")
+        self.assertPasses("compact request x")
+        (cfg / "peer-state").unlink()
+        (cfg / "peer-state").mkdir()   # a directory cannot be read as the file
+        self.assertDenied("compact request x")
+        self.assertEqual(hooks.peer_state_templates()[1], False)
+
+    def test_the_deny_list_is_checked_before_a_state_template(self):
+        """authority spec: a command matching confirm-deny never runs in a peer turn, on a state template either —
+        not as the command itself and not inside a substitution."""
+        cfg = paths.config_dir()
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "peer-state").write_text("deploy-window (done|wait|skip|now)\n")
+        (cfg / "confirm-deny").write_text("^deploy-window\\s+skip\n")
+        self.peer_post()
+        self.assertPasses("deploy-window done 1 --proof x")
+        self.assertPasses("echo $(deploy-window done 1)")
+        self.assertDenied("deploy-window skip 1 --why x")
+        self.assertDenied("echo $(deploy-window skip 1)")
+        self.assertDenied('echo "x $(deploy-window skip 1)"')
+
     def test_edit_write_only_in_scratch(self):
         self.peer_post()
         w = lambda f: self.hook("peer-guard", tool_name="Write", tool_input={"file_path": f, "content": "x"})

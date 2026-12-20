@@ -44,7 +44,7 @@ When the hook hands a session an event from a colleague or a peer agent, the bri
 The mark is set even when the same batch holds a message of the owner, because the owner's message in some other thread must not clear it.
 While the mark exists, the peer guard sees every tool call, and a tool nobody listed is refused.
 
-- **Bash** passes only when every command of the chain is on the read-only list and every redirect lands in a scratch directory.
+- **Bash** passes only when every command of the chain is on the read-only list or matches a template of `<config>/peer-state`, and every redirect lands in a scratch directory.
   The list holds reading tools such as `cat`, `grep`, `ls`, `jq`, the reading subcommands of `git`, `glab` and `gh`, and `aimost post`, `aimost confirm` and `aimost inbox`.
   Shell grammar (`for`, `if`, `{ … }`) is not a command, a line break ends a command like `;`, and the text of `$(…)`, back-ticks and process substitutions `<(…)`, `>(…)` (also after a redirect, `> >(…)`) is checked as commands too.
   A heredoc body is data when its end word is quoted (`<<'EOF'`); with an unquoted one (`<<EOF`) the shell runs the `$(…)` and back-ticks in it, so a body with either is refused (`$VAR` is fine).
@@ -55,6 +55,13 @@ While the mark exists, the peer guard sees every tool call, and a tool nobody li
   `env -S` and env's options other than `-i` are refused, and `xargs` only feeds a plain reading command — one without a read rule of its own (`git`, `gh`, `sed`, `find`, `aimost` have one), since its arguments come from stdin unseen.
   The owner adds names in `<config>/peer-readonly`, one per line.
   A refusal names the command of the chain that is not on the list, and says that the reading ones — a reply with `aimost post` among them — pass when run as a command of their own.
+  The owner also names state commands in `<config>/peer-state` — commands that write the session's own state, such as compressing its context, marking a step of a deploy window or setting a reminder.
+  One template per line, blank lines and `#` comments ignored: words separated by spaces, each a regular expression matched whole — the first against the basename of the command, the following against its arguments in order; words after the template are free arguments, so an option that must not pass is matched by a template word.
+  A line whose expression does not compile is skipped; a variable set before the command (an assignment, a `for`/`select` loop variable, `read`, `printf -v`) or earlier in the chain makes it no state command, and a wrapper before it matches no template.
+  A command word carrying `$`, a back-tick, a glob or a brace expansion is refused: the expansion, not the word matched, would pick the file.
+  A command with a read rule of its own (`aimost remind`, `git`, …) is checked by that rule, never by a template, and a command named by a path inside a scratch directory (as of that point of the chain) is refused: the session may have written that file itself.
+  A `cd` that may not change the directory of the rest of the chain — behind `&&`, `||`, `|`, `|&`, `&`, or inside an `if`/loop/group command — leaves the directory unknown, and a relative path then does not pass.
+  A state template passes no command matching `confirm-deny` — as the command itself or inside a substitution — and opens no file write; a file that cannot be read adds no template, which `aimost setup --check` says.
 - **Edit, Write and NotebookEdit** pass only for a file inside a scratch directory.
   The scratch directories are `/tmp` (or `AIMOST_PEER_TMP`), the directories in `AIMOST_PEER_WRITABLE` (separated by `:`) and the lines of `<config>/peer-writable`.
   A path is resolved to its real location first, so a link out of `/tmp` does not help.
@@ -211,7 +218,7 @@ How the Codex side works step by step is in [codex.md](codex.md).
 The guards are hooks, not a sandbox; the threat model in short is in `SECURITY.md`.
 
 - Read-only is judged by command names, arguments and a list of write patterns for interpreters.
-  A name the owner adds to `peer-readonly` or `peer-tools` is trusted as it stands.
+  A name the owner adds to `peer-readonly` or `peer-tools`, and a template of `peer-state`, is trusted as it stands.
 - Scratch directories are writable, `/tmp` included, so a peer turn can leave files there.
 - A confirmation is bound to the role, the id and the time, to the named merge request for a merge, and to the listed `commands` for anything else.
   It holds an honest session to the action the owner saw, and a session that fakes the owner's press with its own bot's token gets nothing: a fake press needs the edge account's token (see the same-machine exception below).
@@ -219,7 +226,7 @@ The guards are hooks, not a sandbox; the threat model in short is in `SECURITY.m
   The hooks, the confirmations and the sender weights guard against its mistakes and against injected text, such as a peer's post or a page it read; they do not guard against a session that sets out to defeat its own machine.
   It runs as the bridge's operating-system user, so it can read the bridge's configuration, write the state directory (the ledger of what has run included), skip a hook by changing its own settings and write its own inbox.
   What the rule closes is acting as the owner through the chat without the owner's account or the edge's token.
-- Files of the owner that the session can write are trusted as they stand: `peer-tools`, `peer-readonly`, `confirm-patterns`, `confirm-deny` and the marks `.chat` and `.peer`; a removed `.chat` switches the confirmation guard off.
+- Files of the owner that the session can write are trusted as they stand: `peer-tools`, `peer-readonly`, `peer-state`, `confirm-patterns`, `confirm-deny` and the marks `.chat` and `.peer`; a removed `.chat` switches the confirmation guard off.
   A command the guard's patterns do not recognise, such as a direct call of the code host's merge API with `curl`, is not stopped.
   Neither is protected while the session and the bridge share an operating-system user; the remedy is OS-level isolation.
 - Where the chat server or the edge runs on the same machine under reach of the session's user (for instance the user is in the `docker` group), a session can read the edge's token and forge a press; that is a consciously accepted risk, and the recommendation is to run agents in a sandbox or inside a container.
@@ -302,7 +309,7 @@ flowchart TD
     H -- yes --> H2{id fresh and unused}
     H2 -- yes --> P
     H2 -- no --> X
-    H -- no --> I{every command read-only, every redirect in scratch}
+    H -- no --> I{every command read-only or a peer-state template, every redirect in scratch}
     I -- yes --> P
     I -- no --> X
     F -- any other tool --> T{named in peer-tools}

@@ -299,6 +299,21 @@ class GuardCheck(IsolatedTest):
         self.assertEqual(bad, 0, out)
         self.assertFalse([x for x in out if "peer-tools" in x], out)
 
+    def test_an_unreadable_peer_state_is_named(self):
+        cfg = self.tmp / "config"
+        cfg.mkdir(exist_ok=True)
+        (cfg / "peer-state").mkdir()   # a directory cannot be read as the file
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("peer-state" in x and str(cfg / "peer-state") in x for x in out), out)
+        (cfg / "peer-state").rmdir()
+        bad, out = self.lines()
+        self.assertEqual(bad, 0, "a missing file is an empty one")
+        (cfg / "peer-state").write_text("compact request\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 0, out)
+        self.assertFalse([x for x in out if "peer-state" in x], out)
+
     def test_an_unreadable_api_plugins_is_named(self):
         cfg = self.tmp / "config"
         cfg.mkdir(exist_ok=True)
