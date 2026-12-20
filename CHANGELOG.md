@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.24 — 2026-12-20
+
+- A role writes its own state in a peer turn (#286): the owner names state commands in `<config>/peer-state` — one command template per line, words as whole-word regular expressions (the first against the command's basename, the rest against its arguments in order, a free tail after them). In a peer turn a shell command matching a template passes the read-only guard as a command of the read-only list does: an assignment before it (`for`/`select`, `read`, `printf -v`), a wrapper, a command with a read rule of its own, a path in a scratch directory, a command word with `$`, a back-tick, a glob or a brace expansion, or a `cd` that may leave the directory unknown does not pass; a command matching `confirm-deny` stays refused, also inside a substitution; a template opens no file-writing tool call. `aimost setup --check` names an unreadable `<config>/peer-state`. See `openspec/changes/peer-state`, `docs/authority.md` §3.
+- Bridge only; no edge change.
+
 ## 0.2.23 — 2026-12-20
 
 - A Codex role is woken while its session is open (#283): the bundled `codex` adapter probes liveness from the session's thread writer lock and rollout tail (`live`: `idle`/`busy`) and nudges a live window through `codex queue --thread <id> --message <wake prompt>` instead of failing with "active writer"; `codex exec resume` stays detached and judged by the inbox cursor, and a closed session is resumed only with `relaunch = "on"` (the hint names `--relaunch on`). `codex queue` also runs a queued turn while the app-server daemon still holds the lock, so the nudge goes only when the lock is held. See `docs/codex.md` §5, `docs/adapters.md`.
