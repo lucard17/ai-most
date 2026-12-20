@@ -1207,7 +1207,10 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
     if rc in (0, 124):   # 124: the hand-off did not answer and the unit may be queued — never launched twice
         log(f"wake {name} ({n}) — {aname} launched detached" + (" (the hand-off did not answer in time)" if rc else ""))
         # a detached launch of an adapter with `live` (`WAKE_DETACHED`) keeps the resume floor: an unread batch is
-        # launched again no more often than AIMOST_RESUME_RETRY_S (900 s), not on every pass
+        # launched again no more often than AIMOST_RESUME_RETRY_S (900 s), not on every pass; the settle check asks
+        # its `live` once at AIMOST_WAKE_SETTLE_S, so a session that died at once is reported then, not at the window
+        if plan.live:
+            _write(box.dir / f"{name}.settle", int(time.time()), box.cursor(), aname)
         _write(woke, total, now, "resume" if plan.live else "launch")
         armed(box, f"adapter:{aname}")
     else:

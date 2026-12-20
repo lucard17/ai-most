@@ -46,16 +46,50 @@ def shim_path() -> Path:
     return paths.config_dir() / "mcode" / "aimost-hook"
 
 
+def code_root_file() -> Path:
+    return shim_path().parent / "code-root"
+
+
+def code_root() -> Path:
+    """The root of the code this process runs (``<root>/src/aimost``), whose ``bin/aimost-hook`` the shim runs."""
+    return codex_setup.code_root()
+
+
+def _write_root(root: Path) -> None:
+    f = code_root_file()
+    tmp = f.with_name(f"code-root.{os.getpid()}.tmp")
+    tmp.write_text(str(root) + "\n", encoding="utf-8")
+    paths.replace(tmp, f)
+
+
 def write_shim(root: Path) -> None:
     paths.private_dir(shim_path().parent)
     s = shim_path()
     if not s.exists() or s.read_text(encoding="utf-8") != SHIM:
         s.write_text(SHIM, encoding="utf-8")
     s.chmod(0o755)
-    f = s.parent / "code-root"
-    tmp = f.with_name(f"code-root.{os.getpid()}.tmp")
-    tmp.write_text(str(root) + "\n", encoding="utf-8")
-    paths.replace(tmp, f)
+    _write_root(root)
+
+
+def refresh_code_root(root: Path, out: Out = lambda s: None) -> bool:
+    """Point the shim at ``root`` (a plugin update, ``aimost setup --fix``) — never the shim itself, never where the block
+    was not set up, and never back to an older version than the one it names. True when it was rewritten."""
+    f = code_root_file()
+    if not shim_path().exists() or not f.exists() or not codex_setup._has_entry(root):
+        return False
+    try:
+        cur = Path(f.read_text(encoding="utf-8").strip())
+    except OSError:
+        return False
+    if cur == root:
+        return False
+    from .install import _version_key
+    old, new = codex_setup._version(cur), codex_setup._version(root)
+    if old and new and _version_key(new) < _version_key(old) and codex_setup._has_entry(cur):
+        return False
+    _write_root(root)
+    out(f"  ✓ {f} → {root} (the mcode hook commands are unchanged)")
+    return True
 
 
 # The bridge's skills for mcode: mcode reads a skill from ``<home>/skills/<name>/SKILL.md`` (its ``dataDir`` is
@@ -205,7 +239,7 @@ def _write(doc: dict) -> Optional[Path]:
 
 
 def install(out: Out = print, root: Optional[Path] = None) -> int:
-    root = root or codex_setup.code_root()
+    root = root or code_root()
     if not codex_setup._has_entry(root):
         out(f"✗ {root} has no bin/aimost-hook for the hooks to run")
         return 1
@@ -241,10 +275,10 @@ def _installed_root() -> Path:
     """The code the skills were installed from: the shim's ``code-root`` while it names a code root with
     ``bin/aimost-hook``, else this code."""
     try:
-        root = Path((shim_path().parent / "code-root").read_text(encoding="utf-8").strip())
+        root = Path(code_root_file().read_text(encoding="utf-8").strip())
     except OSError:
-        return codex_setup.code_root()
-    return root if codex_setup._has_entry(root) else codex_setup.code_root()
+        return code_root()
+    return root if codex_setup._has_entry(root) else code_root()
 
 
 def remove(out: Out = print) -> int:

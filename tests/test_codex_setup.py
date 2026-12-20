@@ -289,6 +289,7 @@ class HooksFile(CodexSetupTest):
         new = self.tmp / "plugins" / "cache" / "ai-most" / "ai-most" / "9.9.9"
         (new / "bin").mkdir(parents=True)
         (new / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        (new / "bin" / "aimost-hook").chmod(0o755)
         (new / "src" / "aimost").mkdir(parents=True)
         (new / "src" / "aimost" / "__init__.py").write_text('__version__ = "9.9.9"\n')
         claude = self.tmp / "claude"

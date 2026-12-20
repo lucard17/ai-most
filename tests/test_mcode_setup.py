@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 from pathlib import Path
+from unittest import mock
 
 from helpers import IsolatedTest
 
@@ -214,6 +215,7 @@ class Skills(McodeSetupTest):
         root = self.tmp / "code"
         (root / "bin").mkdir(parents=True)
         (root / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        (root / "bin" / "aimost-hook").chmod(0o755)
         (root / "mcode-skills" / "inbox").mkdir(parents=True)
         (root / "mcode-skills" / "inbox" / "SKILL.md").write_text("inbox skill\n")
         (root / "skills" / "remind").mkdir(parents=True)
@@ -229,6 +231,7 @@ class Skills(McodeSetupTest):
         root = self.tmp / "code"
         (root / "bin").mkdir(parents=True)
         (root / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        (root / "bin" / "aimost-hook").chmod(0o755)
         for name in SKILL_NAMES:
             rel = mcode_setup.SKILL_FILES[name]
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -251,6 +254,7 @@ class Shim(McodeSetupTest):
         other = self.tmp / "released"
         (other / "bin").mkdir(parents=True)
         (other / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        (other / "bin" / "aimost-hook").chmod(0o755)
         codex_setup.write_shim(other)                       # the Codex shim now points at the released code
         self.assertEqual(codex_setup.code_root_file().read_text().strip(), str(other))
         self.assertEqual(root.read_text().strip(), str(self.root), "mcode's code-root is as it was")
@@ -264,6 +268,65 @@ class Shim(McodeSetupTest):
         (shim.parent / "code-root").write_text(str(self.tmp / "gone") + "\n")
         r = subprocess.run([str(shim), "inbox"], input="{}", capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+
+
+class Refresh(McodeSetupTest):
+    def new_root(self, version="9.9.9"):
+        new = self.tmp / "plugins" / "cache" / "ai-most" / "ai-most" / version
+        (new / "bin").mkdir(parents=True)
+        (new / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        (new / "bin" / "aimost-hook").chmod(0o755)
+        (new / "src" / "aimost").mkdir(parents=True)
+        (new / "src" / "aimost" / "__init__.py").write_text(f'__version__ = "{version}"\n')
+        for rel in mcode_setup.SKILL_FILES.values():
+            (new / rel).parent.mkdir(parents=True, exist_ok=True)
+            (new / rel).write_text((self.root / rel).read_text(encoding="utf-8"), encoding="utf-8")
+        return new
+
+    def test_refresh_moves_the_code_root_and_keeps_hooks_and_shim(self):
+        self.assertEqual(self.setup(), 0, self.out)
+        hooks_before, shim_before = self.file.read_text(), mcode_setup.shim_path().read_text()
+        new = self.new_root()
+        out = []
+        self.assertTrue(mcode_setup.refresh_code_root(new, out.append))
+        self.assertEqual(mcode_setup.code_root_file().read_text().strip(), str(new))
+        self.assertEqual(self.file.read_text(), hooks_before)
+        self.assertEqual(mcode_setup.shim_path().read_text(), shim_before)
+        self.assertIn("mcode hook commands are unchanged", "\n".join(out))
+        self.assertFalse(mcode_setup.refresh_code_root(new), "a second refresh writes nothing")
+        self.assertEqual(mcode_setup.check(out=lambda s: None), 0, "the check stays green after the refresh")
+
+    def test_refresh_writes_nothing_where_the_block_was_never_set_up(self):
+        new = self.new_root()
+        self.assertFalse(mcode_setup.refresh_code_root(new))
+        self.assertFalse(mcode_setup.shim_path().exists())
+        self.assertFalse(mcode_setup.code_root_file().exists())
+
+    def test_firstrun_fix_moves_the_mcode_code_root(self):
+        from aimost import firstrun
+        self.assertEqual(self.setup(), 0, self.out)
+        hooks_before, shim_before = self.file.read_text(), mcode_setup.shim_path().read_text()
+        new = self.new_root()
+        claude = self.tmp / "claude"
+        (claude / "plugins").mkdir(parents=True)
+        (claude / "plugins" / "installed_plugins.json").write_text(
+            json.dumps({"plugins": {"ai-most@ai-most": [{"installPath": str(new)}]}}))
+        os.environ["AIMOST_CLAUDE_HOME"] = str(claude)
+        os.environ["AIMOST_SERVICE_MANAGER"] = "none"
+        os.environ["AIMOST_WAKE_LIST"] = str(self.tmp / "wake.list")
+        firstrun.fix(out=lambda s: None)
+        self.assertEqual(mcode_setup.code_root_file().read_text().strip(), str(new))
+        self.assertEqual(self.file.read_text(), hooks_before)
+        self.assertEqual(mcode_setup.shim_path().read_text(), shim_before)
+
+    def test_units_hook_moves_the_mcode_code_root(self):
+        from aimost import hooks, install
+        old = self.new_root("0.0.1")
+        self.assertEqual(self.setup(root=old), 0, self.out)
+        self.assertEqual(mcode_setup.code_root_file().read_text().strip(), str(old))
+        with mock.patch.object(install, "refresh_after_update", lambda out: False):
+            hooks.units_hook({})
+        self.assertEqual(mcode_setup.code_root_file().read_text().strip(), str(mcode_setup.code_root()))
 
 
 class Check(McodeSetupTest):
@@ -315,6 +378,7 @@ class Check(McodeSetupTest):
         root = self.tmp / "code"
         (root / "bin").mkdir(parents=True)
         (root / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        (root / "bin" / "aimost-hook").chmod(0o755)
         mcode_setup.install(out=lambda s: None, root=root)          # hooks guessed by the switch, no skills shipped
         bad, text = self.lines()
         self.assertEqual(bad, 1, text)

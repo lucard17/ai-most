@@ -57,7 +57,7 @@ def worker_dir() -> Path:
 
 
 def lock_path(role: str) -> Path:
-    return paths.private_dir(worker_dir()) / f"{role}.lock"
+    return worker_dir() / f"{role}.lock"
 
 
 def marker_path(role: str) -> Path:
@@ -74,27 +74,35 @@ HOLD_STEP_S = 0.02
 
 def running(name: str) -> bool:
     """True while a worker of ``name`` holds the role's lock: a non-blocking shared flock probe, taken and dropped at
-    once — a shared probe does not make another probe see the role as busy."""
+    once — a shared probe does not make another probe see the role as busy. A read: the lock file and its directory
+    are not created here (an absent lock answers False; on Windows the byte lock needs a writable descriptor)."""
+    p = lock_path(name)
     try:
-        f = lock_path(name)
-        with open(f, "a") as lf:
-            try:
-                oslock.flock(lf, oslock.LOCK_SH | oslock.LOCK_NB)
-            except OSError:
-                return True
-            try:
-                oslock.flock(lf, oslock.LOCK_UN)
-            except OSError:
-                pass
+        lf = open(p, "rb" if os.name != "nt" else "r+b")
+    except FileNotFoundError:
         return False
     except OSError:
         return False
+    try:
+        try:
+            oslock.flock(lf, oslock.LOCK_SH | oslock.LOCK_NB)
+        except OSError:
+            return True
+        try:
+            oslock.flock(lf, oslock.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    finally:
+        lf.close()
 
 
 @contextmanager
 def _hold(role: str) -> Iterator[bool]:
     """The role's worker lock; yields False when another worker holds it. A probe of ``running`` holds the lock for a
-    moment, so a busy lock is tried again for up to ``HOLD_WAIT_S`` before giving up."""
+    moment, so a busy lock is tried again for up to ``HOLD_WAIT_S`` before giving up. The write path: it creates the
+    state directory and the lock file."""
+    paths.private_dir(worker_dir())
     f = lock_path(role)
     with open(f, "a") as lf:
         deadline = time.monotonic() + HOLD_WAIT_S

@@ -310,7 +310,8 @@ def state(doc: dict) -> Tuple[str, List[str]]:
 
 # ── the shim ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 def _has_entry(root: Path) -> bool:
-    return (root / "bin" / "aimost-hook").is_file()
+    p = root / "bin" / "aimost-hook"
+    return p.is_file() and os.access(p, os.X_OK)   # the shim runs it only with `[ -x ]`
 
 
 def write_shim(root: Path) -> None:
@@ -534,9 +535,27 @@ def _hooks_feature() -> Optional[bool]:
     return None
 
 
+def _shim_problem() -> Optional[str]:
+    """Why the shim cannot run a hook right now — missing, not executable, or its ``code-root`` names no code with
+    ``bin/aimost-hook`` — or None when it can."""
+    s = shim_path()
+    if not s.exists():
+        return f"the shim {s} is missing"
+    if not os.access(s, os.X_OK):
+        return f"the shim {s} is not executable"
+    try:
+        text = code_root_file().read_text(encoding="utf-8").strip()
+    except OSError:
+        text = ""
+    if not text or not Path(text).is_absolute() or not _has_entry(Path(text)):
+        return f"the shim {s} runs no code ({text or 'no code-root'})"
+    return None
+
+
 def check(out: Out = print) -> int:
     """The Codex lines of ``aimost setup --check`` — only where Codex is on this machine. Non-zero for a block that is
-    missing, stale or partly there, not trusted, hooks turned off, or ``aimost`` out of a login shell's reach."""
+    missing, stale or partly there, a *shim* that is missing, not executable or names no code, not trusted, hooks
+    turned off, or ``aimost`` out of a login shell's reach."""
     if not codex_present():
         return 0
     f = hooks_file()
@@ -556,8 +575,13 @@ def check(out: Out = print) -> int:
         out("  ✓ Codex: installed, but no role of the wake list runs on it — its hooks are not needed yet "
             "(aimost setup --codex before the first Codex role)")
         return 0
+    problem = _shim_problem() if st != "missing" else None
     if st == "current":
-        out(f"  ✓ Codex: the bridge's hooks in {f} are current")
+        if problem:
+            out(f"  ✗ Codex: the bridge's hooks in {f} are current, but {problem} — aimost setup --codex")
+            bad = 1
+        else:
+            out(f"  ✓ Codex: the bridge's hooks in {f} are current")
     elif st == "missing":
         out(f"  ✗ Codex: no bridge hooks in {f}, so a Codex session never sees its inbox and no guard holds it — "
             "aimost setup --codex")
@@ -566,6 +590,8 @@ def check(out: Out = print) -> int:
         what = "partly there (missing or changed: " if st == "partly" else "stale (changed: "
         out(f"  ✗ Codex: the bridge's hooks in {f} are {what}{', '.join(evs)}) — aimost setup --codex")
         bad = 1
+        if problem:
+            out(f"  ✗ Codex: {problem} — aimost setup --codex")
     copied = hand_copied(doc)
     if copied:
         both = "both blocks call the inbox (an event is still handed once) — " if st != "missing" else ""
