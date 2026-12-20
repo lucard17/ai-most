@@ -165,6 +165,11 @@ def _guard_facts(out) -> int:
         out(f"  ✗ {peer_tools_file} cannot be read, so the tools the owner listed there are not trusted and a peer turn "
             "keeps only the adapters' lists — make it a readable file with one tool name per line, or remove it")
         bad = 1
+    peer_state_file = paths.config_dir() / "peer-state"
+    if not hooks.peer_state_templates()[1]:
+        out(f"  ✗ {peer_state_file} cannot be read, so no state command (self-compact, a step mark, a reminder) passes "
+            "in a peer turn — make it a readable file with one command template per line, or remove it")
+        bad = 1
     from . import cli_api
     if not cli_api.allowed_plugins()[1]:
         out(f"  ✗ {cli_api.allow_file()} cannot be read, so `aimost api` calls no plugin — make it a readable file with "

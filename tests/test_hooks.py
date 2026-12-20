@@ -444,6 +444,55 @@ class PeerGuard(ChatWorld, HookTest):
         self.assertPasses("dbq 'select 1'")
         self.assertDenied("dbq -w 'delete'")
 
+    def test_a_state_command_passes_in_a_peer_turn(self):
+        """authority spec: <config>/peer-state templates let a peer turn write the session's own state — self-compact,
+        a step mark, a reminder — and nothing else: arguments after the template are free, a variable or a wrapper
+        before the command, another command of the chain and a write outside scratch stay refused."""
+        cfg = paths.config_dir()
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "peer-state").write_text("# l17: state writes\n"
+                                        "aia compact request\n"
+                                        "self-compact request\n"
+                                        "sl-deploy-window (done|wait|skip|now)\n")
+        self.peer_post()
+        for c in ['aia compact request "focus"', "aia compact request", "self-compact request 'x'",
+                  "/home/l17/p/l17/agents/bin/self-compact request x",
+                  "cd repo && aia compact request x", "sl-deploy-window done 2 --proof x",
+                  "sl-deploy-window wait 2 --why 'l17' --until 18:00", "sl-deploy-window skip 3 --why x",
+                  "sl-deploy-window now"]:
+            self.assertPasses(c)
+        for c in ["mytool sync", "aia compact", "aia compact other x", "self-compact", "sl-deploy-window kill",
+                  "sl-deploy-window ${ACTION}", "AIMOST_ROLE=other aia compact request x",
+                  "AIMOST_ROLE=other; aia compact request x", "env AIMOST_ROLE=other aia compact request x",
+                  "time aia compact request x", "timeout 30 aia compact request x",
+                  "aia compact request x && git push origin main", "aia compact request x; rm -rf /home/x",
+                  "aia compact request x > /home/x", 'aia compact request "$(git push)"']:
+            self.assertDenied(c)
+
+    def test_a_broken_state_template_is_skipped_and_an_unreadable_file_adds_nothing(self):
+        """authority spec: a line whose expression does not compile is skipped; a file that cannot be read adds no
+        template and the guard refuses the state commands as without it."""
+        cfg = paths.config_dir()
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "peer-state").write_text("aia compact (\nself-compact request\n")
+        self.peer_post()
+        self.assertDenied("aia compact request x")
+        self.assertPasses("self-compact request x")
+        (cfg / "peer-state").unlink()
+        (cfg / "peer-state").mkdir()   # a directory cannot be read as the file
+        self.assertDenied("self-compact request x")
+        self.assertEqual(hooks.peer_state_templates()[1], False)
+
+    def test_the_deny_list_is_checked_before_a_state_template(self):
+        """authority spec: a command matching confirm-deny never runs in a peer turn, on a state template either."""
+        cfg = paths.config_dir()
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "peer-state").write_text("sl-deploy-window (done|wait|skip|now)\n")
+        (cfg / "confirm-deny").write_text("\\bsl-deploy-window\\b\\s+skip\\b\n")
+        self.peer_post()
+        self.assertPasses("sl-deploy-window done 1 --proof x")
+        self.assertDenied("sl-deploy-window skip 1 --why x")
+
     def test_edit_write_only_in_scratch(self):
         self.peer_post()
         w = lambda f: self.hook("peer-guard", tool_name="Write", tool_input={"file_path": f, "content": "x"})

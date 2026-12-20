@@ -1041,6 +1041,50 @@ def _extra_read() -> set:
     return {x.strip() for x in lines if x.strip() and not x.startswith("#")}
 
 
+def peer_state_templates() -> Tuple[List[List["re.Pattern"]], bool]:
+    """(the templates of ``<config>/peer-state`` — commands a peer turn may run to write the session's own state, such
+    as self-compact, a step mark or a reminder — each split into compiled word patterns, whether the file could be
+    read). One template per line, words separated by spaces: each word is a regular expression matched whole, the first
+    against the basename of the command, the following against its arguments in order; words after the template are
+    free arguments. A line whose expression does not compile is skipped. A missing file is an empty one; a file that
+    cannot be read adds no template, and ``aimost setup --check`` says so."""
+    try:
+        lines = (paths.config_dir() / "peer-state").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return [], True
+    except (OSError, ValueError):
+        return [], False
+    out: List[List["re.Pattern"]] = []
+    for ln in lines:
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        try:
+            out.append([re.compile(x) for x in s.split()])
+        except re.error:
+            continue
+    return out, True
+
+
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def state_command(words: List[str], templates, assigned: Sequence[str] = ()) -> bool:
+    """Whether the words of a command segment start with a template of peer-state: the basename of the first word
+    matches the template's first expression and the arguments match the rest in order. A variable before the command
+    or set earlier in the chain makes it no state command: a variable may change what the command writes, as for
+    ``aimost remind``."""
+    if not words or assigned or ASSIGNMENT.match(words[0]):
+        return False
+    head, args = os.path.basename(words[0]), words[1:]
+    for pats in templates:
+        if len(pats) > len(args) + 1:
+            continue
+        if pats[0].fullmatch(head) and all(p.fullmatch(a) for p, a in zip(pats[1:], args)):
+            return True
+    return False
+
+
 def _user_temp() -> Optional[str]:
     """The user's temp directory on Windows, None when it is not one: ``tempfile`` falls back to the current directory
     (or to any writable one) when the temp variables point nowhere usable — that is no scratch."""
@@ -1246,6 +1290,7 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
         if not in_scratch(tgt, at):
             return f"writes the file {tgt}"
     read = READ | _extra_read()
+    state, _ = peer_state_templates()
     assigned: List[str] = []
     for w in segs:
         # Shell grammar is not a command: the list of a for/select loop is words (substitutions in it are their own
@@ -1256,6 +1301,8 @@ def read_only_reason(cmd: str, cwd: Optional[str]) -> Optional[str]:
             continue
         while w and w[0] in SHELL_WORDS:
             w = w[1:]
+        if state_command(w, state, assigned):
+            continue
         while w and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w[0]):
             assigned.append(w[0].split("=", 1)[0] + "=")
             w = w[1:]
