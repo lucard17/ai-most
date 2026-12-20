@@ -1162,20 +1162,29 @@ REDIRECTS = (">", ">>", ">|", "&>", "&>>", "2>", "2>>")
 
 
 def _cd_to(words: List[str], cwd: Optional[str]) -> Optional[str]:
-    """The directory after this segment: ``cd`` behind shell grammar words, assignments and wrappers (the forms bash
-    runs too — ``! cd …``, ``{ cd …; }``, ``then cd …``, ``command cd …``, ``time cd …``) counts as a ``cd``."""
+    """The directory after this segment: ``cd`` behind shell grammar words, assignments and the shell wrappers
+    (``! cd …``, ``{ cd …; }``, ``then cd …``, ``command cd …``, ``time cd …``) counts as a ``cd``. Behind ``nice``,
+    ``timeout`` or ``env`` the shell runs an external program, where ``cd`` is no builtin and the directory stays;
+    ``command -v cd`` / ``-V cd`` only looks the name up."""
     w = list(words)
     while w:
         if w[0] in SHELL_WORDS or ASSIGNMENT.match(w[0]):
             w = w[1:]
             continue
         if w[0] in WRAPPERS:
+            name = w[0]
+            if name in ("nice", "timeout", "env"):
+                return cwd
             w = w[1:]
+            opts = []
             while w and (w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0]) or ASSIGNMENT.match(w[0])):
                 if w[0] in ("-n", "--adjustment", "-s", "--signal", "-k", "--kill-after") and len(w) > 1:
                     w = w[2:]
                 else:
+                    opts.append(w[0])
                     w = w[1:]
+            if name == "command" and any(("v" in o or "V" in o) for o in opts):
+                return cwd
             continue
         break
     if not w or w[0] != "cd":
