@@ -41,6 +41,11 @@ from .. import paths
 
 NAME = "codex"
 MODEL_FLAG = "-m"
+# The harness's provider and credential variables (names and prefixes): the dispatcher does not pass them on to a launch,
+# and the start-up line names those the dispatcher's own environment carries. ``OPENAI_`` covers the OpenAI provider's
+# key and endpoint (``OPENAI_API_KEY``, ``OPENAI_BASE_URL``); ``LLM_API_KEY`` is the ``env_key`` of the model provider
+# the integration stand's ``config.toml`` names (and of a like OpenAI-compatible provider).
+PROVIDER_ENV = ("OPENAI_", "LLM_API_KEY")
 # The launch is `codex exec resume`, a whole turn: the dispatcher starts it detached and judges the inbox cursor.
 WAKE_DETACHED = True
 # ``compact`` is the harness's; ``wake-up`` and ``self-compact`` are the plugin's, typed into any pane.

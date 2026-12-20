@@ -23,6 +23,10 @@ from .. import oslock, paths
 
 NAME = "mcode"
 MODEL_FLAG = "--model"
+# The harness's provider and credential variables (names and prefixes): the dispatcher does not pass them on to a launch,
+# and the start-up line names those the dispatcher's own environment carries. ``MINIMAX_`` covers the MiniMax plan's
+# subscription key (``MINIMAX_SUB_KEY``, kept in ``~/.config/minimax/key.env``) and the provider's other variables.
+PROVIDER_ENV = ("MINIMAX_",)
 WAKE_DETACHED = True   # the wake is the ACP worker (a turn can outlast a synchronous launch); `live` still answers
 LIFECYCLE = ("compact", "wake-up", "self-compact")
 
@@ -184,8 +188,8 @@ def find(name: str) -> Optional[str]:
 def hint(name: str) -> str:
     """What the owner does to make the role wakeable, naming the one thing that is missing: a directory in the role's
     entry, or a session that has not yet run a hook in it."""
-    add = (f"`aimost wake add {name} --adapter mcode --args --cwd --args <dir> --args --no-ptc` (without `--no-ptc` a "
-           "turn's commands reach the guards as one `run_code` call that the peer guard refuses whole)")
+    add = (f"`aimost wake add {name} --adapter mcode --args --cwd --args <dir> --args --no-ptc --relaunch on` (without "
+           "`--no-ptc` a turn's commands reach the guards as one `run_code` call that the peer guard refuses whole)")
     d = next((d for d, r in _registry_dirs().items() if r == name), None)
     if d and not find(name):
         return f"`mcode` once in {d}, the directory of its entry (its first hook then joins the map this adapter resumes by)"
@@ -238,19 +242,34 @@ def tmux_session() -> str:
 def _tmux(*args: str) -> Optional[str]:
     try:
         r = subprocess.run(["tmux", *args], capture_output=True, text=True, timeout=5)
+    except FileNotFoundError:
+        return ""   # no tmux binary: there can be no window here — an answered no-window
     except (OSError, subprocess.SubprocessError):
         return None
-    return r.stdout if r.returncode == 0 else None
+    if r.returncode == 0:
+        return r.stdout
+    err = (r.stderr or "").lower()
+    if "no server running" in err or "can't find session" in err or "no sessions" in err:
+        return ""   # no tmux server or session: an answered no-window
+    return None
+
+
+def _pane_query(name: str) -> Tuple[bool, Optional[str]]:
+    """(answered, pane id): answered False when tmux did not answer (timed out or failed); pane None when it answered
+    and no window of the session is named like the role (no tmux binary, server or session included)."""
+    out = _tmux("list-windows", "-t", tmux_session() + ":", "-F", "#{window_name}\t#{pane_id}")
+    if out is None:
+        return False, None
+    for line in out.splitlines():
+        w, _, pane = line.partition("\t")
+        if w == name and pane:
+            return True, pane
+    return True, None
 
 
 def _pane(name: str) -> Optional[str]:
     """The pane id of the tmux window named like the role, in the session ``tmux_session()``; None where there is none."""
-    out = _tmux("list-windows", "-t", tmux_session() + ":", "-F", "#{window_name}\t#{pane_id}")
-    for line in (out or "").splitlines():
-        w, _, pane = line.partition("\t")
-        if w == name and pane:
-            return pane
-    return None
+    return _pane_query(name)[1]
 
 
 BUSY_RE = re.compile(r"Esc stop|(Running|Loading|Thinking)\s+\d+s")
@@ -258,12 +277,15 @@ PROMPT_RE = re.compile(r"Ask Mcode to do anything|^\s*›", re.M)
 
 
 def live(name: str) -> Optional[str]:
-    """``none`` (no window), ``busy`` (an ACP worker holds the role's lock, or a window's turn runs: its footer offers
-    ``Esc stop``), ``idle`` (the input line is free)."""
+    """``none`` (no window — no tmux binary, server, session or matching window), ``busy`` (an ACP worker holds the
+    role's lock, or a window's turn runs: its footer offers ``Esc stop``), ``idle`` (the input line is free), None when
+    the tmux query did not answer (timed out or failed)."""
     from .. import mcode_acp   # late: mcode_acp imports this module
     if mcode_acp.running(name):
         return "busy"
-    pane = _pane(name)
+    answered, pane = _pane_query(name)
+    if not answered:
+        return None
     if not pane:
         return "none"
     text = _tmux("capture-pane", "-p", "-t", pane)
@@ -275,8 +297,14 @@ def live(name: str) -> Optional[str]:
 
 
 def nudge(name: str, text: str, *, fallback: bool = False):
-    """Type the line into the role's window as the person would: the TUI runs it as a turn and its own hooks hand the inbox."""
-    pane = _pane(name)
+    """Type the line into the role's window as the person would: the TUI runs it as a turn and its own hooks hand the
+    inbox. ``fallback=True`` (the dispatcher's second ask after a ``fault``) runs nothing and answers ``fault``: the
+    tmux window is the only way."""
+    if fallback:
+        return "fault", "tmux send-keys is the only way"
+    answered, pane = _pane_query(name)
+    if not answered:
+        return "fault", f"tmux did not answer for the session {tmux_session()}"
     if not pane:
         return "target", f"no tmux window named {name} in the session {tmux_session()}"
     if _tmux("send-keys", "-t", pane, "-l", " ".join(str(text).split())) is None or _tmux("send-keys", "-t", pane, "Enter") is None:

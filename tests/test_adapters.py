@@ -7,6 +7,7 @@ import helpers  # noqa: F401
 
 import json
 import os
+import subprocess
 import sys
 import time
 import unittest
@@ -462,6 +463,7 @@ class Mcode(AdapterTest):
         self.assertEqual((p.kind, p.argv), ("nobody", []))
         self.assertIn("aimost wake add quiet", p.hint)
         self.assertIn("--no-ptc", p.hint)
+        self.assertIn("--relaunch on", p.hint, "the hint registers the role resumable")
 
     def test_wake_without_directory(self):
         self.hooked("mc", "mvs_aaa")
@@ -531,6 +533,48 @@ class Mcode(AdapterTest):
             self.assertEqual(mcode_adapter.live("mc"), "none")
             self.assertEqual(mcode_adapter.nudge("mc", "x")[0], "target")
         self.assertEqual(sent, [])
+
+    def test_tmux_not_answering_is_no_answer_not_closed(self):
+        for fail in (mock.patch.object(mcode_adapter, "_tmux", return_value=None),
+                     mock.patch.object(mcode_adapter.subprocess, "run", side_effect=subprocess.TimeoutExpired("tmux", 5)),
+                     mock.patch.object(mcode_adapter.subprocess, "run",
+                                       return_value=mock.Mock(returncode=1, stdout="", stderr="server exited unexpectedly"))):
+            with self.subTest(fail=fail):
+                with fail:
+                    self.assertIsNone(mcode_adapter.live("mc"), "the query did not answer: not a closed session")
+                    self.assertEqual(mcode_adapter.nudge("mc", "x")[0], "fault")
+
+    def test_no_tmux_or_no_session_is_an_answered_no_window(self):
+        for fail in (mock.patch.object(mcode_adapter.subprocess, "run", side_effect=FileNotFoundError("tmux")),
+                     mock.patch.object(mcode_adapter.subprocess, "run",
+                                       return_value=mock.Mock(returncode=1, stdout="",
+                                                              stderr="no server running on /tmp/tmux-0/default")),
+                     mock.patch.object(mcode_adapter.subprocess, "run",
+                                       return_value=mock.Mock(returncode=1, stdout="",
+                                                              stderr="can't find session: agents"))):
+            with self.subTest(fail=fail):
+                with fail:
+                    self.assertEqual(mcode_adapter.live("mc"), "none", "no tmux window can exist here: closed")
+                    self.assertEqual(mcode_adapter.nudge("mc", "x")[0], "target")
+
+    def test_tmux_answering_with_no_matching_window_is_still_none(self):
+        with mock.patch.object(mcode_adapter, "_tmux", return_value="other\t%1\n"):
+            self.assertEqual(mcode_adapter.live("mc"), "none")
+            self.assertEqual(mcode_adapter.nudge("mc", "x")[0], "target")
+
+    def test_nudge_tmux_failure_is_fault(self):
+        with mock.patch.object(mcode_adapter, "_tmux", return_value=None):
+            got = mcode_adapter.nudge("mc", "x")
+        self.assertEqual(got[0], "fault")
+        self.assertIn("did not answer", got[1])
+
+    def test_a_fallback_ask_returns_fault_and_touches_nothing(self):
+        with mock.patch.object(mcode_adapter, "_tmux") as tmux:
+            got = mcode_adapter.nudge("mc", "x", fallback=True)
+        self.assertEqual(got[0], "fault")
+        self.assertIn("only way", got[1])
+        tmux.assert_not_called()
+        self.assertTrue(dispatch._accepts_fallback(mcode_adapter.nudge), "the dispatcher sees the fallback keyword")
 
 
 class StreakFeed(AdapterTest):

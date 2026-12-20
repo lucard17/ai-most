@@ -140,6 +140,14 @@ class Wrapper(IsolatedTest):
         self.run_hook("ask-guard", AIMOST_INBOX_DIR=str(self.tmp / "inb"))
         self.assertTrue(self.rec.exists())
 
+    def test_units_hook_runs_when_the_mcode_code_root_exists(self):
+        cfg = self.tmp / "home" / ".config" / "aimost" / "mcode"
+        cfg.mkdir(parents=True)
+        (cfg / "code-root").write_text("/somewhere\n")
+        self.run_hook("units")
+        self.assertTrue(self.rec.exists(), "an mcode-only machine's plugin update refreshes its mcode code-root")
+        self.assertEqual(self.rec.read_text().strip().split("|")[1], "-m aimost hook units")
+
     def test_aimost_wrapper_runs_the_checkout(self):
         env = dict(self.env)
         env.pop("AIMOST_PYTHON")

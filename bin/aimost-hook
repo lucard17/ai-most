@@ -9,7 +9,8 @@ case "$1" in
   inbox|ask-guard|quote-guard|session-mode|gitlab) [ -d "${AIMOST_INBOX_DIR:-$state/inbox}" ] || exit 0 ;;
   confirm-guard|peer-guard) [ -d "${AIMOST_MARKS_DIR:-$state/marks}" ] || exit 0 ;;
   units) [ -f "${AIMOST_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}/aimost-link.service" ] ||
-         [ -f "${AIMOST_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/aimost}/codex/code-root" ] || exit 0 ;;
+         [ -f "${AIMOST_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/aimost}/codex/code-root" ] ||
+         [ -f "${AIMOST_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/aimost}/mcode/code-root" ] || exit 0 ;;
 esac
 # Git Bash on Windows: `python3` there is the Microsoft Store's stub as often as not; the python.org install is `python`
 py=${AIMOST_PYTHON:-python3}

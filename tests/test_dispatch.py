@@ -1352,6 +1352,18 @@ class DetachedWake(DispatchTest):
         self.once(AIMOST_RESUME_RETRY_S="0")     # the floor passed: another launch
         self.assertEqual(self.wait_outs(2), 2)
 
+    def test_a_detached_resume_that_died_is_caught_by_settle(self):
+        self.once()
+        settle = paths.inbox_dir() / "steward.settle"
+        self.assertTrue(settle.exists(), "a detached wake of a liveness adapter arms the settle check")
+        self.assertEqual(settle.read_text().split()[2], "det")
+        self.assertEqual(self.wait_outs(1), 1)
+        self.once(AIMOST_WAKE_SETTLE_S="0")
+        self.assertIn("resume (det) did not start", self.dlog())
+        self.assertEqual(self.streaks()["steward" + SEP + "resume"]["streak"], 1)
+        self.assertNotIn("steward" + SEP + "adapter", self.streaks(),
+                         "the settle verdict stands for the window's: no adapter streak")
+
 
 class CodexWake(DispatchTest):
     """delivery: "Codex uses the same inboxes" — a resume refused because another process holds the session."""
@@ -2249,6 +2261,55 @@ class LaunchEnv(DispatchTest):
         src = Path(dispatch.__file__).read_text()
         self.assertNotIn("ANTHROPIC", src)
         self.assertEqual(wakecourier.PROVIDER_ENV, claude_adapter.PROVIDER_ENV, "one constant, not two lists")
+
+    def test_codex_and_mcode_provider_env_are_stripped_in_both_modes(self):
+        from aimost.adapters import codex as codex_adapter2, mcode as mcode_adapter
+        self.assertEqual(codex_adapter2.PROVIDER_ENV, ("OPENAI_", "LLM_API_KEY"))
+        self.assertEqual(mcode_adapter.PROVIDER_ENV, ("MINIMAX_",))
+        self.registry('name = "steward"\nadapter = "codex"\nrelaunch = "on"',
+                      'name = "coder"\nadapter = "mcode"\nrelaunch = "on"')
+        secrets = {"OPENAI_API_KEY": "sk-openai", "OPENAI_BASE_URL": "http://api.example", "LLM_API_KEY": "sk-llm",
+                   "MINIMAX_SUB_KEY": "sk-mini", "MINIMAX_API_KEY": "sk-mini2", "UNIT_ONLY_VAR": "x"}
+        with mock.patch.dict(os.environ, {}, clear=False):
+            for k in list(os.environ):
+                if k.startswith(("OPENAI_", "MINIMAX_")) or k == "LLM_API_KEY":
+                    del os.environ[k]
+            os.environ.update(secrets)
+            spec = dispatch._provider_env()
+            self.assertIn("OPENAI_", spec)
+            self.assertIn("LLM_API_KEY", spec)
+            self.assertIn("MINIMAX_", spec)
+            for mode, extra in (("all", {}),
+                                ("listed", {"AIMOST_LAUNCH_ENV_KEEP": "OPENAI_API_KEY, MINIMAX_SUB_KEY, UNIT_ONLY_VAR"})):
+                with self.subTest(mode=mode):
+                    env = dispatch.launch_env("steward") if mode == "all" else None
+                    if mode == "listed":
+                        with mock.patch.dict(os.environ, dict({"AIMOST_LAUNCH_ENV": "listed"},
+                                                               **extra), clear=False):
+                            env = dispatch.launch_env("steward")
+                    for k in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "LLM_API_KEY", "MINIMAX_SUB_KEY",
+                              "MINIMAX_API_KEY"):
+                        self.assertNotIn(k, env, f"{mode}: a provider variable is never passed")
+                    if mode == "all":
+                        self.assertEqual(env["UNIT_ONLY_VAR"], "x")
+                    else:
+                        self.assertEqual(env["AIMOST_ROLE"], "steward")
+
+    def test_the_start_up_line_names_codex_and_mcode_provider_variables_once(self):
+        self.registry('name = "steward"\nadapter = "codex"\nrelaunch = "on"',
+                      'name = "coder"\nadapter = "mcode"\nrelaunch = "on"')
+        with mock.patch.dict(os.environ, {}, clear=False):
+            for k in list(os.environ):
+                if k.startswith(("OPENAI_", "MINIMAX_")) or k == "LLM_API_KEY":
+                    del os.environ[k]
+            os.environ.update({"OPENAI_API_KEY": "sk-openai", "LLM_API_KEY": "sk-llm",
+                               "MINIMAX_SUB_KEY": "sk-mini", "UNIT_ONLY_VAR": "x"})
+            dispatch.note_provider_env()
+        log = self.dlog()
+        for name in ("OPENAI_API_KEY", "LLM_API_KEY", "MINIMAX_SUB_KEY"):
+            self.assertEqual(log.count(name), 1, log)
+        for secret in ("sk-openai", "sk-llm", "sk-mini", "UNIT_ONLY_VAR"):
+            self.assertNotIn(secret, log)
 
 
 class DeadResume(DispatchTest):

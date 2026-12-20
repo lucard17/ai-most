@@ -152,14 +152,22 @@ def _guard_facts(out) -> int:
     bad = 0
     peer_tools_file = paths.config_dir() / "peer-tools"
     for h in _adapters_checked():
-        try:
-            mod = importlib.import_module(f"{adapters.__name__}.{h}") if h in adapters.BUNDLED else adapters.load(h)
-        except (Exception, SystemExit):
-            continue   # an adapter that does not load is the wake-failure alerts' business
+        non_bundled = h not in adapters.BUNDLED
+        if non_bundled:
+            mod = None   # hooks read the guards' facts from bundled modules only: a third-party adapter's are never read
+        else:
+            try:
+                mod = importlib.import_module(f"{adapters.__name__}.{h}")
+            except (Exception, SystemExit):
+                continue   # an adapter that does not load is the wake-failure alerts' business
         for fact, unguarded, words in GUARD_FACTS:
-            if getattr(mod, fact, None) is None:
-                out(("  ✗ " if unguarded else "  ! ") + words.format(h=h, peer_tools=peer_tools_file)
-                    + f" (name {fact} in the adapter; docs/adapters.md)")
+            if mod is None or getattr(mod, fact, None) is None:
+                line = ("  ✗ " if unguarded else "  ! ") + words.format(h=h, peer_tools=peer_tools_file)
+                if non_bundled:
+                    line += f" (hooks read the guards' facts from bundled adapters only; {h} is not bundled; docs/adapters.md)"
+                else:
+                    line += f" (name {fact} in the adapter; docs/adapters.md)"
+                out(line)
                 bad |= unguarded
     if not hooks.peer_tools()[1]:
         out(f"  ✗ {peer_tools_file} cannot be read, so the tools the owner listed there are not trusted and a peer turn "
@@ -178,37 +186,59 @@ def _guard_facts(out) -> int:
     return bad
 
 
+def _claude_roles() -> List[str]:
+    """The roles this machine would wake through the bundled ``claude`` adapter: its machine roles and the wake-registry
+    entries whose adapter resolves to ``claude`` (an entry that names none follows the installation's default adapter)."""
+    from . import dispatch
+    default = dispatch._default_adapter(False)
+    reg = wake_registry.load(paths.wake_list(), {"adapter": default})
+    roles = set(machine_roles())
+    if reg.error:
+        return sorted(roles) if default == "claude" else []
+    roles.update(reg.entries)
+    roles.update(reg.unknown_field_entries)
+    out = []
+    for role in sorted(roles):
+        e = reg.entries.get(role) or reg.unknown_field_entries.get(role) or {}
+        if str(e.get("adapter") or default) == "claude":
+            out.append(role)
+    return out
+
+
 def _chain(out) -> int:
     bad = 0
     plugin = plugin_install_path()
-    if plugin is None:
-        if not machine_roles():
+    claude_roles = _claude_roles()
+    settings_path = Path(os.environ.get("AIMOST_CLAUDE_SETTINGS") or _claude_home() / "settings.json")
+    settings = _json(settings_path)
+    if not claude_roles:
+        if plugin is None and not machine_roles():
             out("  ! no Claude Code plugin here — fine for a services-only machine; without it a session's first "
                 "wake has no `/ai-most:inbox` to run")
             return 0
+    elif plugin is None:
         out('  ✗ roles wake on this machine but the plugin is not installed — in Claude Code: /plugin marketplace '
             'add lucard17/ai-most, then /plugin install ai-most@ai-most (the plugin ships the wake words `/inbox` and `/ai-most:inbox`)')
         return 1
-    settings_path = Path(os.environ.get("AIMOST_CLAUDE_SETTINGS") or _claude_home() / "settings.json")
-    settings = _json(settings_path)
-    if not (settings.get("enabledPlugins") or {}).get(PLUGIN_KEY):
-        out(f'  ✗ plugin installed but not enabled — set "{PLUGIN_KEY}": true '
-            f"under enabledPlugins in {settings_path} (or enable it in /plugin)")
-        bad = 1
-    newest = _cache_versions()
-    if newest and plugin.name != newest[-1]:
-        out(f"  ✗ plugin runs {plugin.name}, the cache holds {newest[-1]} — /plugin update ai-most@ai-most")
-        bad = 1
-    if install.service_manager() == "systemd":
-        for unit in install.CORE_UNITS:
-            v = install.unit_version(install.unit_dir() / unit)
-            if v is None:
-                out(f"  ✗ {unit} not installed: aimost setup --fix")
-                bad = 1
-            elif v != plugin.name:
-                out(f"  ✗ {unit} runs aimost {v or 'a removed version'}, the plugin cache points at "
-                    f"{plugin.name}: aimost setup --fix")
-                bad = 1
+    else:
+        if not (settings.get("enabledPlugins") or {}).get(PLUGIN_KEY):
+            out(f'  ✗ plugin installed but not enabled — set "{PLUGIN_KEY}": true '
+                f"under enabledPlugins in {settings_path} (or enable it in /plugin)")
+            bad = 1
+        newest = _cache_versions()
+        if newest and plugin.name != newest[-1]:
+            out(f"  ✗ plugin runs {plugin.name}, the cache holds {newest[-1]} — /plugin update ai-most@ai-most")
+            bad = 1
+        if install.service_manager() == "systemd":
+            for unit in install.CORE_UNITS:
+                v = install.unit_version(install.unit_dir() / unit)
+                if v is None:
+                    out(f"  ✗ {unit} not installed: aimost setup --fix")
+                    bad = 1
+                elif v != plugin.name:
+                    out(f"  ✗ {unit} runs aimost {v or 'a removed version'}, the plugin cache points at "
+                        f"{plugin.name}: aimost setup --fix")
+                    bad = 1
     for name, c in connections.connections().items():
         admitted = [x.strip() for x in (c.get("SESSIONS") or "").split(",") if x.strip()]
         for role in _role_bots(c):
@@ -231,7 +261,7 @@ def _chain(out) -> int:
                 alt += f", or add the line `{role}`"
             out(f"  ✗ role {role} is not in {paths.wake_list()} — aimost setup --fix ({alt})")
             bad = 1
-    if settings.get("crossSessionInbound") != "accept":
+    if claude_roles and settings.get("crossSessionInbound") != "accept":
         out(f'  ✗ wakes reach a session as inter-session messages and Claude Code may hold them for review — '
             f'set "crossSessionInbound": "accept" in {settings_path} (setup never writes your Claude Code settings)')
         bad = 1
@@ -265,9 +295,10 @@ def _migration_refusal() -> Optional[str]:
 def fix(out=print) -> int:
     """The idempotent half: units to the cache code line, missing wake.list lines. Prints the manual residue."""
     plugin = plugin_install_path()
-    if plugin is not None:   # the Codex hooks run the plugin's code through the shim: point it there, the hooks unchanged
-        from . import codex_setup
+    if plugin is not None:   # the Codex and mcode hooks run the plugin's code through their shims: point them there
+        from . import codex_setup, mcode_setup
         codex_setup.refresh_code_root(plugin, out)
+        mcode_setup.refresh_code_root(plugin, out)
     if install.service_manager() == "systemd" and plugin is not None:
         vals = install.values()
         vals["PYTHONPATH"] = str(plugin / "src")

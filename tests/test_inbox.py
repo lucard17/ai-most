@@ -784,6 +784,13 @@ class InboxKnown(IsolatedTest):
         self.assertEqual(snap(), before)
         self.assertFalse((self.tmp / "touched").exists(), "no wake or nudge of the adapter was called")
 
+    def test_mcode_live_read_creates_no_lock_or_directory(self):
+        from aimost import mcode_acp
+        self.registry(f'name = "ops"\nadapter = "mcode"\nrelaunch = "on"\nargs = ["--cwd", {json.dumps(str(self.tmp))}]')
+        r, rows = self.known("ops", env={"AIMOST_MCODE_BIN": str(self.tmp / "no-mcode")})
+        self.assertEqual((rows[0]["adapter"], r.returncode), ("mcode", 1))
+        self.assertFalse(mcode_acp.worker_dir().exists(), "a read creates neither the lock file nor its directory")
+
     def test_unreadable_registry_writes_nothing(self):
         env = self.adapter()
         paths.config_dir().mkdir(parents=True)

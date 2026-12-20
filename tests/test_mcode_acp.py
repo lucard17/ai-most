@@ -284,6 +284,12 @@ class Worker(AcpTest):
             self.assertEqual(mcode_adapter.live("mc"), "busy")
         self.assertFalse(mcode_acp.running("mc"))
 
+    def test_a_missing_lock_is_a_read_only_probe(self):
+        self.assertFalse(mcode_acp.worker_dir().exists())
+        self.assertFalse(mcode_acp.running("mc"))
+        self.assertFalse(mcode_acp.worker_dir().exists(), "a read creates neither the lock file nor its directory")
+        self.assertFalse(mcode_acp.lock_path("mc").exists())
+
     def test_a_model_that_cannot_be_set_stops_the_worker(self):
         self.set_entry("mc", ["--cwd", str(self.work), "--no-ptc", "--model", "minimax/M4"])
         self.scenario(config_error="model")

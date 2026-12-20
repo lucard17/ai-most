@@ -158,6 +158,53 @@ class FirstRun(Machine):
         self.assertEqual(bad, 1)
         self.assertTrue(any("aimost bot add review --admit --via w" in line for line in out), out)
 
+    def test_mcode_only_machine_needs_no_claude_plugin_or_inbound_gate(self):
+        (self.tmp / "claude" / "plugins" / "installed_plugins.json").write_text('{"plugins": {}}')
+        self.settings.write_text(json.dumps({"enabledPlugins": {}}))
+        (self.tmp / "wake.list").write_text(
+            'version = 1\n\n[[entry]]\nname = "review"\nadapter = "mcode"\nrelaunch = "on"\n')
+        os.environ["AIMOST_MCODE_BIN"] = str(self.tmp / "no-mcode")
+        os.environ["AIMOST_CODEX_BIN"] = str(self.tmp / "no-codex")
+        os.environ["CODEX_HOME"] = str(self.tmp / "no-codex-home")
+        bad, out = self.lines()
+        self.assertEqual(bad, 0, out)
+        text = "\n".join(out)
+        self.assertNotIn("/plugin install", text)
+        self.assertNotIn("crossSessionInbound", text)
+        (self.tmp / "claude" / "plugins" / "installed_plugins.json").write_text(
+            json.dumps({"plugins": {PLUGIN: [{"installPath": str(self.cached)}]}}))
+        bad, out = self.lines()
+        self.assertEqual(bad, 0, out)
+        self.assertNotIn("crossSessionInbound", "\n".join(out))
+
+    def test_codex_only_machine_needs_no_claude_plugin_or_inbound_gate(self):
+        (self.tmp / "claude" / "plugins" / "installed_plugins.json").write_text('{"plugins": {}}')
+        self.settings.write_text(json.dumps({"enabledPlugins": {}}))
+        (self.tmp / "wake.list").write_text(
+            'version = 1\n\n[[entry]]\nname = "review"\nadapter = "codex"\nrelaunch = "on"\n')
+        os.environ["AIMOST_CODEX_BIN"] = str(self.tmp / "no-codex")
+        os.environ["CODEX_HOME"] = str(self.tmp / "no-codex-home")
+        os.environ["AIMOST_MCODE_BIN"] = str(self.tmp / "no-mcode")
+        bad, out = self.lines()
+        self.assertEqual(bad, 0, out)
+        text = "\n".join(out)
+        self.assertNotIn("/plugin install", text)
+        self.assertNotIn("crossSessionInbound", text)
+
+    def test_a_claude_role_keeps_the_plugin_and_inbound_gate_required(self):
+        (self.tmp / "wake.list").write_text(
+            'version = 1\n\n[[entry]]\nname = "review"\nadapter = "claude"\nrelaunch = "on"\n')
+        (self.tmp / "claude" / "plugins" / "installed_plugins.json").write_text('{"plugins": {}}')
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("/plugin install" in x for x in out), out)
+        (self.tmp / "claude" / "plugins" / "installed_plugins.json").write_text(
+            json.dumps({"plugins": {PLUGIN: [{"installPath": str(self.cached)}]}}))
+        self.settings.write_text(json.dumps({"enabledPlugins": {PLUGIN: True}}))
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("crossSessionInbound" in x for x in out), out)
+
 
 
 
@@ -252,24 +299,29 @@ class GuardCheck(IsolatedTest):
         self.assertTrue(any("gemini" in x and "role_of" in x for x in out), out)
 
     def test_each_missing_fact_has_its_own_line(self):
+        from aimost import adapters
+        mod = adapters.load("mcode")
         for fact, words in (("WRITE_TOOLS", "not enforced"), ("role_of", "no guard applies"),
                             ("READ_TOOLS", "every tool but the writing ones is refused"),
                             ("turn_origin", "marks alone"), ("refuse", "Claude Code form")):
-            with self.subTest(missing=fact):
-                src = "".join(ln + "\n" for ln in self.FULL.splitlines() if not ln.startswith(fact))
-                self.adapter("probe", src)
+            with self.subTest(missing=fact), mock.patch.object(mod, fact, None):
                 bad, out = self.lines()
-                mine = [x for x in out if "probe" in x]
+                mine = [x for x in out if "mcode" in x and fact in x]
                 self.assertEqual(len(mine), 1, out)
-                self.assertIn(fact, mine[0])
                 self.assertIn(words, mine[0])
                 self.assertEqual(bad, 1 if fact in ("WRITE_TOOLS", "role_of") else 0, out)
 
-    def test_a_harness_with_all_the_facts_is_quiet(self):
+    def test_a_third_party_adapter_with_all_the_facts_is_still_unguarded(self):
         self.adapter("probe", self.FULL)
         bad, out = self.lines()
-        self.assertEqual(bad, 0, out)
-        self.assertFalse([x for x in out if "probe" in x], out)
+        self.assertEqual(bad, 1, out)
+        mine = [x for x in out if "probe" in x]
+        self.assertEqual(len(mine), len(firstrun.GUARD_FACTS), out)
+        for line in mine:
+            self.assertIn("not bundled", line)
+            self.assertIn("hooks read the guards' facts from bundled adapters only", line)
+        self.assertTrue(any("WRITE_TOOLS" in x for x in mine), out)
+        self.assertTrue(any("role_of" in x for x in mine), out)
 
     def test_no_guarded_line_without_write_tools_or_role_of(self):
         self.adapter("probe", "READ_TOOLS = ()\n")
@@ -629,6 +681,48 @@ class CodexCheck(IsolatedTest):
         bad, out = self.lines()
         self.assertTrue(any("✓" in x and "current" in x for x in out), out)
         self.assertTrue(any("/hooks" in x and "Settings → Hooks" in x for x in out), out)
+
+    def test_missing_shim_is_failed_not_current(self):
+        from aimost import codex_setup
+        self.setup_block()
+        codex_setup.shim_path().unlink()
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("✗" in x and "missing" in x and "aimost setup --codex" in x for x in out), out)
+        self.assertFalse([x for x in out if "✓" in x and "current" in x], out)
+
+    def test_a_non_executable_shim_is_failed(self):
+        from aimost import codex_setup
+        self.setup_block()
+        codex_setup.shim_path().chmod(0o644)
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("✗" in x and "not executable" in x and "aimost setup --codex" in x for x in out), out)
+
+    def test_missing_code_root_is_failed(self):
+        from aimost import codex_setup
+        self.setup_block()
+        codex_setup.code_root_file().unlink()
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("✗" in x and "runs no code" in x and "aimost setup --codex" in x for x in out), out)
+        self.assertFalse([x for x in out if "✓" in x and "current" in x], out)
+        codex_setup.code_root_file().write_text(str(self.tmp / "gone") + "\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("✗" in x and "runs no code" in x and str(self.tmp / "gone") in x for x in out), out)
+
+    def test_a_non_executable_hook_in_the_code_root_is_failed(self):
+        from aimost import codex_setup
+        self.setup_block()
+        root = self.tmp / "code"
+        (root / "bin").mkdir(parents=True)
+        (root / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        codex_setup.code_root_file().write_text(str(root) + "\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("✗" in x and "runs no code" in x and "aimost setup --codex" in x for x in out), out)
+        self.assertFalse([x for x in out if "✓" in x and "current" in x], out)
 
     def test_stale(self):
         self.setup_block()

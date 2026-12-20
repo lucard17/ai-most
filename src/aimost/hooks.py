@@ -1626,9 +1626,13 @@ def units_hook(inp: dict) -> Result:
     """SessionStart: after a plugin update the background services still run the old version until ``aimost setup`` —
     move them to this one (``install.refresh_after_update``), and point the Codex hooks' shim at this code (its hook
     commands unchanged). Fails open and silent; one line when it moved the services."""
-    from . import __version__, codex_setup, install
+    from . import __version__, codex_setup, install, mcode_setup
     try:
         codex_setup.refresh_code_root(codex_setup.code_root())   # the Codex hooks' shim runs this code from now on
+    except Exception:
+        pass
+    try:
+        mcode_setup.refresh_code_root(mcode_setup.code_root())   # the mcode hooks' shim runs this code from now on
     except Exception:
         pass
     try:
