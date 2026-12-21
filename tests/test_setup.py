@@ -784,6 +784,18 @@ class CodexCheck(IsolatedTest):
         self.assertEqual(bad, 1)
         self.assertTrue(any("features.hooks" in x and "codex features enable hooks" in x for x in out), out)
 
+    def test_a_failing_features_query_is_not_read_as_hooks_off(self):
+        from aimost import codex_setup
+        self.setup_block()
+        for value in ("true", "false"):
+            self.codex.write_text(f"#!/bin/sh\nprintf 'apps   stable   true\\nhooks stable {value}\\n'\nexit 1\n")
+            self.codex.chmod(0o755)
+            self.assertIsNone(codex_setup._hooks_feature(), f"a failing query printing hooks {value} cannot tell")
+        self.codex.write_text("#!/bin/sh\nprintf 'hooks stable false\\n'\nexit 1\n")
+        self.codex.chmod(0o755)
+        bad, out = self.lines()
+        self.assertFalse([x for x in out if "features.hooks" in x], out)
+
     def test_login_shell(self):
         self.setup_block()
         Path(os.environ["AIMOST_LOGIN_SHELL"]).write_text("#!/bin/sh\nexit 1\n")

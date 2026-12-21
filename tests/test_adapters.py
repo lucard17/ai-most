@@ -385,6 +385,12 @@ class CodexAdapter(FakeCodex):
         self.assertIn("aimost inbox unread cx --ack", seen[0][5])
         self.assertNotIn("/inbox", seen[0][5].split("—")[-1])
 
+    def test_the_nudge_line_matches_the_dispatchers_wording(self):
+        line = td.dispatch.nudge_text("cx", 7)
+        m = codex_adapter.NEW_IN_RE.search(line)
+        self.assertIsNotNone(m, "codex.nudge no longer recognizes dispatch.nudge_text: update NEW_IN_RE")
+        self.assertEqual(int(m.group(1)), 7)
+
     def test_a_fallback_ask_runs_nothing(self):
         self.hooked("cx", "sess-1")
         with mock.patch.object(codex_adapter.subprocess, "run") as run:
@@ -1145,6 +1151,83 @@ class CodexFacts(SessionTest):
         for ti in ({}, {"command": 5}, {"command": "change it"}, {"command": "*** Begin Patch\n*** End Patch"},
                    {"command": "*** Begin Patch\n*** Update File: \n*** End Patch"}, "not a dict"):
             self.assertIsNone(read(ti, "/w"), ti)
+
+
+class McodeFacts(SessionTest):
+    """The ``mcode`` adapter's guard facts: its lower-case tools, its role from the session's directory and the turn
+    label the bridge writes (authority: "A Codex turn carries its source…", "A Codex file edit is read through the
+    adapter's facts")."""
+
+    def setUp(self):
+        super().setUp()
+        from aimost import paths
+        self.marks = paths.private_dir(paths.marks_dir())
+        self.dir = self.tmp / "proj"
+        self.dir.mkdir()
+        cfg = paths.config_dir()
+        paths.private_dir(cfg)
+        (cfg / "mcode-roles.json").write_text(json.dumps({str(self.dir): "mc"}))
+
+    def label(self, turn_id, source):
+        (self.marks / "mc.turn").write_text(json.dumps({"turn_id": turn_id, "source": source}))
+
+    def origin(self, turn_id="t1", cwd=None):
+        return mcode_adapter.turn_origin({"session_id": "s", "turn_id": turn_id, "cwd": str(cwd or self.dir)}, 0)
+
+    def test_the_bundled_mcode_names_its_facts(self):
+        import importlib
+        m = importlib.import_module("aimost.adapters.mcode")
+        self.assertEqual(m, mcode_adapter)
+        self.assertIn("mcode", adapters.BUNDLED)
+        self.assertEqual(set(m.WRITE_TOOLS), {"bash", "write", "edit", "run_code"})
+        self.assertEqual(m.WRITE_TOOLS["bash"], "shell")
+        self.assertEqual(m.WRITE_TOOLS["write"]({"path": "a/b.txt"}, "/w"), ["/w/a/b.txt"])
+        self.assertEqual(m.WRITE_TOOLS["write"]({"path": "/abs/x"}, "/w"), ["/abs/x"])
+        self.assertIsNone(m.WRITE_TOOLS["write"]({}, "/w"))
+        self.assertEqual(m.WRITE_TOOLS["edit"]({"file_path": "a/b.py"}, "/w"), ["/w/a/b.py"])
+        self.assertIsNone(m.WRITE_TOOLS["edit"]({"file_path": ""}, "/w"))
+        self.assertIsNone(m.WRITE_TOOLS["edit"]("not a dict", "/w"))
+        self.assertIsNone(m.WRITE_TOOLS["run_code"]({"code": "anything"}, "/w"))
+        self.assertEqual(tuple(m.READ_TOOLS), ("read", "glob", "grep"))
+        self.assertFalse(set(m.WRITE_TOOLS) & set(m.READ_TOOLS))
+        for fn in ("role_of", "turn_origin", "refuse"):
+            self.assertTrue(callable(getattr(m, fn)), fn)
+
+    def test_mcode_refuses_with_stderr_and_exit_2(self):
+        out, err, code = mcode_adapter.refuse("why")
+        self.assertEqual((out, err, code), ("", "why\n", 2))
+
+    def test_mcode_role_of_reads_the_env_then_the_directory(self):
+        m = mcode_adapter
+        self.assertEqual(m.role_of({"cwd": str(self.dir)}), "mc")
+        self.assertEqual(m.role_of({"cwd": str(self.dir / "sub")}), "mc")
+        self.assertIsNone(m.role_of({"cwd": str(self.tmp / "elsewhere")}))
+        self.assertIsNone(m.role_of({}))
+        os.environ["AIMOST_ROLE"] = "ops"
+        self.assertEqual(m.role_of({"cwd": str(self.dir)}), "ops", "AIMOST_ROLE wins where the variable reaches the hook")
+
+    def test_mcode_turn_origin_answers_from_the_label(self):
+        for source, answer in (("owner", "owner"), ("chat", "owner_chat"), ("peer", "peer"), ("wake", "unknown")):
+            self.label("t1", source)
+            self.assertEqual(self.origin(), answer, source)
+
+    def test_mcode_turn_origin_is_unknown_without_a_matching_label_or_role(self):
+        self.label("t0", "owner")
+        self.assertEqual(self.origin("t1"), "unknown")
+        self.assertEqual(self.origin(""), "unknown")
+        self.assertEqual(mcode_adapter.turn_origin({"session_id": "s"}, 0), "unknown")
+        self.assertEqual(mcode_adapter.turn_origin({"turn_id": "t1"}, 0), "unknown", "no role and no directory")
+        self.assertEqual(mcode_adapter.turn_origin({"session_id": "s", "turn_id": "t1", "cwd": 5}, 0), "unknown")
+        (self.marks / "mc.turn").write_text("{not json")
+        self.assertEqual(self.origin(), "unknown")
+        (self.marks / "mc.turn").write_text(json.dumps(["t1", "owner"]))
+        self.assertEqual(self.origin(), "unknown")
+        self.label("t1", "something-else")
+        self.assertEqual(self.origin(), "unknown")
+        (self.marks / "mc.turn").unlink()
+        (self.marks / "mc.turn").mkdir()
+        self.assertEqual(self.origin(), "unknown")
+        self.assertEqual(self.origin(cwd=self.tmp / "elsewhere"), "unknown", "no role for the directory")
 
 
 class BundledDocs(unittest.TestCase):

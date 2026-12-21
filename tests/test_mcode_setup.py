@@ -27,6 +27,10 @@ class McodeSetupTest(IsolatedTest):
         os.environ["AIMOST_MCODE_HOME"] = str(self.home)
         self.file = self.home / "hooks.json"
         self.root = Path(codex_setup.__file__).resolve().parents[2]
+        shell = self.tmp / "login-shell"
+        shell.write_text("#!/bin/sh\necho /usr/local/bin/aimost\n")
+        shell.chmod(0o755)
+        os.environ["AIMOST_LOGIN_SHELL"] = str(shell)
         self.out = []
 
     def write(self, doc):
@@ -143,6 +147,63 @@ class HooksFile(McodeSetupTest):
         self.assertEqual(new["hooks"]["PreToolUse"][0]["matcher"], "bash|run_code")
         self.assertEqual(new["hooks"]["Stop"][0], OWNER_STOP)
         self.assertEqual(len([h for _, _, h in self.bridge(new)]), 6, "no handler twice")
+
+    def test_an_empty_or_whitespace_only_file_is_valid_empty_json(self):
+        for text in ("", " \n\t\n"):
+            self.file.write_text(text)
+            self.assertEqual(self.setup(), 0, self.out)
+            doc = self.doc()
+            self.assertIs(doc["enabled"], True)
+            self.assertEqual(len(self.bridge(doc)), 6)
+            self.file.unlink()
+
+    def test_a_stale_block_keeps_its_place_and_the_owner_group_after_it(self):
+        self.write({"enabled": True, "hooks": {"Stop": [OWNER_STOP]}})
+        self.setup()
+        doc = self.doc()
+        doc["hooks"]["PreToolUse"][0]["matcher"] = "bash"
+        doc["hooks"]["Stop"].append(dict(OWNER_STOP, name="mine, after"))
+        self.write(doc)
+        self.assertEqual(self.setup(), 0)
+        new = self.doc()
+        self.assertEqual(new["hooks"]["PreToolUse"][0]["matcher"], "bash|run_code")
+        self.assertEqual(new["hooks"]["Stop"][0], OWNER_STOP)
+        self.assertEqual(len(new["hooks"]["Stop"][1]["hooks"]), 1, "the bridge's Stop group stays between the owner's")
+        self.assertIn("--harness mcode", new["hooks"]["Stop"][1]["hooks"][0]["command"])
+        self.assertEqual(new["hooks"]["Stop"][2]["name"], "mine, after", "the owner's group after the block keeps its place")
+
+    def test_a_surplus_bridge_group_is_dropped_and_the_owner_group_stays(self):
+        self.write({"enabled": True, "hooks": {"Stop": [OWNER_STOP]}})
+        self.setup()
+        doc = self.doc()
+        doc["hooks"]["Stop"].insert(1, mcode_setup.block()["Stop"][0])
+        doc["hooks"]["Stop"].append(dict(OWNER_STOP, name="mine, after"))
+        self.write(doc)
+        self.assertEqual(self.setup(), 0)
+        stop = self.doc()["hooks"]["Stop"]
+        self.assertEqual(stop[0], OWNER_STOP)
+        self.assertEqual(len([h for g in stop for h in g["hooks"] if "--harness mcode" in h["command"]]), 1)
+        self.assertEqual(stop[-1]["name"], "mine, after")
+
+    def test_backup_name_gets_a_unique_suffix_on_collision(self):
+        self.write({"enabled": True, "hooks": {"Stop": [OWNER_STOP]}})
+        with mock.patch.object(mcode_setup.time, "strftime", return_value="20260101T000000Z"):
+            self.assertEqual(self.setup(), 0)
+            self.assertEqual(self.remove(), 0)
+        self.assertEqual(self.backups(), ["hooks.json.aimost-20260101T000000Z-2.bak",
+                                           "hooks.json.aimost-20260101T000000Z.bak"])
+
+    def test_a_current_run_does_not_rewrite_shim_or_code_root(self):
+        self.write({"enabled": True, "hooks": {"Stop": [OWNER_STOP]}})
+        self.setup()
+        shim, root = mcode_setup.shim_path(), mcode_setup.code_root_file()
+        old = (1_600_000_000, 1_600_000_000)
+        for f in (shim, root):
+            os.utime(f, old)
+        self.assertEqual(self.setup(), 0)
+        self.assertIn("current", self.said())
+        for f in (shim, root):
+            self.assertEqual(f.stat().st_mtime, float(old[0]), f"{f} was rewritten although the block was current")
 
     def test_invalid_json_refused(self):
         self.file.write_text('{"hooks": {')
@@ -340,6 +401,12 @@ class Check(McodeSetupTest):
             f'\n[[entry]]\nname = "{n}"\nadapter = "mcode"\nargs = {json.dumps(a)}\n' for n, a in rows)
         (self.tmp / "wake.list").write_text(self.wl)
 
+    def entries_with_relaunch(self, relaunch, *rows):
+        self.wl = "version = 1\n" + "".join(
+            f'\n[[entry]]\nname = "{n}"\nadapter = "mcode"\nrelaunch = "{relaunch}"\nargs = {json.dumps(a)}\n'
+            for n, a in rows)
+        (self.tmp / "wake.list").write_text(self.wl)
+
     def lines(self):
         out = []
         bad = mcode_setup.check(out=out.append)
@@ -404,6 +471,91 @@ class Check(McodeSetupTest):
         self.assertIn("stale", text)
         self.assertIn("PreToolUse", text)
 
+    def test_a_missing_or_non_executable_shim_fails(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        shim = mcode_setup.shim_path()
+        shim.chmod(0o644)
+        bad, text = self.lines()
+        self.assertEqual(bad, 1, text)
+        self.assertIn("not executable", text)
+        shim.unlink()
+        bad, text = self.lines()
+        self.assertEqual(bad, 1, text)
+        self.assertIn("missing", text)
+
+    def test_a_non_executable_hook_in_the_code_root_fails(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        root = self.tmp / "code"
+        (root / "bin").mkdir(parents=True)
+        (root / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        mcode_setup.code_root_file().write_text(str(root) + "\n")
+        bad, text = self.lines()
+        self.assertEqual(bad, 1, text)
+        self.assertIn("runs no code", text)
+
+    def test_login_shell_and_relaunch_are_checked(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        bad, text = self.lines()
+        self.assertEqual(bad, 0, text)
+        self.assertIn("the entry of ops lacks --relaunch on", text)
+        self.assertNotIn("login shell", text)
+        Path(os.environ["AIMOST_LOGIN_SHELL"]).write_text("#!/bin/sh\nexit 1\n")
+        self.entries_with_relaunch("on", ("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        bad, text = self.lines()
+        self.assertEqual(bad, 1, text)
+        self.assertIn("login shell", text)
+        self.assertIn("login-shell -lc 'command -v aimost'", text)
+        self.assertNotIn("lacks --relaunch on", text)
+
+    def test_the_relaunch_command_preserves_the_entry_when_run(self):
+        self.wl = ('version = 1\n\n[[entry]]\nname = "ops"\nadapter = "mcode"\nmodel = "m1"\nargs = '
+                   + json.dumps(["--cwd", str(self.tmp), "--no-ptc"]) + "\n")
+        (self.tmp / "wake.list").write_text(self.wl)
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        bad, text = self.lines()
+        self.assertEqual(bad, 0, text)
+        line = next(x for x in text.splitlines() if "lacks --relaunch on" in x)
+        cmd = line.split("`")[1]
+        self.assertTrue(cmd.startswith("aimost wake add ops "), cmd)
+        self.assertIn("--adapter mcode", cmd)
+        self.assertIn("--model m1", cmd)
+        self.assertIn("--args --no-ptc", cmd)
+        from aimost import cli_wake, wake_registry
+        from contextlib import redirect_stdout
+        import io
+        argv = shlex.split(cmd)
+        self.assertEqual(argv[:3], ["aimost", "wake", "add"])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_wake.main(argv[2:]), 0)
+        e = wake_registry.load(paths.wake_list()).entries["ops"]
+        self.assertEqual((e["adapter"], e["model"], e["args"], e["relaunch"]),
+                         ("mcode", "m1", ["--cwd", str(self.tmp), "--no-ptc"], "on"))
+
+    def test_default_relaunch_on_is_resolved_like_the_dispatcher(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        os.environ["AIMOST_DEFAULT_RELAUNCH"] = "on"
+        try:
+            bad, text = self.lines()
+        finally:
+            os.environ.pop("AIMOST_DEFAULT_RELAUNCH", None)
+        self.assertEqual(bad, 0, text)
+        self.assertNotIn("lacks --relaunch on", text)
+
+    def test_a_binary_code_root_is_reported_and_rewritten(self):
+        self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
+        mcode_setup.install(out=lambda s: None, root=self.root)
+        root_file = mcode_setup.code_root_file()
+        root_file.write_bytes(b"\xff\xfe\n")
+        bad, text = self.lines()
+        self.assertEqual(bad, 1, text)
+        self.assertIn("runs no code", text)
+        self.assertEqual(self.setup(), 0, self.out)
+        self.assertEqual(root_file.read_text().strip(), str(self.root))
+
     def test_a_shim_whose_code_is_gone_fails(self):
         self.entries(("ops", ["--cwd", str(self.tmp), "--no-ptc"]))
         mcode_setup.install(out=lambda s: None, root=self.root)
@@ -444,4 +596,4 @@ class Check(McodeSetupTest):
         self.assertIn("the entry of a lacks --no-ptc", text)
         self.assertIn("the entry of b has no --cwd", text)
         self.assertIn("a and c share the directory", text)
-        self.assertNotIn("the entry of c lacks", text)
+        self.assertNotIn("the entry of c lacks --no-ptc", text)
