@@ -10,7 +10,7 @@ It rests on a check of four harnesses made on 5 December 2026 and of MiniMax Cod
 - **docs**: read from the harness's published documentation, not run.
 - **unknown**: not found, so the bridge claims nothing.
 
-Versions: Claude Code at the version current on the day, Codex 0.142.2, opencode 1.14.31, pi from its documentation only, MiniMax Code 0.8.8.
+Versions: Claude Code at the version current on the day, Codex 0.142.2, opencode 1.14.31, pi from its documentation only, MiniMax Code 0.8.8. The opencode column was read from V1 1.14.31; the bundled `opencode` adapter targets V2 2.6.6 (`docs/opencode.md`).
 
 ## What each harness offers
 
@@ -25,13 +25,13 @@ Versions: Claude Code at the version current on the day, Codex 0.142.2, opencode
 | Hook at the start of a turn ([the guards' facts](#the-harness-names-the-facts-the-guards-rest-on-and-the-hook-asks-only-the-bundled-adapter)) | yes (run) | yes, `UserPromptSubmit` (run, 0.174.0) | a plugin on `chat.message` (local) | an extension on `before_agent_start` (docs) | yes, `UserPromptSubmit`, with `turn_id` and `cwd` but a cleaned environment (run, 0.8.8) |
 | Deny a tool call ([the guards' facts](#the-harness-names-the-facts-the-guards-rest-on-and-the-hook-asks-only-the-bundled-adapter)) | yes (run) | yes (docs) | `permission.ask` (local) | `tool_call` returning a block (docs) | yes, exit code 2 or `decision: block`; the tool names are lower case (run, 0.8.8) |
 | Hold the stop of a turn | yes (run) | yes, `decision: block`; the continuation keeps the turn's id (run, 0.174.0) | no (local) | no (docs) | yes, `decision: block` named in its hook documentation; not run (docs, 0.8.8) |
-| How the bridge's hooks get there | the Claude Code plugin registers them (run) | `aimost setup --codex` writes them into `$CODEX_HOME/hooks.json`, and the owner trusts them with `/hooks`; an untrusted hook is skipped silently (run, 0.174.0) | no adapter yet | no adapter yet | `aimost setup --mcode` writes them into `~/.minimax/hooks.json` with the switch `"enabled": true`; no trust step (run, 0.8.8) |
+| How the bridge's hooks get there | the Claude Code plugin registers them (run) | `aimost setup --codex` writes them into `$CODEX_HOME/hooks.json`, and the owner trusts them with `/hooks`; an untrusted hook is skipped silently (run, 0.174.0) | no installer yet: the `opencode` adapter is bundled (V2), `aimost setup --opencode` and its hook plugin are to come | no adapter yet | `aimost setup --mcode` writes them into `~/.minimax/hooks.json` with the switch `"enabled": true`; no trust step (run, 0.8.8) |
 | Lifecycle commands typed into the pane | `/compact`, `/wake-up` (run) | `/compact` (docs) | compaction goes through its API, nothing is typed (local) | `/compact`, `/new`, `/resume` (docs) | `/compact` is built in (docs, 0.8.8) |
 | A service of its own | none; files and `agents` | `app-server` | `opencode serve` | `--mode rpc`, or its SDK | `mcode acp` (a protocol server for an editor or a chat bridge) |
 
 One adapter per harness program, whichever model sits behind it: DeepSeek, Qwen and other models run through these programs (through Claude Code by pointing its base URL at a compatible endpoint, through opencode by its provider setting) and use that program's adapter.
 A model vendor's own harness is one more program, and gets its own adapter when someone writes one.
-Only `claude`, `codex` and `mcode` are bundled; opencode and pi have no adapter yet, and the table above is what one could offer.
+Only `claude`, `codex`, `mcode` and `opencode` are bundled; pi has no adapter yet, and the table above is what one could offer.
 
 ## The decisions
 

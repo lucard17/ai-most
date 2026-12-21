@@ -1664,5 +1664,319 @@ class ProviderDirs(SessionTest):
         self.assertNotIn("CLAUDE_CONFIG_DIR", dispatch.launch_env("boss"))
 
 
+class OpenCodeApi:
+    """A loopback stand-in for the OpenCode V2 shared service: records every call, answers from ``answers``."""
+
+    def __init__(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        self.requests = []
+        self.answers = {}
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def any(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(n) if n else b""
+                outer.requests.append({"method": self.command, "path": self.path,
+                                       "auth": self.headers.get("Authorization"), "body": raw})
+                status, body = outer.answers.get(self.path, (404, {"_tag": "NotFoundError", "message": "not found"}))
+                data = json.dumps(body).encode("utf-8") if body is not None else b""
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except OSError:
+                    pass
+
+            do_GET = do_POST = do_PATCH = do_DELETE = any
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_port}"
+        self.port = self.srv.server_port
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+class OpenCode(AdapterTest):
+    """The bundled opencode adapter: the shared service over loopback HTTP and ``opencode run --session``."""
+
+    PASSWORD = "probe-password-not-a-secret"
+
+    def setUp(self) -> None:
+        super().setUp()
+        from aimost.adapters import opencode as oc
+        self.oc = oc
+        oc._dropped_logged = False
+        self.work = self.tmp / "proj"
+        self.work.mkdir()
+        self.state = self.tmp / "ocstate"
+        self.state.mkdir()
+        os.environ["AIMOST_OPENCODE_STATE_DIR"] = str(self.state)
+        self.addCleanup(os.environ.pop, "AIMOST_OPENCODE_STATE_DIR", None)
+        exe = self.tmp / "opencode-bin"
+        exe.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > " + self.tmp.as_posix() + "/oc-args\n"
+                       "printf '%s' \"$PWD\" > " + self.tmp.as_posix() + "/oc-cwd\n")
+        exe.chmod(0o755)
+        os.environ["AIMOST_OPENCODE_BIN"] = str(exe)
+        self.addCleanup(os.environ.pop, "AIMOST_OPENCODE_BIN", None)
+        self.exe = str(exe)
+
+    def service(self, answers=None, password=None):
+        """Write the service discovery file and start the fake API; returns the fake."""
+        api = OpenCodeApi()
+        self.addCleanup(api.close)
+        api.answers.update(answers or {})
+        (self.state / "service.json").write_text(json.dumps(
+            {"id": "x", "version": "2.6.6", "url": api.url, "pid": 1, "password": password or self.PASSWORD}))
+        return api
+
+    def entry(self, **kw) -> dict:
+        d = dict(adapter="opencode", args=["--cwd", str(self.work)])
+        d.update(kw)
+        return d
+
+    def wake_argv(self, p):
+        sh = p.argv
+        self.assertEqual(sh[0], self.exe)
+        return sh
+
+    # ── interface and facts
+
+    def test_interface(self):
+        self.assertEqual((self.oc.NAME, self.oc.MODEL_FLAG), ("opencode", "-m"))
+        self.assertEqual(self.oc.PROVIDER_ENV, ("OPENCODE_",))
+        self.assertIn("opencode", adapters.BUNDLED)
+        self.assertTrue(adapters.has_live(self.oc))
+        self.assertTrue(self.oc.WAKE_DETACHED)
+        self.assertTrue(callable(self.oc.nudge))
+
+    def test_the_map_is_the_first_session_and_role_of_reads_it_back(self):
+        self.oc.note_session("cx", "ses-aaa")
+        self.oc.note_session("cx", "ses-bbb")
+        self.assertEqual(self.oc.find("cx"), "ses-aaa")
+        self.assertEqual(self.oc.find("other"), None)
+        os.environ["AIMOST_ROLE"] = "envy"
+        try:
+            self.assertEqual(self.oc.role_of({"session_id": "whatever"}), "envy")
+        finally:
+            os.environ.pop("AIMOST_ROLE")
+        # the shared service runs the session without the role's environment: the map names the role
+        self.assertEqual(self.oc.role_of({"session_id": "ses-aaa"}), "cx")
+        self.assertEqual(self.oc.role_of({"sessionID": "ses-aaa"}), "cx")
+        self.assertEqual(self.oc.role_of({"sessionId": "ses-aaa"}), "cx")
+
+    def test_turn_label_and_refusal(self):
+        self.oc.note_session("cx", "ses-aaa")
+        labels = paths.marks_dir()
+        labels.mkdir(parents=True, exist_ok=True)
+        (labels / "cx.turn").write_text(json.dumps({"turn_id": "t-1", "source": "peer"}))
+        self.assertEqual(self.oc.turn_origin({"session_id": "ses-aaa", "turn_id": "t-1"}, 0), "peer")
+        self.assertEqual(self.oc.turn_origin({"session_id": "ses-aaa", "turn_id": "t-2"}, 0), "unknown")
+        self.assertEqual(self.oc.turn_origin({"turn_id": "t-1"}, 0), "unknown")
+        self.assertEqual(self.oc.refuse("why"), ("", "why\n", 2))
+        self.assertEqual(set(self.oc.WRITE_TOOLS), {"shell", "write", "edit"})
+        self.assertEqual(self.oc.WRITE_TOOLS["write"]({"path": "/w/a.py", "content": "x"}, "/w"), ["/w/a.py"])
+        self.assertIsNone(self.oc.WRITE_TOOLS["edit"]({}, "/w"))
+        self.assertEqual(set(self.oc.READ_TOOLS), {"read", "glob", "grep", "webfetch", "websearch", "question"})
+        self.assertNotIn("skill", self.oc.READ_TOOLS, "a skill may run scripts: as on Claude, refused in a peer turn")
+
+    # ── wake
+
+    def test_wake_resumes_the_mapped_session_from_the_pinned_directory(self):
+        self.oc.note_session("cx", "ses-aaa")
+        p = self.plan("cx", **self.entry(args=["--cwd", str(self.work), "--agent", "role-agent", "--auto"],
+                                         model="opencode/big-pickle"))
+        self.assertEqual(p.kind, "launch")
+        self.assertTrue(p.detached)
+        self.assertEqual(p.cwd, str(self.work))
+        sh = self.wake_argv(p)
+        self.assertEqual(sh[:4], [self.exe, "run", "--session", "ses-aaa"])
+        self.assertEqual(sh[4:-1], ["--agent", "role-agent", "--auto", "-m", "opencode/big-pickle"])
+        from aimost import dispatch as _d
+        self.assertEqual(sh[-1], _d.wake_prompt("cx", 3))
+        self.assertIn("aimost inbox unread cx --ack", sh[-1])
+        self.assertNotIn("--cwd", " ".join(sh))
+
+    def test_wake_keeps_a_model_already_in_the_entry_args_and_accepts_cwd_equals(self):
+        self.oc.note_session("cx", "ses-aaa")
+        p = self.plan("cx", adapter="opencode", args=["--cwd=" + str(self.work), "-m", "opencode/m"],
+                      model="other")
+        self.assertEqual(p.kind, "launch")
+        sh = self.wake_argv(p)
+        self.assertEqual(sh.count("-m"), 1)
+        self.assertEqual(sh[sh.index("-m") + 1], "opencode/m")
+        p2 = self.plan("cx", adapter="opencode", args=["--cwd=" + str(self.work), "--model", "opencode/m"], model="other")
+        sh2 = self.wake_argv(p2)
+        self.assertEqual(sh2.count("--model"), 1)
+        self.assertEqual(sh2[sh2.index("--model") + 1], "opencode/m")
+
+    def test_no_session_or_no_pinned_directory_is_nobody(self):
+        p = self.plan("cx", **self.entry())
+        self.assertEqual(p.kind, "nobody")
+        self.assertIn("aimost wake add cx", p.hint)
+        self.oc.note_session("cx", "ses-aaa")
+        self.assertNotIn("cx" + SEP + "adapter", self.streaks())
+        self.assertEqual(self.plan("cx", adapter="opencode", args=[]).kind, "nobody")
+
+    def test_a_missing_binary_is_a_streak_visible_adapter_failure(self):
+        os.environ["AIMOST_WAKE_ALERT_N"] = "2"
+        os.environ["AIMOST_OPENCODE_BIN"] = str(self.tmp / "no-such-opencode")
+        self.oc.note_session("cx", "ses-aaa")
+        for _ in range(2):
+            p = self.plan("cx", **self.entry())
+            self.assertEqual(p.kind, "failed")
+            self.assertIn("no-such-opencode", p.reason)
+        self.assertEqual(self.streaks()["cx" + SEP + "adapter"]["streak"], 2)
+
+    def test_owner_flags_are_not_applied_and_the_drop_is_logged_once(self):
+        os.environ["AIMOST_WAKE_ARGS"] = "--permission-mode bypassPermissions"
+        self.addCleanup(os.environ.pop, "AIMOST_WAKE_ARGS", None)
+        self.oc.note_session("cx", "ses-aaa")
+        for _ in range(2):
+            p = self.plan("cx", **self.entry())
+            self.assertNotIn("bypassPermissions", " ".join(p.argv))
+        self.assertEqual(self.dlog().count("not applied"), 1)
+
+    # ── live and nudge over the service
+
+    def test_live_none_without_a_session_or_a_service(self):
+        self.assertEqual(self.oc.live("cx"), "none")
+        self.oc.note_session("cx", "ses-aaa")
+        self.assertIsNone(self.oc.live("cx"), "no discovery file: the query did not answer")
+
+    def test_live_reads_the_service(self):
+        import base64
+        api = self.service({
+            "/api/session/ses-aaa": (200, {"data": {"id": "ses-aaa", "title": "cx"}}),
+            "/api/session/ses-aaa/permission": (200, {"data": []}),
+            "/api/session/ses-aaa/form": (200, {"data": []}),
+            "/api/session/active": (200, {"data": {}}),
+        })
+        self.oc.note_session("cx", "ses-aaa")
+        self.assertEqual(self.oc.live("cx"), "idle")
+        auth = api.requests[0]["auth"]
+        self.assertEqual(auth, "Basic " + base64.b64encode(f"opencode:{self.PASSWORD}".encode()).decode())
+        api.answers["/api/session/active"] = (200, {"data": {"ses-aaa": {"type": "running"}}})
+        self.assertEqual(self.oc.live("cx"), "busy")
+        api.answers["/api/session/ses-aaa/permission"] = (200, {"data": [{"id": "per-1", "action": "read",
+                                                                         "resources": ["other.env"]}]})
+        self.assertEqual(self.oc.live("cx"), "waiting")
+        api.answers["/api/session/ses-aaa/permission"] = (200, {"data": []})
+        api.answers["/api/session/ses-aaa/form"] = (200, {"data": [{"id": "form-1", "title": "question"}]})
+        self.assertEqual(self.oc.live("cx"), "waiting")
+        api.answers["/api/session/ses-aaa"] = (404, {"_tag": "NotFoundError", "message": "no session"})
+        self.assertEqual(self.oc.live("cx"), "none")
+
+    def test_live_no_answer_when_the_service_fails(self):
+        api = self.service({"/api/session/ses-aaa": (500, {"_tag": "InternalError"})})
+        self.oc.note_session("cx", "ses-aaa")
+        self.assertIsNone(self.oc.live("cx"))
+        api.answers["/api/session/ses-aaa"] = (200, {"data": {"id": "ses-aaa"}})
+        api.answers["/api/session/ses-aaa/permission"] = (200, {"data": []})
+        api.answers["/api/session/ses-aaa/form"] = (200, {"data": []})
+        self.assertIsNone(self.oc.live("cx"), "no active list: did not answer")
+
+    def test_a_service_file_outside_loopback_is_never_used(self):
+        (self.state / "service.json").write_text(json.dumps({"url": "http://10.0.0.5:49374", "password": "x"}))
+        self.oc.note_session("cx", "ses-aaa")
+        self.assertIsNone(self.oc.live("cx"))
+
+    def test_nudge_posts_the_wake_prompt_into_the_session(self):
+        api = self.service({"/api/session/ses-aaa/prompt": (200, {"data": {"id": "msg-1", "type": "user"}})})
+        self.oc.note_session("cx", "ses-aaa")
+        self.assertEqual(self.oc.nudge("cx", "aimost dispatch → cx: 3 new in inbox — /inbox"), "ok")
+        req = api.requests[-1]
+        self.assertEqual((req["method"], req["path"]), ("POST", "/api/session/ses-aaa/prompt"))
+        body = json.loads(req["body"].decode("utf-8"))
+        self.assertEqual(body["delivery"], "queue")
+        from aimost import dispatch as _d
+        self.assertEqual(body["text"], _d.wake_prompt("cx", 3))
+        self.assertIn("aimost inbox unread cx --ack", body["text"])
+        self.assertNotIn("/inbox", body["text"])
+        self.assertNotIn(self.PASSWORD, req["body"].decode("utf-8") + req["auth"])
+
+    def test_nudge_verdicts(self):
+        self.assertEqual(self.oc.nudge("nobody", "x"), ("target", "no session in the adapter map for this role"))
+        api = self.service({"/api/session/ses-aaa/prompt": (404, {"_tag": "NotFoundError", "message": "no such session"})})
+        self.oc.note_session("cx", "ses-aaa")
+        verdict = self.oc.nudge("cx", "hello")
+        self.assertEqual(verdict, ("target", "no such session"))
+        api.answers["/api/session/ses-aaa/prompt"] = (500, {"message": "boom"})
+        self.assertEqual(self.oc.nudge("cx", "hello"), ("fault", "boom"))
+        self.assertEqual(self.oc.nudge("cx", "hello", fallback=True), ("fault", "the OpenCode prompt API is the only way"))
+
+    def test_nudge_fault_without_a_service(self):
+        self.oc.note_session("cx", "ses-aaa")
+        self.assertEqual(self.oc.nudge("cx", "hello"), ("fault", "the OpenCode service did not answer"))
+
+    def test_a_broken_discovery_file_is_no_answer_not_an_exception(self):
+        api = self.service()
+        self.oc.note_session("cx", "ses-aaa")
+        cases = ["{not json", json.dumps({"url": "http://[::1", "password": "x"}),
+                 json.dumps({"url": api.url}), json.dumps({"url": api.url, "password": ""}),
+                 json.dumps({"url": api.url, "password": 5}), json.dumps(["not", "an", "object"])]
+        for text in cases:
+            with self.subTest(discovery=text[:40]):
+                (self.state / "service.json").write_text(text)
+                self.assertIsNone(self.oc.live("cx"))
+                self.assertEqual(self.oc.nudge("cx", "hello"), ("fault", "the OpenCode service did not answer"))
+
+    def test_live_form_failure_and_unexpected_json_are_no_answer(self):
+        api = self.service({
+            "/api/session/ses-aaa": (200, {"data": {"id": "ses-aaa"}}),
+            "/api/session/ses-aaa/permission": (200, {"data": []}),
+            "/api/session/ses-aaa/form": (200, {"data": []}),
+            "/api/session/active": (200, {"data": {}}),
+        })
+        self.oc.note_session("cx", "ses-aaa")
+        self.assertEqual(self.oc.live("cx"), "idle")
+        api.answers["/api/session/ses-aaa/form"] = (500, {"message": "boom"})
+        self.assertIsNone(self.oc.live("cx"), "a failed form query is did-not-answer, not idle")
+        api.answers["/api/session/ses-aaa/form"] = (200, {"data": []})
+        api.answers["/api/session/ses-aaa/permission"] = (200, {"data": "x"})
+        self.assertIsNone(self.oc.live("cx"))
+        api.answers["/api/session/ses-aaa/permission"] = (200, {"data": []})
+        api.answers["/api/session/active"] = (200, {"data": []})
+        self.assertIsNone(self.oc.live("cx"))
+        api.answers["/api/session/active"] = (200, {"data": {}})
+        api.answers["/api/session/ses-aaa"] = (200, {"data": None})
+        self.assertIsNone(self.oc.live("cx"))
+        api.answers["/api/session/ses-aaa"] = (200, {"data": {"id": "ses-aaa"}})
+        api.answers["/api/session/ses-aaa/permission"] = (401, {"_tag": "UnauthorizedError"})
+        self.assertIsNone(self.oc.live("cx"))
+
+    def test_the_api_calls_loopback_directly_even_with_proxies_in_the_environment(self):
+        api = self.service({
+            "/api/session/ses-aaa": (200, {"data": {"id": "ses-aaa"}}),
+            "/api/session/ses-aaa/permission": (200, {"data": []}),
+            "/api/session/ses-aaa/form": (200, {"data": []}),
+            "/api/session/active": (200, {"data": {}}),
+        })
+        self.oc.note_session("cx", "ses-aaa")
+        proxy = {"HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
+                 "ALL_PROXY": "socks5://127.0.0.1:1", "http_proxy": "http://127.0.0.1:1",
+                 "https_proxy": "http://127.0.0.1:1", "NO_PROXY": "", "no_proxy": ""}
+        with mock.patch.dict(os.environ, proxy, clear=False):
+            self.assertEqual(self.oc.live("cx"), "idle", "the loopback service is never reached through a proxy")
+        self.assertTrue(api.requests, "the request reached the service itself")
+
+    def test_a_broken_map_is_empty_and_empty_notes_are_ignored(self):
+        self.oc.map_file().parent.mkdir(parents=True, exist_ok=True)
+        self.oc.map_file().write_text("{broken")
+        self.assertIsNone(self.oc.find("cx"))
+        self.oc.note_session("", "ses-x")
+        self.oc.note_session("cx", "")
+        self.assertIsNone(self.oc.find("cx"))
+
+
 if __name__ == "__main__":
     unittest.main()
