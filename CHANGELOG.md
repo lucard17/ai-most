@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.28 — 2026-12-21
+
+- An adapter may declare `DROP_ENV`: names or prefixes of variables the dispatcher never passes to a launch of that adapter's roles, matched in either case, in both `AIMOST_LAUNCH_ENV` rules (`all`, `listed`) and even when `AIMOST_LAUNCH_ENV_KEEP` names them (#295). The bundled `claude` adapter names the proxy variables `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, and its courier and model messenger drop them too: a proxy in the dispatcher's unit stays with the adapters that need it (`codex`) and no longer reaches `claude` roles, while the roles of other adapters keep it. See `openspec/changes/claude-launch-env-drop`.
+- Bridge only; no edge change.
+
 ## 0.2.27 — 2026-12-21
 
 - Harness audit fixes for `codex` and `mcode` (#292): `codex_setup.check` reports a missing or non-executable hook shim and a missing or dead `code-root`; `mcode_setup.refresh_code_root` keeps the mcode shim's `code-root` current from `setup --fix` and the units hook (the wrapper also opens that gate on `mcode/code-root`); `mcode.live` answers `None` when tmux does not answer and `none` when there is no tmux server or session, with `nudge` answering `fault` or `target` accordingly; `mcode_acp.running` probes the lock read-only; `mcode.hint` names `--relaunch on` and `mcode.nudge(..., fallback=True)` answers `fault`; `PROVIDER_ENV` is declared for codex (`OPENAI_`, `LLM_API_KEY`) and mcode (`MINIMAX_`); detached wakes of `WAKE_DETACHED` adapters arm the settle marker; `firstrun._guard_facts` reads bundled adapters only and the Claude-plugin and `crossSessionInbound` checks apply only when a role resolves to the claude adapter. See `openspec/changes/harness-audit-fixes`.
