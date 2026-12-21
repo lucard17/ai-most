@@ -65,7 +65,10 @@ def harness_of(inp: dict) -> str:
     return "codex" if "turn_id" in inp else "claude"
 
 
-CODEX_FAMILY = ("codex", "mcode")   # harnesses whose hooks carry ``turn_id`` and answer in Codex's shapes
+CODEX_FAMILY = ("codex", "mcode", "opencode")   # harnesses whose hooks carry ``turn_id`` and answer in Codex's shapes
+# Set by the opencode plugin when the prompt of a turn is a wake: OpenCode's engine sends its wake prompts (a skill
+# prompt with ``metadata: {"source": "wake"}``) without the bridge's wake prefix, and the label must read them as wakes.
+WAKE_KEY = "aimost_wake"
 
 
 def is_codex(inp: dict) -> bool:
@@ -255,13 +258,15 @@ def turn_label(role: str, turn_id: str) -> Optional[str]:
     return src if src in ("owner",) + tuple(LABEL_RANK) else None
 
 
-def label_prompt(role: str, turn_id: str, prompt: object) -> Optional[str]:
+def label_prompt(role: str, turn_id: str, prompt: object, wake_hint: bool = False) -> Optional[str]:
     """A Codex ``UserPromptSubmit``: ``wake`` for the dispatcher's wake prompt of this role, ``owner`` for any other — the
     owner typing, at a turn's start or into a running one (Codex submits it under the same ``turn_id``), which takes the
-    rest of the turn and clears the peer and chat marks. A wake prompt never lowers the label its turn already has."""
+    rest of the turn and clears the peer and chat marks. A wake prompt never lowers the label its turn already has.
+    ``wake_hint`` — the harness said the prompt is a wake (the opencode plugin, whose engine wake prompts carry no
+    prefix)."""
     if not turn_id:
         return None
-    wake = isinstance(prompt, str) and prompt.startswith(f"{turn_origin.WAKE_PREFIX} {role}:")
+    wake = wake_hint or (isinstance(prompt, str) and prompt.startswith(f"{turn_origin.WAKE_PREFIX} {role}:"))
     if wake:
         cur = turn_label(role, turn_id)
         if cur is not None:
@@ -344,7 +349,8 @@ def inbox_hook(inp: dict) -> Result:
         import importlib
         importlib.import_module(f"{__package__}.adapters.{harness_of(inp)}").note_session(name, sid)
         tid = str(inp.get("turn_id") or "")
-        label = label_prompt(name, tid, inp.get("prompt")) if ev == "UserPromptSubmit" else turn_label(name, tid)
+        label = label_prompt(name, tid, inp.get("prompt"), wake_hint=inp.get(WAKE_KEY) is True) \
+            if ev == "UserPromptSubmit" else turn_label(name, tid)
     if ev == "PostToolUse":
         ti = inp.get("tool_input") or {}
         desc = ti.get("description") or "" if isinstance(ti, dict) else ""
@@ -1626,13 +1632,17 @@ def units_hook(inp: dict) -> Result:
     """SessionStart: after a plugin update the background services still run the old version until ``aimost setup`` —
     move them to this one (``install.refresh_after_update``), and point the Codex hooks' shim at this code (its hook
     commands unchanged). Fails open and silent; one line when it moved the services."""
-    from . import __version__, codex_setup, install, mcode_setup
+    from . import __version__, codex_setup, install, mcode_setup, opencode_setup
     try:
         codex_setup.refresh_code_root(codex_setup.code_root())   # the Codex hooks' shim runs this code from now on
     except Exception:
         pass
     try:
         mcode_setup.refresh_code_root(mcode_setup.code_root())   # the mcode hooks' shim runs this code from now on
+    except Exception:
+        pass
+    try:
+        opencode_setup.refresh_code_root(opencode_setup.code_root())   # the opencode plugin runs this code from now on
     except Exception:
         pass
     try:

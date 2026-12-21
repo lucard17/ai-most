@@ -32,6 +32,14 @@
                               only the bridge's mcode hooks and skill files that match the shipped ones go; a
                               file that differs from them or has no shipped file is left and named, and the run
                               exits non-zero
+  aimost setup --opencode      the bridge's plugin for OpenCode V2: the plugin file and its hook shim under the bridge's
+                              config directory, the plugin directory added to ``"plugins"`` of OpenCode's config
+                              (~/.config/opencode/opencode.json(c)), and the bridge's skills (inbox, remind,
+                              session-mode) copied into OpenCode's skills directory; a backup before every write;
+                              run `opencode2 reload` for the service to apply it
+  aimost setup --opencode --remove
+                              only the bridge's plugin entry, plugin file, shim and skill files that match the shipped
+                              ones go; a file that differs from them is left and named, and the run exits non-zero
 
 ``aimost setup`` also resolves each connection's ``EDGE_ACCOUNT=<login>`` (the account that relays button presses and
 writes command posts) to its id once and remembers it next to the owner's; the bridge accepts a press or a command only
@@ -327,6 +335,12 @@ def main(argv: List[str]) -> int:
             print(__doc__)
             return 2
         return mcode_setup.remove() if "--remove" in argv else mcode_setup.install()
+    if "--opencode" in argv:
+        from . import opencode_setup
+        if any(a not in ("--opencode", "--remove") for a in argv):
+            print(__doc__)
+            return 2
+        return opencode_setup.remove() if "--remove" in argv else opencode_setup.install()
     if any(a not in ("--check", "--fix", "--no-services") for a in argv):
         print(__doc__)
         return 2

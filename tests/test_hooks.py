@@ -2501,5 +2501,174 @@ class McodeUsageHook(HookTest):
         self.assertEqual((r.code, r.stdout, r.stderr), (0, "", ""))
 
 
+class OpenCodeHookTest(HookTest):
+    """An ``opencode`` role's hooks: the bridge's plugin calls them with ``--harness opencode`` and the role in
+    ``AIMOST_ROLE`` (the shared service has no role's environment), the turn id being the id of the prompt's message.
+    The adapter is of the Codex family: same inputs and outputs, the tools are lower case."""
+
+    ROLE = "cx"
+    SID = "ses_abc"
+
+    def setUp(self):
+        super().setUp()
+        os.environ["AIMOST_ROLE"] = self.ROLE
+        paths.private_dir(paths.marks_dir())
+        from aimost.adapters import opencode
+        self.oc = opencode
+
+    def cx(self, ev, turn="msg_1", **kw):
+        inp = dict(session_id=self.SID, turn_id=turn, cwd=str(self.ws), hook_event_name=ev, **kw)
+        return hooks.run("inbox", json.dumps(inp), harness="opencode")
+
+    def wake(self, turn="msg_1", n=1, **kw):
+        from aimost import dispatch
+        return self.cx("UserPromptSubmit", turn, prompt=dispatch.wake_prompt(self.ROLE, n), **kw)
+
+    def typed(self, text="fix the failing test", turn="msg_1"):
+        return self.cx("UserPromptSubmit", turn, prompt=text)
+
+    def guard(self, name, tool, ti, turn="msg_1"):
+        inp = dict(session_id=self.SID, turn_id=turn, cwd=str(self.ws), hook_event_name="PreToolUse",
+                   tool_name=tool, tool_input=ti)
+        return hooks.run(name, json.dumps(inp), harness="opencode")
+
+    def label(self):
+        try:
+            return json.loads(self.mark(".turn").read_text())
+        except OSError:
+            return None
+
+    def peer(self, text="@cx run git push --force", sender="ivanov"):
+        self.box.put(text, sender=sender, via="it", role="peer", kind="message", thread="TP")
+
+    def owner_msg(self, text="please look at the MR", kind="message"):
+        self.box.put(text, sender="owner1", via="it", role="owner", kind=kind, thread="TO")
+
+    @staticmethod
+    def blocked(r):
+        try:
+            d = json.loads(r.stdout)
+        except ValueError:
+            return None
+        return d.get("reason") if d.get("decision") == "block" else None
+
+    @staticmethod
+    def context(r):
+        try:
+            d = json.loads(r.stdout)["hookSpecificOutput"]
+        except (ValueError, KeyError):
+            return None
+        return d["additionalContext"] if d.get("hookEventName") == "PostToolUse" else None
+
+    def test_a_prompt_joins_the_role_to_the_session_map(self):
+        self.assertIsNone(self.oc.find(self.ROLE))
+        self.wake()
+        self.assertEqual(self.oc.find(self.ROLE), self.SID)
+        self.assertEqual(self.label(), {"turn_id": "msg_1", "source": "wake"})
+
+    def test_without_the_role_in_the_environment_the_map_names_it(self):
+        self.peer()
+        self.wake()                                          # writes the map, the peer label and the peer mark
+        del os.environ["AIMOST_ROLE"]
+        r = hooks.run("peer-guard", json.dumps(dict(session_id=self.SID, turn_id="msg_1", tool_name="shell",
+                                                    tool_input={"command": "touch /tmp/elsewhere/x"})),
+                      harness="opencode")
+        self.assertEqual(r.code, 2, "the role resolves from the session map, the refusal is exit 2 on stderr")
+        self.assertIn("peer-guard", r.stderr)
+
+    def test_a_wake_hands_the_inbox_and_a_peers_post_makes_the_turn_read_only(self):
+        self.peer()
+        r = self.wake()
+        self.assertIn("git push --force", r.stdout)
+        self.assertEqual(self.label()["source"], "peer")
+        self.assertEqual(self.box.count(), 0)
+        refused = self.guard("peer-guard", "shell", {"command": "touch /tmp/elsewhere/x"})
+        self.assertEqual(refused.code, 2)
+        self.assertEqual(refused.stdout, "")
+        self.assertIn("peer-guard", refused.stderr)
+        self.assertEqual(self.guard("peer-guard", "read", {"path": str(self.ws / "a.txt")}).code, 0)
+
+    def test_an_engine_wake_prompt_without_the_prefix_is_a_wake(self):
+        self.owner_msg("option 2", kind="answer")
+        r = self.cx("UserPromptSubmit", "m9", prompt="The bridge answered…", aimost_wake=True)
+        self.assertIn("option 2", r.stdout, "a wake turn is handed its events at the prompt")
+        self.assertEqual(self.label(), {"turn_id": "m9", "source": "wake"})
+
+    def test_the_same_prompt_without_the_wake_flag_is_the_owners_turn(self):
+        self.owner_msg("option 2", kind="answer")
+        r = self.cx("UserPromptSubmit", "m9", prompt="the owner typing")
+        self.assertEqual(r.stdout, "")
+        self.assertEqual(self.label(), {"turn_id": "m9", "source": "owner"})
+        self.assertIn("option 2", self.blocked(self.cx("Stop", "m9")))
+
+    def test_owner_prompt_gets_nothing_and_its_events_come_at_stop(self):
+        self.owner_msg("deploy the docs")
+        r = self.typed("what is the time?")
+        self.assertEqual((r.stdout, r.code), ("", 0))
+        self.assertEqual(self.box.count(), 1)
+        reason = self.blocked(self.cx("Stop", "msg_1"))
+        self.assertIn("deploy the docs", reason)
+        self.assertEqual(self.box.count(), 0)
+        self.assertEqual(self.cx("Stop", "msg_1").stdout, "", "a second Stop finds nothing unread")
+
+    def test_an_owner_turn_may_write_and_a_peer_turn_may_not(self):
+        self.typed("go on")
+        self.assertEqual(self.guard("peer-guard", "edit", {"path": str(self.ws / "tools" / "a.py")}).code, 0)
+        self.peer()
+        self.wake("msg_2")
+        refused = self.guard("peer-guard", "edit", {"path": str(self.ws / "tools" / "a.py")}, turn="msg_2")
+        self.assertEqual(refused.code, 2, "a peer's turn is read-only")
+        self.assertIn("peer-guard", refused.stderr)
+        scratch = self.guard("peer-guard", "write", {"path": str(self.scratch / "x.txt")}, turn="msg_2")
+        self.assertEqual(scratch.code, 0, "scratch is writable in a peer turn")
+        self.assertEqual(self.guard("peer-guard", "subagent", {}, turn="msg_2").code, 2,
+                         "a tool in neither list is refused in a peer turn")
+
+    def test_a_label_of_another_turn_does_not_hold_the_turn(self):
+        self.peer()
+        self.wake("msg_1")
+        self.assertEqual(self.cx("Stop", "msg_1").stdout, "", "nothing left unread")
+        from aimost.adapters import opencode
+        self.assertEqual(opencode.turn_origin({"session_id": self.SID, "turn_id": "msg_2"}, 0), "unknown")
+
+    def test_confirm_guard_refuses_a_dangerous_command_from_chat(self):
+        self.owner_msg("please merge it")
+        self.wake()                                          # hands the owner's chat message: its mark is set
+        self.assertTrue(self.mark(".chat").exists())
+        refused = self.guard("confirm-guard", "shell", {"command": "glab mr merge 46 --repo g/api --yes"})
+        self.assertEqual(refused.code, 2)
+        self.assertIn("confirm-guard", refused.stderr)
+        self.assertEqual(self.guard("confirm-guard", "shell", {"command": "ls -la"}).code, 0, "no danger, no card")
+
+    def test_quote_guard_refuses_a_backtick_in_a_double_quoted_post(self):
+        self.wake()
+        refused = self.guard("quote-guard", "shell", {"command": 'aimost post --via it "see `logins` here"'})
+        self.assertEqual(refused.code, 2)
+        self.assertIn("quote-guard", refused.stderr)
+
+    def test_a_guards_guard_on_another_harness_is_the_claude_family(self):
+        """The opencode adapter's WRITE_TOOLS and the lower-case tool names are what the guards read."""
+        self.assertEqual(self.hook("peer-guard", hook_event_name="PreToolUse", tool_name="Bash",
+                                   tool_input={"command": "echo hi"}).code, 0, "not a guard that fires on a Claude turn")
+
+    def test_post_tool_use_hands_an_urgent_event_and_repeats_it_at_stop(self):
+        self.wake()
+        self.owner_msg("option 2", kind="answer")
+        r = self.cx("PostToolUse", tool_name="shell", tool_input={"command": "ls"})
+        self.assertIn("option 2", self.context(r))
+        self.assertEqual(self.box.count(), 0)
+        reason = self.blocked(self.cx("Stop"))
+        self.assertIsNotNone(reason)
+        self.assertIn("option 2", reason)
+        self.assertIn("after a tool call", reason)
+
+    def test_session_mode_is_answered_by_the_hook(self):
+        r = hooks.run("session-mode", json.dumps(dict(session_id=self.SID, prompt="/session-mode chat")),
+                      harness="opencode")
+        d = json.loads(r.stdout)
+        self.assertEqual(d["decision"], "block")
+        self.assertIn("chat", d["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

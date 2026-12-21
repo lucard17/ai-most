@@ -22,8 +22,8 @@ skill may run scripts, as on Claude Code) are in neither list, so a peer turn is
 them in ``<config>/peer-tools``. The role comes from
 ``AIMOST_ROLE`` or, for a hook run inside the shared service where no such variable arrives, from the session id of the
 hook input looked up in the map. ``turn_origin`` reads the same turn label ``<marks>/<role>.turn`` as Codex's hooks
-write. ``refuse`` answers the reason on stderr with exit code 2, for the plugin that turns a refusal into a denied
-permission."""
+write. ``refuse`` answers the reason on stderr with exit code 2, for the plugin that turns a refusal into a thrown
+error of its ``execute.before`` hook."""
 
 from __future__ import annotations
 
@@ -297,7 +297,9 @@ def nudge(name: str, text: str, *, fallback: bool = False):
     if m:   # OpenCode has no `/inbox` command: the wake text is the full one (read the inbox, answer in the threads)
         from .. import dispatch
         message = dispatch.wake_prompt(name, int(m.group(1)))
-    r = _api("POST", _sid_path(sid, "/prompt"), {"text": message, "delivery": "queue"}, timeout=PROMPT_TIMEOUT_S)
+    # metadata carries the role to the bridge's plugin (it runs in the shared service, where no role's environment is)
+    r = _api("POST", _sid_path(sid, "/prompt"),
+             {"text": message, "delivery": "queue", "metadata": {"role": name}}, timeout=PROMPT_TIMEOUT_S)
     if r is None:
         return "fault", "the OpenCode service did not answer"
     status, payload = r
@@ -342,7 +344,8 @@ def _run_args(args: List[str]) -> List[str]:
 def hint(name: str) -> str:
     return (f"`aimost wake add {name} --adapter opencode --args --cwd --args <dir> --relaunch on`, and a session of "
             f"the role in the map this adapter resumes by (`<state>/adapters/opencode-sessions.json`): the agent "
-            f"engine writes it when it creates the session — the bridge's hooks do not join an opencode session yet")
+            f"engine writes it when it creates the session, and with `aimost setup --opencode` the bridge's plugin "
+            f"joins a session whose title or metadata role is the role's name")
 
 
 _dropped_logged = False

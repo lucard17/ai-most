@@ -1,3 +1,5 @@
 include bin/aimost-hook
 recursive-include mcode-skills *
+recursive-include opencode-skills *
+recursive-include opencode-plugin *
 recursive-include skills *

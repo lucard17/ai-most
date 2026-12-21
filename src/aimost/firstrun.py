@@ -109,10 +109,10 @@ def _toml_reader_line(out) -> int:
 def check(out=print) -> int:
     """The first-run chain, one line per gap; every ✗ names its fixing command. Then the guards' harness facts, what
     the retired admin relay left behind, and the bridge's Codex and mcode hooks where those are on this machine."""
-    from . import codex_setup, mcode_setup
+    from . import codex_setup, mcode_setup, opencode_setup
     bad = _chain(out) | _guard_facts(out)
     _leftover_lines(out)
-    return bad | codex_setup.check(out) | mcode_setup.check(out)
+    return bad | codex_setup.check(out) | mcode_setup.check(out) | opencode_setup.check(out)
 
 
 # What the guards read from an adapter, and what each missing one leaves open: (name, is a gap that leaves the harness
@@ -295,10 +295,11 @@ def _migration_refusal() -> Optional[str]:
 def fix(out=print) -> int:
     """The idempotent half: units to the cache code line, missing wake.list lines. Prints the manual residue."""
     plugin = plugin_install_path()
-    if plugin is not None:   # the Codex and mcode hooks run the plugin's code through their shims: point them there
-        from . import codex_setup, mcode_setup
+    if plugin is not None:   # the Codex, mcode and opencode hooks run the plugin's code through their shims: point them there
+        from . import codex_setup, mcode_setup, opencode_setup
         codex_setup.refresh_code_root(plugin, out)
         mcode_setup.refresh_code_root(plugin, out)
+        opencode_setup.refresh_code_root(plugin, out)
     if install.service_manager() == "systemd" and plugin is not None:
         vals = install.values()
         vals["PYTHONPATH"] = str(plugin / "src")

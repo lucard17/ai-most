@@ -13,7 +13,7 @@ from setuptools import setup
 from setuptools.command.build_py import build_py
 
 ROOT = Path(__file__).resolve().parent
-ASSETS = ("bin/aimost-hook", "mcode-skills", "skills")
+ASSETS = ("bin/aimost-hook", "mcode-skills", "opencode-skills", "opencode-plugin", "skills")
 
 
 class BuildPy(build_py):
