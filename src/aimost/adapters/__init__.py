@@ -43,7 +43,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from .. import inbox
 
-BUNDLED = ("claude", "codex", "mcode")
+BUNDLED = ("claude", "codex", "mcode", "opencode")
 KIND = "adapter"
 
 
