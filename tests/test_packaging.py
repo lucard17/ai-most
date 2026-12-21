@@ -42,7 +42,7 @@ class Wheel(unittest.TestCase):
         for f in ("pyproject.toml", "setup.py", "MANIFEST.in", "README.md", "LICENSE"):
             shutil.copy(ROOT / f, dest / f)
         shutil.copytree(ROOT / "src", dest / "src", ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"))
-        for d in ("bin", "mcode-skills", "skills"):
+        for d in ("bin", "mcode-skills", "opencode-skills", "opencode-plugin", "skills"):
             shutil.copytree(ROOT / d, dest / d)
         return dest
 
@@ -77,7 +77,8 @@ class Wheel(unittest.TestCase):
         self.assertIn(hook, names)
         self.assertTrue(z.getinfo(hook).external_attr >> 16 & 0o111, "the hook entry must stay executable")
         for rel in ("aimost/mcode-skills/inbox/SKILL.md", "aimost/mcode-skills/session-mode/SKILL.md",
-                    "aimost/skills/remind/SKILL.md"):
+                    "aimost/opencode-skills/inbox/SKILL.md", "aimost/opencode-skills/session-mode/SKILL.md",
+                    "aimost/opencode-plugin/index.js", "aimost/skills/remind/SKILL.md"):
             self.assertIn(rel, names)
 
     def test_wheel_has_data_and_script(self):
@@ -106,7 +107,8 @@ class Wheel(unittest.TestCase):
         with tarfile.open(sdist) as tf:
             names = tf.getnames()
             for wanted in ("bin/aimost-hook", "mcode-skills/inbox/SKILL.md", "mcode-skills/session-mode/SKILL.md",
-                           "skills/remind/SKILL.md"):
+                           "opencode-skills/inbox/SKILL.md", "opencode-skills/session-mode/SKILL.md",
+                           "opencode-plugin/index.js", "skills/remind/SKILL.md"):
                 self.assertTrue(any(n.endswith("/" + wanted) for n in names), f"{wanted} missing from the sdist")
             unpacked = self.tmp / "from-sdist"
             tf.extractall(str(unpacked))
@@ -134,8 +136,10 @@ class Wheel(unittest.TestCase):
             "PYTHONPATH": str(site), "HOME": str(home),
             "AIMOST_CONFIG_DIR": str(self.tmp / "config"), "AIMOST_STATE_DIR": str(self.tmp / "state"),
             "CODEX_HOME": str(self.tmp / "codex-home"), "AIMOST_MCODE_HOME": str(self.tmp / "minimax"),
+            "AIMOST_OPENCODE_HOME": str(self.tmp / "opencode-home"),
             "AIMOST_WAKE_LIST": str(self.tmp / "wake.list"), "AIMOST_LOGIN_SHELL": str(shell),
             "AIMOST_CODEX_BIN": str(self.tmp / "no-codex"), "AIMOST_MCODE_BIN": str(self.tmp / "no-mcode"),
+            "AIMOST_OPENCODE_BIN": str(self.tmp / "no-opencode"),
         })
 
         def run(*args):
@@ -144,11 +148,13 @@ class Wheel(unittest.TestCase):
             return r.stdout
 
         installed = site / "aimost"
-        probe = run("-c", "from aimost import codex_setup, mcode_setup; "
+        probe = run("-c", "from aimost import codex_setup, mcode_setup, opencode_setup; "
                          "print(codex_setup.code_root()); print(codex_setup._has_entry(codex_setup.code_root())); "
                          "print(mcode_setup.code_root() == codex_setup.code_root()); "
-                         "print((mcode_setup.code_root() / mcode_setup.SKILL_FILES['inbox']).is_file())")
-        self.assertEqual(probe.split(), [str(installed), "True", "True", "True"])
+                         "print((mcode_setup.code_root() / mcode_setup.SKILL_FILES['inbox']).is_file()); "
+                         "print(opencode_setup.code_root() == codex_setup.code_root()); "
+                         "print(opencode_setup.render_plugin(opencode_setup.code_root()) is not None)")
+        self.assertEqual(probe.split(), [str(installed), "True", "True", "True", "True", "True"])
 
         run("-m", "aimost", "setup", "--codex")
         codex_hooks = self.tmp / "codex-home" / "hooks.json"
@@ -186,13 +192,37 @@ class Wheel(unittest.TestCase):
         self.assertEqual(json.loads(sessions.read_text()), {"ops": "S1"},
                          "the hook reached the installed package and noted the session")
 
+        run("-m", "aimost", "setup", "--opencode")
+        oc_conf = self.tmp / "opencode-home" / "opencode.json"
+        self.assertTrue(oc_conf.is_file())
+        self.assertIn(str(self.tmp / "config" / "opencode" / "plugin"), json.loads(oc_conf.read_text())["plugins"])
+        oc_plugin = self.tmp / "config" / "opencode" / "plugin" / "index.js"
+        self.assertTrue(oc_plugin.is_file())
+        self.assertIn(str(self.tmp / "config" / "opencode" / "aimost-hook"), oc_plugin.read_text())
+        self.assertNotIn("__AIMOST_", oc_plugin.read_text(), "every placeholder is filled from the installed package")
+        for name, rel in (("inbox", "opencode-skills/inbox/SKILL.md"), ("remind", "skills/remind/SKILL.md"),
+                          ("session-mode", "opencode-skills/session-mode/SKILL.md")):
+            self.assertEqual((self.tmp / "opencode-home" / "skills" / name / "SKILL.md").read_text(),
+                             (ROOT / rel).read_text())
+        oc_shim = self.tmp / "config" / "opencode" / "aimost-hook"
+        self.assertTrue(os.access(oc_shim, os.X_OK))
+        r = subprocess.run([str(oc_shim), "inbox", "--harness", "opencode"], cwd=foreign, env=hook_env, text=True,
+                           input=json.dumps({"session_id": "S2", "turn_id": "M1", "hook_event_name": "UserPromptSubmit",
+                                             "prompt": "hi", "aimost_wake": True}),
+                           capture_output=True)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""), "the installed shim runs the hook")
+        sessions = self.tmp / "state" / "adapters" / "opencode-sessions.json"
+        self.assertEqual(json.loads(sessions.read_text()), {"ops": "S2"},
+                         "the opencode hook reached the installed package and noted the session")
+
 
 class CheckoutRoot(unittest.TestCase):
     def test_checkout_code_root_is_the_repository_root(self):
-        from aimost import codex_setup, mcode_setup
+        from aimost import codex_setup, mcode_setup, opencode_setup
         self.assertEqual(codex_setup.code_root(), ROOT)
         self.assertTrue(codex_setup._has_entry(ROOT))
         self.assertEqual(mcode_setup.code_root(), ROOT)
+        self.assertEqual(opencode_setup.code_root(), ROOT)
 
 
 if __name__ == "__main__":

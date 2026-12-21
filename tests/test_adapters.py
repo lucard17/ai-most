@@ -1898,6 +1898,7 @@ class OpenCode(AdapterTest):
         self.assertEqual((req["method"], req["path"]), ("POST", "/api/session/ses-aaa/prompt"))
         body = json.loads(req["body"].decode("utf-8"))
         self.assertEqual(body["delivery"], "queue")
+        self.assertEqual(body["metadata"], {"role": "cx"}, "the role reaches the bridge's plugin inside the service")
         from aimost import dispatch as _d
         self.assertEqual(body["text"], _d.wake_prompt("cx", 3))
         self.assertIn("aimost inbox unread cx --ack", body["text"])

@@ -28,7 +28,8 @@ ENV_KEYS = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "AIMOST_
             "AIMOST_LOGIN_SHELL", "AIMOST_CWD_CACHE", "AIMOST_TITLE_INDEX_DIR",
             "AIMOST_SESSION_MAP_DIR", "AIMOST_SESSION_MAP_SLACK_S", "AIMOST_ACTIVITY_SYNC", "APPDATA",
             "AIMOST_MCODE_BIN", "AIMOST_MCODE_TMUX_SESSION", "AIMOST_MCODE_ACP_PERMISSION",
-            "AIMOST_MCODE_ACP_PERM_TIMEOUT_S", "AIMOST_MCODE_ACP_POLL_S", "AIMOST_CLAUDE_CONFIG_DIRS")
+            "AIMOST_MCODE_ACP_PERM_TIMEOUT_S", "AIMOST_MCODE_ACP_POLL_S", "AIMOST_CLAUDE_CONFIG_DIRS",
+            "AIMOST_OPENCODE_BIN", "AIMOST_OPENCODE_STATE_DIR", "AIMOST_OPENCODE_HOME")
 
 
 class IsolatedTest(unittest.TestCase):
@@ -45,6 +46,7 @@ class IsolatedTest(unittest.TestCase):
         os.environ["AIMOST_STATE_DIR"] = str(self.tmp / "state")
         os.environ["AIMOST_CONFIG_DIR"] = str(self.tmp / "config")
         os.environ["AIMOST_CODEX_BIN"] = str(self.tmp / "no-codex")   # the machine's own Codex is not this test's
+        os.environ["AIMOST_OPENCODE_BIN"] = str(self.tmp / "no-opencode")   # nor the machine's own OpenCode
         os.environ["AIMOST_CWD_CACHE"] = str(self.tmp / "cwd-cache.json")   # not the machine's own, in the runtime dir
         # the activity step and reaction run inline: a detached `aimost activity` process outlives the test and writes
         # into its temporary directory while it is removed; the tests of the detached path unset it and wait for it
