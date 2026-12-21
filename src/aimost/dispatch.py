@@ -385,12 +385,26 @@ def _provider_env(known: Optional[Dict[str, object]] = None) -> Tuple[str, ...]:
     return tuple(out)
 
 
+def _adapter_drop_env(name: str, known: Optional[Dict[str, object]] = None) -> Tuple[str, ...]:
+    """The variables the adapter of role ``name`` asks never to receive — its ``DROP_ENV`` (names or prefixes, matched
+    in either case): a proxy the dispatcher's unit carries for another harness, say. Empty when the adapter declares
+    none or does not load."""
+    try:
+        ent = wake_entries().get(name) or {}
+        a = str(ent.get("adapter") or _default_adapter())
+        m = (known or {}).get(a) or adapters.load(a)
+        return tuple(x.upper() for x in (getattr(m, "DROP_ENV", ()) or ()) if isinstance(x, str) and x)
+    except Exception:
+        return ()
+
+
 def launch_env(name: str, known: Optional[Dict[str, object]] = None) -> Dict[str, str]:
     """What every launch of an adapter gets, closed or detached, on every path (a scope, a transient unit, the plain
     child), by the owner's rule ``AIMOST_LAUNCH_ENV``: ``all`` (default) — the dispatcher's whole environment; ``listed`` —
     the bridge's own variables, the owner's session environment and ``AIMOST_LAUNCH_ENV_KEEP``. ``AIMOST_LAUNCH_ENV_DROP``
     removes names in ``all``. In both, the provider and credential variables of the adapters in use are never passed (the
-    provider of a session is the role's settings), and ``AIMOST_ROLE`` names the role, by which the resumed session's hook
+    provider of a session is the role's settings), and neither are the variables the role's own adapter names in its
+    ``DROP_ENV`` (even when a keep list names them); ``AIMOST_ROLE`` names the role, by which the resumed session's hook
     names its role. ``known``: adapter modules the caller has loaded, by name."""
     provider = _provider_env(known)
     if (os.environ.get("AIMOST_LAUNCH_ENV") or "all").strip() == "listed":
@@ -401,6 +415,9 @@ def launch_env(name: str, known: Optional[Dict[str, object]] = None) -> Dict[str
         dn, dp = _names(os.environ.get("AIMOST_LAUNCH_ENV_DROP", ""))
         keep = {k: v for k, v in os.environ.items() if not _hit(k, dn, dp)}
     keep = {k: v for k, v in keep.items() if not (provider and k.startswith(provider))}
+    drop = _adapter_drop_env(name, known)
+    if drop:
+        keep = {k: v for k, v in keep.items() if not k.upper().startswith(drop)}
     keep["AIMOST_ROLE"] = name
     keep.update(_session_env(name, known))
     return keep

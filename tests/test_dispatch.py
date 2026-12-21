@@ -107,6 +107,8 @@ if "-p" not in a:
     sys.exit(0)
 seen = {k: v for k, v in os.environ.items() if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_OAUTH", "AIMOST_ROLE"))}
 open(d + "/env", "a").write(json.dumps(seen) + "\n")
+proxies = {k: v for k, v in os.environ.items() if k.upper() in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")}
+open(d + "/penv", "a").write(json.dumps(proxies) + "\n")
 st = a[a.index("--settings") + 1] if "--settings" in a else ""
 if not os.path.basename(st).startswith("courier-settings"):
     sys.exit(int(f("model_rc", "0")))
@@ -312,6 +314,15 @@ class Courier(DispatchTest):
         self.assertNotIn("real-", env + calls)
         self.assertIn("--permission-mode bypassPermissions", calls)
         self.assertTrue(self.file("delivered"), "the wake itself was delivered")
+
+    def test_the_courier_and_the_model_messenger_drop_the_dispatchers_proxy(self):
+        proxy = {"HTTPS_PROXY": "http://127.0.0.1:1108", "NO_PROXY": "localhost"}
+        self.once(**proxy)
+        self.wake_n(1, AIMOST_WAKE_COURIER="model", **proxy)
+        penv = self.file("penv").splitlines()
+        self.assertEqual(len(penv), 2, "the courier's launch and the model messenger's launch")
+        self.assertEqual(penv, ["{}", "{}"], "no claude -p launch carries the dispatcher's proxy")
+        self.assertTrue(self.file("delivered"), "the courier wake was delivered")
 
     def test_the_courier_runs_in_the_private_wake_directory_in_one_call(self):
         self.once()
@@ -2204,11 +2215,57 @@ class LaunchEnv(DispatchTest):
                               AIMOST_LAUNCH_ENV="listed", AIMOST_LAUNCH_ENV_KEEP="NODE_EXTRA_CA_CERTS, ANTHROPIC_BASE_URL")
         self.assertEqual(env["NODE_EXTRA_CA_CERTS"], "/ca.pem")
         self.assertEqual(env["SSH_AUTH_SOCK"], "/run/agent.sock")
-        proxy = "HTTPS_PROXY" if os.name == "nt" else "https_proxy"   # Windows keeps one case of a variable's name
-        self.assertEqual(env[proxy], "http://p:1", "a proxy variable in either case")
         self.assertEqual(env["AIMOST_ROLE"], "steward")
         self.assertNotIn("UNIT_ONLY_VAR", env)
+        self.assertNotIn("https_proxy", env, "a proxy the claude adapter names in its DROP_ENV is never passed to it")
         self.assertNotIn("ANTHROPIC_BASE_URL", env, "a provider variable is never passed, even when kept")
+
+    def test_the_claude_adapter_drops_the_dispatchers_proxy(self):
+        proxy = {"HTTP_PROXY": "http://127.0.0.1:1108", "HTTPS_PROXY": "http://127.0.0.1:1108",
+                 "ALL_PROXY": "socks5://127.0.0.1:1080", "NO_PROXY": "localhost", "SSH_AUTH_SOCK": "/run/agent.sock"}
+        if os.name != "nt":
+            proxy["https_proxy"] = "http://127.0.0.1:1108"   # Windows keeps one case of a variable's name
+        env = self.closed_env(proxy)
+        for k in ("HTTP_PROXY", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "NO_PROXY"):
+            self.assertNotIn(k, env, "Claude Code reaches its providers directly: the dispatcher's proxy is codex's")
+        self.assertEqual(env["SSH_AUTH_SOCK"], "/run/agent.sock")
+
+    def test_the_drop_is_the_adapters_own_and_holds_under_a_keep_list(self):
+        from aimost.adapters import mcode as mcode_adapter3
+        self.assertEqual(claude_adapter.DROP_ENV, ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"))
+        self.assertFalse(getattr(codex_adapter, "DROP_ENV", ()))
+        self.assertFalse(getattr(mcode_adapter3, "DROP_ENV", ()))
+        self.registry('name = "steward"\nrelaunch = "on"', 'name = "coder"\nadapter = "codex"\nrelaunch = "on"')
+        base = {"HTTPS_PROXY": "http://127.0.0.1:1108", "ALL_PROXY": "socks5://127.0.0.1:1080", "UNIT_ONLY_VAR": "x"}
+        cases = (("all", {}, ["HTTPS_PROXY", "ALL_PROXY"], True),
+                 ("listed", {}, ["HTTPS_PROXY"], False),
+                 ("listed", {"AIMOST_LAUNCH_ENV_KEEP": "HTTPS_PROXY, ALL_PROXY, UNIT_ONLY_VAR"},
+                  ["HTTPS_PROXY", "ALL_PROXY"], True))
+        for mode, extra, kept, unit in cases:
+            with self.subTest(mode=mode, keep=bool(extra)):
+                with mock.patch.dict(os.environ, dict(base, AIMOST_LAUNCH_ENV=mode, **extra), clear=False):
+                    claude_env, codex_env = dispatch.launch_env("steward"), dispatch.launch_env("coder")
+                for k in ("HTTPS_PROXY", "ALL_PROXY"):
+                    self.assertNotIn(k, claude_env, f"{mode}: the claude adapter's DROP_ENV")
+                for k in kept:
+                    self.assertEqual(codex_env.get(k), base[k], f"{mode}: another adapter keeps it")
+                self.assertEqual((claude_env.get("UNIT_ONLY_VAR"), codex_env.get("UNIT_ONLY_VAR")),
+                                 (("x", "x") if unit else (None, None)), f"{mode}: the listed rule as it was")
+
+    def test_a_shadowing_claude_adapter_without_drop_env_keeps_the_proxy(self):
+        self.shadow_claude('NAME = "claude"')
+        self.registry('name = "steward"\nrelaunch = "on"')
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:1108"}, clear=False):
+            env = dispatch.launch_env("steward")
+        self.assertEqual(env.get("HTTPS_PROXY"), "http://127.0.0.1:1108",
+                         "DROP_ENV is the adapter's own declaration, not a rule of the dispatcher about `claude`")
+
+    def test_an_adapter_that_fails_to_load_drops_nothing(self):
+        self.shadow_claude("raise RuntimeError('broken adapter')")
+        self.registry('name = "steward"\nrelaunch = "on"')
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:1108"}, clear=False):
+            env = dispatch.launch_env("steward")
+        self.assertEqual(env.get("HTTPS_PROXY"), "http://127.0.0.1:1108")
 
     def test_closed_and_detached_launches_share_one_environment(self):
         self.registry('name = "steward"\nrelaunch = "on"')
@@ -2261,6 +2318,7 @@ class LaunchEnv(DispatchTest):
         src = Path(dispatch.__file__).read_text()
         self.assertNotIn("ANTHROPIC", src)
         self.assertEqual(wakecourier.PROVIDER_ENV, claude_adapter.PROVIDER_ENV, "one constant, not two lists")
+        self.assertEqual(wakecourier.DROP_ENV, claude_adapter.DROP_ENV, "one constant, not two lists")
 
     def test_codex_and_mcode_provider_env_are_stripped_in_both_modes(self):
         from aimost.adapters import codex as codex_adapter2, mcode as mcode_adapter

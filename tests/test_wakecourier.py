@@ -560,6 +560,12 @@ class Start(IsolatedTest):
                                       "AIMOST_STATE_DIR": "/s"})
         self.assertEqual(env, {"PATH": "/bin", "HOME": "/h", "AIMOST_STATE_DIR": "/s"})
 
+    def test_the_launch_environment_drops_the_proxy_the_claude_adapter_names(self):
+        env = wakecourier.launch_env({"PATH": "/bin", "HTTPS_PROXY": "http://p:1108", "http_proxy": "http://p:1108",
+                                      "ALL_PROXY": "socks5://p:1080", "NO_PROXY": "localhost",
+                                      "SSH_AUTH_SOCK": "/run/agent.sock"})
+        self.assertEqual(env, {"PATH": "/bin", "SSH_AUTH_SOCK": "/run/agent.sock"})
+
     def test_the_settings_blank_every_credential_and_switch_the_owners_settings_may_carry(self):
         wakecourier.start()
         env = json.loads(wakecourier.settings_path().read_text())["env"]

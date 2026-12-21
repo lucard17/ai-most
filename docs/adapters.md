@@ -15,6 +15,7 @@ It may define:
 | `NAME` | no | The adapter's name, informational. The file name (or bundled name) is what is looked up. |
 | `MODEL_FLAG` | no | How the harness names its model flag (`--model`, `-m`), informational for the dispatcher. |
 | `PROVIDER_ENV` | no | A tuple of the names and name prefixes of the harness's provider and credential variables (the bundled `claude` names `ANTHROPIC_`, `CLAUDE_CODE_USE_`, `AWS_BEARER_` and `CLAUDE_CODE_OAUTH_TOKEN`). The dispatcher never passes a variable named here to a launch (see "The environment of a launch"), and when its environment carries one of an adapter in use it logs the names once at start, never the values. The dispatcher knows no harness's variable names itself. |
+| `DROP_ENV` | no | A tuple of names and name prefixes of variables the dispatcher never passes to a launch of this adapter's roles, matched in either case, in both rules and against a keep list (see "The environment of a launch"). The bundled `claude` names the proxy variables `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`: a proxy in the dispatcher's unit is kept there for another harness (`codex` where direct access is refused), while Claude Code reaches its providers without one. The dispatcher knows no harness's variable name itself. |
 | `HANDS_OFF` | no | `True` when the adapter's launch command only hands the session to a harness daemon and exits (`claude --bg`). Its launch then runs in a systemd scope of its own without a memory cap, because the scope holds the client and not the session; every other launch runs under `AIMOST_WAKE_MEM`. |
 | `DAEMON_UNIT` | no | With `HANDS_OFF`: the user unit that hosts the harness daemon under one memory cap (the bundled `claude` names `aimost-claude-daemon.service`). The dispatcher starts it before a resume when it is installed and not active; a unit that does not start is one line in `dispatch.log`, and the resume goes on. |
 | `WAKE_DETACHED` | no | `True` when the *adapter*'s launch runs detached although it has `live` (a turn that can outlast a synchronous launch: the bundled `mcode`, whose wake is the ACP worker, and `codex`, whose wake is a whole `codex exec resume` turn). The dispatcher starts the launch detached and judges it by the inbox cursor, as for an adapter without `live` (`fire_and_forget`), while `live` still tells an open session; the retry floor `AIMOST_RESUME_RETRY_S` (900 s) holds for an unread batch. |
@@ -130,8 +131,8 @@ flowchart LR
 
 | `AIMOST_LAUNCH_ENV` | What the launch gets |
 | ------------------- | -------------------- |
-| `all` (the default) | The dispatcher's whole environment, except the provider and credential variables of the adapters in use and the names or prefixes in `AIMOST_LAUNCH_ENV_DROP`. |
-| `listed` | Only the bridge's own variables (`PATH`, `PYTHONPATH`, `AIMOST_*`), the session list below, and the names or prefixes in `AIMOST_LAUNCH_ENV_KEEP`. |
+| `all` (the default) | The dispatcher's whole environment, except the provider and credential variables of the adapters in use, the names or prefixes in `AIMOST_LAUNCH_ENV_DROP`, and the variables the role's adapter names in `DROP_ENV`. |
+| `listed` | Only the bridge's own variables (`PATH`, `PYTHONPATH`, `AIMOST_*`), the session list below, and the names or prefixes in `AIMOST_LAUNCH_ENV_KEEP`, except the variables the role's adapter names in `DROP_ENV`. |
 
 The session list of `listed`: `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, `XDG_*`, `SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, and `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` in either case.
 In both rules `AIMOST_ROLE` names the role.
@@ -140,6 +141,9 @@ A list is separated by commas or spaces, and a name ending in `*` is a prefix: `
 The provider rule holds in both: a provider or credential variable of an adapter in use (its `PROVIDER_ENV`) is never passed, even when `AIMOST_LAUNCH_ENV_KEEP` names it.
 The provider a role's session runs on is the role's settings (`--settings`, `AIMOST_WAKE_SETTINGS`, `AIMOST_WAKE_ARGS`), never a process variable.
 When the dispatcher's own environment carries such a variable, it logs the names (never the values) once at start.
+An adapter may also name variables its launches never receive (`DROP_ENV`, names or prefixes, matched in either case).
+That rule holds in both modes, beats a keep list, and applies to the roles of that adapter alone: the roles of other adapters still get those variables.
+The bundled `claude` adapter names the proxy variables `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, because Claude Code reaches its providers directly while the proxy in the dispatcher's unit is there for another harness; the courier and the model messenger of `claude` drop them too.
 A `cmd` entry of the registry is the owner's own command and keeps the dispatcher's whole environment with the `AIMOST_WAKE_*` variables.
 
 Variables a machine may need to keep under `listed`:
@@ -148,6 +152,7 @@ Variables a machine may need to keep under `listed`:
 - `XAUTHORITY` under X11 (in the session list), without which a graphical tool cannot open a window.
 - A company's certificates: `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, which `AIMOST_LAUNCH_ENV_KEEP="NODE_EXTRA_CA_CERTS, SSL_CERT_FILE"` keeps.
 - A proxy: `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` are in the session list; a proxy with another name goes into the keep list.
+  A `claude` role gets none of the three from the session list (its adapter's `DROP_ENV`), and a `codex` role keeps them; a proxy with another name that the owner keeps reaches a `claude` role too.
 
 Variables an owner may drop under `all`: a display (`DISPLAY`, `WAYLAND_DISPLAY`) for sessions that never open a window, and a toolkit's variables (`GTK_*`, `QT_*`).
 
