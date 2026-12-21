@@ -51,14 +51,21 @@ def code_root_file() -> Path:
 
 
 def code_root() -> Path:
-    """The root of the code this process runs (``<root>/src/aimost``), whose ``bin/aimost-hook`` the shim runs."""
+    """The root of the code this process runs, whose ``bin/aimost-hook`` the shim runs (a checkout's root, or the
+    installed package directory of a wheel)."""
     return codex_setup.code_root()
 
 
 def _write_root(root: Path) -> None:
     f = code_root_file()
+    want = str(root) + "\n"
+    try:
+        if f.read_text(encoding="utf-8") == want:
+            return
+    except (OSError, UnicodeDecodeError):
+        pass
     tmp = f.with_name(f"code-root.{os.getpid()}.tmp")
-    tmp.write_text(str(root) + "\n", encoding="utf-8")
+    tmp.write_text(want, encoding="utf-8")
     paths.replace(tmp, f)
 
 
@@ -67,7 +74,8 @@ def write_shim(root: Path) -> None:
     s = shim_path()
     if not s.exists() or s.read_text(encoding="utf-8") != SHIM:
         s.write_text(SHIM, encoding="utf-8")
-    s.chmod(0o755)
+    if s.stat().st_mode & 0o777 != 0o755:
+        s.chmod(0o755)
     _write_root(root)
 
 
@@ -79,7 +87,7 @@ def refresh_code_root(root: Path, out: Out = lambda s: None) -> bool:
         return False
     try:
         cur = Path(f.read_text(encoding="utf-8").strip())
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return False
     if cur == root:
         return False
@@ -175,14 +183,23 @@ def block() -> Dict[str, List[dict]]:
     }
 
 
-def _is_bridge(group: object) -> bool:
-    hs = group.get("hooks") if isinstance(group, dict) else None
-    return isinstance(hs, list) and any(isinstance(h, dict) and "--harness mcode" in str(h.get("command", ""))
-                                        and "aimost-hook" in str(h.get("command", "")) for h in hs)
+def _is_bridge(h: object) -> bool:
+    return isinstance(h, dict) and "--harness mcode" in str(h.get("command", "")) \
+        and "aimost-hook" in str(h.get("command", ""))
+
+
+def _handlers(g: object) -> list:
+    hs = g.get("hooks") if isinstance(g, dict) else None
+    return hs if isinstance(hs, list) else []
+
+
+def _bridge_group(g: object) -> bool:
+    hs = _handlers(g)
+    return bool(hs) and all(_is_bridge(h) for h in hs)
 
 
 def _owner_groups(doc: dict) -> bool:
-    return any(not _is_bridge(g) for gs in (doc.get("hooks") or {}).values() for g in gs)
+    return any(not _bridge_group(g) for gs in (doc.get("hooks") or {}).values() for g in gs)
 
 
 def switch_refusal(doc: dict) -> Optional[str]:
@@ -196,12 +213,21 @@ def switch_refusal(doc: dict) -> Optional[str]:
 
 
 def merged(doc: dict) -> dict:
+    """``doc`` with the bridge's groups current: per event the bridge's own groups are rewritten in their positions,
+    missing ones appended after the owner's, surplus ones dropped; every other key, group and handler is kept as it is."""
     new = dict(doc)
     new["enabled"] = True
     hooks = dict(doc.get("hooks") or {})
     for ev, want in block().items():
-        groups = [g for g in (hooks.get(ev) or []) if not _is_bridge(g)]
-        hooks[ev] = groups + want
+        groups = list(hooks.get(ev) or [])
+        pos = [i for i, g in enumerate(groups) if _bridge_group(g)]
+        if [groups[i] for i in pos] == want:
+            continue
+        for k, i in enumerate(pos[:len(want)]):
+            groups[i] = want[k]
+        drop = set(pos[len(want):])
+        groups = [g for j, g in enumerate(groups) if j not in drop] + want[len(pos):]
+        hooks[ev] = groups
     new["hooks"] = hooks
     return new
 
@@ -211,7 +237,8 @@ def read() -> dict:
     if not f.exists():
         return {}
     try:
-        d = json.loads(f.read_text(encoding="utf-8"))
+        text = f.read_text(encoding="utf-8")
+        d = json.loads(text) if text.strip() else {}
     except ValueError as e:
         raise ValueError(f"{f} is not valid JSON ({e}); fix it by hand — the bridge never rewrites it") from e
     if not isinstance(d, dict):
@@ -224,13 +251,24 @@ def read() -> dict:
     return d
 
 
+def _backup() -> Optional[Path]:
+    f = hooks_file()
+    if not f.exists():
+        return None
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    b = f.with_name(f"{f.name}.aimost-{stamp}.bak")
+    n = 1
+    while b.exists():
+        n += 1
+        b = f.with_name(f"{f.name}.aimost-{stamp}-{n}.bak")
+    shutil.copy2(f, b)
+    return b
+
+
 def _write(doc: dict) -> Optional[Path]:
     f = hooks_file()
     f.parent.mkdir(parents=True, exist_ok=True)
-    bak = None
-    if f.exists():
-        bak = f.with_name(f"{f.name}.aimost-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.bak")
-        shutil.copy2(f, bak)
+    bak = _backup()
     tmp = f.with_name(f"{f.name}.aimost-{os.getpid()}.tmp")
     tmp.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.chmod(tmp, 0o600)
@@ -276,7 +314,7 @@ def _installed_root() -> Path:
     ``bin/aimost-hook``, else this code."""
     try:
         root = Path(code_root_file().read_text(encoding="utf-8").strip())
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return code_root()
     return root if codex_setup._has_entry(root) else code_root()
 
@@ -287,7 +325,18 @@ def remove(out: Out = print) -> int:
     except ValueError as e:
         out(f"✗ {e}")
         return 1
-    hooks = {ev: [g for g in gs if not _is_bridge(g)] for ev, gs in (doc.get("hooks") or {}).items()}
+    hooks = {}
+    for ev, gs in (doc.get("hooks") or {}).items():
+        kept = []
+        for g in gs:
+            hs = _handlers(g)
+            if any(_is_bridge(h) for h in hs):
+                rest = [h for h in hs if not _is_bridge(h)]
+                if not rest:
+                    continue
+                g = dict(g, hooks=rest)
+            kept.append(g)
+        hooks[ev] = kept
     new = dict(doc)
     if doc.get("hooks") is not None:
         new["hooks"] = {ev: gs for ev, gs in hooks.items() if gs}
@@ -335,7 +384,7 @@ def state(doc: dict):
     """(``current`` | ``partly`` | ``stale`` | ``missing``, the events that differ) of the bridge's block in ``doc``."""
     hooks = doc.get("hooks") if isinstance(doc.get("hooks"), dict) else {}
     want = block()
-    ours = {ev: [g for g in (hooks.get(ev) or []) if _is_bridge(g)] for ev in want}
+    ours = {ev: [g for g in (hooks.get(ev) or []) if _bridge_group(g)] for ev in want}
     if not any(ours.values()):
         return "missing", list(want)
     bad = [ev for ev in want if ours[ev] != want[ev]]
@@ -346,15 +395,60 @@ def state(doc: dict):
     return ("partly" if any(not ours[ev] for ev in want) else "stale"), bad
 
 
-def _roles() -> Dict[str, List[str]]:
+def _mcode_entries() -> Dict[str, dict]:
+    """role → normalized wake-registry entry for each entry that runs on mcode, with the installation's adapter and
+    relaunch defaults resolved as the dispatcher reads them."""
+    from . import dispatch, wake_registry
     from .adapters import mcode
-    return mcode.registry_roles()
+    defaults = {"adapter": dispatch._default_adapter(False), "relaunch": dispatch._default_relaunch(False)}
+    r = wake_registry.load(paths.wake_list(), defaults)
+    return {role: dict(e) for role, e in r.entries.items() if e.get("adapter") == mcode.NAME}
+
+
+def _wake_add_command(role: str, entry: dict) -> str:
+    """The ``aimost wake add`` command that keeps the entry (adapter, model, args, cmd) and sets ``relaunch = "on"``."""
+    parts = ["aimost", "wake", "add", shlex.quote(role), "--adapter", shlex.quote(str(entry.get("adapter") or "mcode"))]
+    if entry.get("model"):
+        parts += ["--model", shlex.quote(str(entry["model"]))]
+    for a in entry.get("args") or []:
+        parts += ["--args", shlex.quote(str(a))]
+    for c in entry.get("cmd") or []:
+        parts += ["--cmd", shlex.quote(str(c))]
+    if not entry.get("cmd"):
+        parts += ["--relaunch", "on"]
+    return " ".join(parts)
+
+
+def _shim_problem() -> Optional[str]:
+    """Why the mcode shim cannot run a hook right now — missing, not executable, or its ``code-root`` names no absolute
+    code root with an executable ``bin/aimost-hook`` — or None when it can."""
+    s = shim_path()
+    if not s.exists():
+        return f"the shim {s} is missing"
+    if not os.access(s, os.X_OK):
+        return f"the shim {s} is not executable"
+    try:
+        text = code_root_file().read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    if not text or not Path(text).is_absolute() or not codex_setup._has_entry(Path(text)):
+        return f"the shim {s} runs no code ({text or 'no code-root'})"
+    return None
+
+
+def _login_line(root: Path) -> str:
+    sh = codex_setup.login_shell()
+    name = os.path.basename(sh.rstrip("/\\")) or sh
+    return (f"`aimost` does not resolve in a login shell (`{name} -lc 'command -v aimost'` prints nothing), and the "
+            "bridge's mcode skills call it through that shell, so `aimost post` fails — link it into a directory of the "
+            f"login PATH: {codex_setup._link_hint(root)}")
 
 
 def check(out: Out = print) -> int:
     """The mcode lines of ``aimost setup --check`` — only where mcode is on this machine. Non-zero for a block that is
-    missing, stale or partly there, or a shim whose code is gone; a role entry without ``--no-ptc`` or two entries on one
-    directory is a warning."""
+    missing, stale or partly there, a shim that is missing, not executable or names no code, skills that are stale or
+    ``aimost`` out of a login shell's reach; a role entry without ``--no-ptc``, ``--relaunch on`` or ``--cwd``, or two
+    entries on one directory, is a warning."""
     if not mcode_present():
         return 0
     from .adapters import mcode
@@ -364,7 +458,8 @@ def check(out: Out = print) -> int:
     except ValueError as e:
         out(f"  ✗ mcode: {e}")
         return 1
-    roles = _roles()
+    entries = _mcode_entries()
+    roles = {role: [str(a) for a in (e.get("args") or [])] for role, e in entries.items()}
     st, evs = state(doc)
     if st == "missing" and not roles and (os.environ.get("AIMOST_DEFAULT_ADAPTER") or "").strip() != "mcode":
         out("  ✓ mcode: installed, but no role of the wake list runs on it — its hooks are not needed yet "
@@ -385,13 +480,16 @@ def check(out: Out = print) -> int:
         what = "partly there (missing or changed: " if st == "partly" else "stale (changed: "
         out(f"  ✗ mcode: the bridge's hooks in {f} are {what}{', '.join(evs)}) — aimost setup --mcode")
         bad = 1
+    if st != "missing":
+        problem = _shim_problem()
+        if problem:
+            out(f"  ✗ mcode: {problem} — aimost setup --mcode")
+            bad = 1
     try:
-        root = Path((shim_path().parent / "code-root").read_text(encoding="utf-8").strip())
-    except OSError:
+        text = code_root_file().read_text(encoding="utf-8").strip()
+        root = Path(text) if text and Path(text).is_absolute() else None
+    except (OSError, UnicodeDecodeError):
         root = None
-    if st != "missing" and (root is None or not codex_setup._has_entry(root)):
-        out(f"  ✗ mcode: the shim {shim_path()} runs no code ({root or 'no code-root'}) — aimost setup --mcode")
-        bad = 1
     if root is not None and codex_setup._has_entry(root):
         sk = skills_state(root)
         if any(v != "current" for v in sk.values()):
@@ -400,12 +498,19 @@ def check(out: Out = print) -> int:
             bad = 1
         else:
             out(f"  ✓ mcode: the bridge's skills in {skills_dir()} are current")
+    if not codex_setup.login_shell_finds_aimost():
+        out(f"  ✗ mcode: {_login_line(code_root())}")
+        bad = 1
     seen: Dict[str, str] = {}
     for role, args in roles.items():
+        e = entries.get(role) or {}
         d = mcode.pinned_dir(args)
         if "--no-ptc" not in args:
             out(f"  ! mcode: the entry of {role} lacks --no-ptc: with programmatic tool calling on, a turn's commands "
                 "reach the guards as one `run_code` call that the peer guard refuses whole")
+        if not e.get("cmd") and str(e.get("relaunch") or "warn") != "on":
+            out(f"  ! mcode: the entry of {role} lacks --relaunch on, so a closed role is not resumed — "
+                f"`{_wake_add_command(role, e)}`")
         if not d:
             out(f"  ! mcode: the entry of {role} has no --cwd, so its hooks cannot find the role and the role is never woken")
             continue

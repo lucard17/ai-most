@@ -21,6 +21,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -68,8 +69,19 @@ def code_root_file() -> Path:
 
 
 def code_root() -> Path:
-    """The root of the code this process runs (``<root>/src/aimost``), whose ``bin/aimost-hook`` the shim runs."""
-    return Path(__file__).resolve().parents[2]
+    """The root of the code this process runs, whose ``bin/aimost-hook`` the shim runs: the repository root of a
+    checkout (``<root>/src/aimost``), else the installed package directory of a wheel (which carries ``bin/aimost-hook``
+    and the skills beside the modules)."""
+    here = Path(__file__).resolve()
+    checkout = here.parents[2]
+    if _has_entry(checkout):
+        return checkout
+    installed = here.parent
+    if _has_entry(installed):
+        return installed
+    if here.parent == checkout / "src" / "aimost" and (checkout / "src" / "aimost").is_dir():
+        return checkout
+    return installed
 
 
 def codex_present() -> bool:
@@ -216,14 +228,21 @@ def _config_toml() -> Tuple[str, Optional[dict]]:
 INLINE_RE = re.compile(r"^\s*\[\[?\s*\"?hooks\"?\s*(?:\.\s*\"?([A-Za-z_]+)\"?)?\s*[\].]", re.M)
 
 
+def _inline_text(text: str) -> bool:
+    """A ``[hooks]`` or ``[[hooks.<Event>]]`` table in the text; the ``[hooks.state…]`` table is not hooks."""
+    return any(m.group(1) != "state" for m in INLINE_RE.finditer(text))
+
+
 def inline_hooks() -> bool:
-    """The user's ``config.toml`` declares hooks inline (``[[hooks.<Event>]]``): Codex warns on a layer with both forms.
-    The trust state Codex itself writes there (``[hooks.state…]``) is not hooks."""
+    """The user's ``config.toml`` declares hooks inline (``[hooks]`` or ``[[hooks.<Event>]]``): Codex warns on a layer
+    with both forms. The trust state Codex itself writes there (``[hooks.state…]``) is not hooks."""
     text, data = _config_toml()
     if data is not None:
         hooks = data.get("hooks")
-        return isinstance(hooks, dict) and any(k != "state" for k in hooks)
-    return any(m.group(1) != "state" for m in INLINE_RE.finditer(text) if m.group(1))
+        if isinstance(hooks, dict):
+            return any(k != "state" for k in hooks) or _inline_text(text)
+        return False
+    return _inline_text(text)
 
 
 def _toml_value(v: object) -> str:
@@ -331,11 +350,14 @@ def _write_root(root: Path) -> None:
 
 
 def _version(root: Path) -> Optional[str]:
-    try:
-        m = re.search(r'^__version__\s*=\s*"([^"]+)"', (root / "src" / "aimost" / "__init__.py").read_text(), re.M)
-    except OSError:
-        return None
-    return m.group(1) if m else None
+    for p in (root / "src" / "aimost" / "__init__.py", root / "__init__.py"):
+        try:
+            m = re.search(r'^__version__\s*=\s*"([^"]+)"', p.read_text(), re.M)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if m:
+            return m.group(1)
+    return None
 
 
 def refresh_code_root(root: Path, out: Out = lambda s: None) -> bool:
@@ -346,7 +368,7 @@ def refresh_code_root(root: Path, out: Out = lambda s: None) -> bool:
         return False
     try:
         cur = Path(f.read_text(encoding="utf-8").strip())
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return False
     if cur == root:
         return False
@@ -410,18 +432,65 @@ def _login_line(root: Path) -> str:
             f"{_link_hint(root)}")
 
 
+def _launcher_path(root: Path) -> Optional[str]:
+    """A working ``aimost`` launcher for the code at ``root``: the checkout/plugin ``bin/aimost``, or the console script
+    of the installed environment (an installed package directory carries ``codex_setup.py`` itself)."""
+    p = root / "bin" / "aimost"
+    if os.path.exists(str(p)):
+        return str(p)
+    if not os.path.exists(str(root / "codex_setup.py")):
+        return None
+    found = shutil.which("aimost")
+    if found:
+        return found
+    candidates = []
+    if sys.executable:
+        exe = Path(sys.executable)
+        candidates += [exe.parent / "aimost", exe.parent / "aimost.exe"]
+    try:
+        import site
+        base = site.getuserbase()
+        if base:
+            candidates += [Path(base) / "bin" / "aimost", Path(base) / "bin" / "aimost.exe"]
+    except Exception:
+        pass
+    for c in candidates:
+        if os.path.exists(str(c)):
+            return str(c)
+    return None
+
+
+def _sh_path(p: object) -> str:
+    """The shell path of Git Bash: forward slashes and a lower-case drive letter as ``/c/…``."""
+    s = p.as_posix() if hasattr(p, "as_posix") else str(p)
+    s = s.replace("\\", "/")
+    if len(s) > 1 and s[1] == ":":
+        s = "/" + s[0].lower() + s[2:]
+    return s
+
+
 def _link_hint(root: Path) -> str:
-    """How to put ``aimost`` on the login PATH. On Windows the login shell is Git Bash: its ``ln -s`` copies the file
-    (the copy then misses its plugin next to it), and its own profile puts ``~/bin``, not ``~/.local/bin``, on the PATH
-    — so a two-line wrapper goes there."""
+    """How to put ``aimost`` on the login PATH: link or wrap a working launcher (the checkout's ``bin/aimost`` or the
+    console script of an installed package). On Windows the login shell is Git Bash: its ``ln -s`` copies the file (the
+    copy then misses its plugin next to it), and its own profile puts ``~/bin``, not ``~/.local/bin``, on the PATH — so a
+    two-line wrapper goes there."""
+    launcher = _launcher_path(root)
+    installed = os.path.exists(str(root / "codex_setup.py"))
+    if launcher is None and installed:
+        py = sys.executable or "python3"
+        if os.name == "nt":
+            p = _sh_path(py).replace("'", "'\\''")
+            return (f"`mkdir -p ~/bin && printf '#!/bin/sh\\nexec \"%s\" -m aimost \"$@\"\\n' '{p}' > ~/bin/aimost`, "
+                    "then open a new Git Bash")
+        return (f"`mkdir -p ~/.local/bin && printf '#!/bin/sh\\nexec \"%s\" -m aimost \"$@\"\\n' {shlex.quote(py)} > "
+                "~/.local/bin/aimost && chmod +x ~/.local/bin/aimost`")
+    if launcher is None:
+        launcher = str(root / "bin" / "aimost")
     if os.name == "nt":
-        p = root.as_posix()
-        if len(p) > 1 and p[1] == ":":
-            p = "/" + p[0].lower() + p[2:]
-        p = p.replace("'", "'\\''")
-        return (f"`mkdir -p ~/bin && printf '#!/bin/sh\\nexec \"%s\" \"$@\"\\n' '{p}/bin/aimost' > ~/bin/aimost`, "
+        p = _sh_path(launcher).replace("'", "'\\''")
+        return (f"`mkdir -p ~/bin && printf '#!/bin/sh\\nexec \"%s\" \"$@\"\\n' '{p}' > ~/bin/aimost`, "
                 "then open a new Git Bash")
-    return f"`ln -s {root / 'bin' / 'aimost'} ~/.local/bin/aimost`"
+    return f"`ln -s {shlex.quote(launcher)} ~/.local/bin/aimost`"
 
 
 def install(out: Out = print, root: Optional[Path] = None) -> int:
@@ -528,6 +597,8 @@ def _hooks_feature() -> Optional[bool]:
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return None
+    if r.returncode != 0:
+        return None   # a failing query is no answer: cannot tell, never "features turned off"
     for line in r.stdout.splitlines():
         w = line.split()
         if w and w[0] == "hooks":
@@ -545,7 +616,7 @@ def _shim_problem() -> Optional[str]:
         return f"the shim {s} is not executable"
     try:
         text = code_root_file().read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         text = ""
     if not text or not Path(text).is_absolute() or not _has_entry(Path(text)):
         return f"the shim {s} runs no code ({text or 'no code-root'})"

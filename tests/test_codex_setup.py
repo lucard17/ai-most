@@ -7,6 +7,7 @@ import json
 import os
 import shlex
 from pathlib import Path
+from unittest import mock
 
 from helpers import IsolatedTest
 
@@ -167,6 +168,19 @@ class HooksFile(CodexSetupTest):
         self.assertEqual(self.setup(), 0, self.out)
         self.assertTrue(self.file.exists())
 
+    def test_a_bare_hooks_table_is_refused_even_without_tomllib(self):
+        (self.home / "config.toml").write_text('model = "x"\n\n[hooks]\n')
+        with mock.patch.object(codex_setup, "tomllib", return_value=None):
+            self.assertTrue(codex_setup.inline_hooks())
+            self.assertEqual(self.setup(), 1)
+            self.assertIn("[[hooks.PreToolUse]]", self.said())
+            self.assertFalse(self.file.exists())
+            (self.home / "config.toml").write_text('[hooks.state."/x/hooks.json:stop:0:0"]\ntrusted_hash = "abc"\n')
+            self.assertFalse(codex_setup.inline_hooks())
+        if codex_setup.tomllib() is not None:
+            (self.home / "config.toml").write_text('model = "x"\n\n[hooks]\n')
+            self.assertTrue(codex_setup.inline_hooks(), "the parsed path detects an empty [hooks] table too")
+
     def test_backup_before_every_write(self):
         self.write({"hooks": {"Stop": [OWNER_STOP]}})
         self.setup()
@@ -271,6 +285,66 @@ class HooksFile(CodexSetupTest):
         with mock.patch.object(codex_setup.os, "name", "nt"):
             hint = codex_setup._link_hint(PureWindowsPath(r"C:\Users\O'Neil\ai-most"))
         self.assertIn("'/c/Users/O'\\''Neil/ai-most/bin/aimost'", hint)
+
+    def test_the_link_hint_points_to_the_installed_console_script(self):
+        root = self.tmp / "site" / "aimost"
+        root.mkdir(parents=True)
+        (root / "codex_setup.py").write_text("")
+        (root / "__init__.py").write_text("")
+        script = self.tmp / "venv" / "bin" / "aimost"
+        script.parent.mkdir(parents=True)
+        script.write_text("#!/bin/sh\n")
+        with mock.patch.object(codex_setup.os, "name", "posix"), \
+                mock.patch.object(codex_setup.shutil, "which", return_value=str(script)):
+            hint = codex_setup._link_hint(root)
+        self.assertIn(f"ln -s {script} ~/.local/bin/aimost", hint)
+        self.assertNotIn(str(root / "bin" / "aimost"), hint)
+
+    def test_the_link_hint_wraps_python_when_an_installed_package_has_no_console_script(self):
+        root = self.tmp / "site" / "aimost"
+        root.mkdir(parents=True)
+        (root / "codex_setup.py").write_text("")
+        with mock.patch.object(codex_setup.os, "name", "posix"), \
+                mock.patch.object(codex_setup, "_launcher_path", return_value=None), \
+                mock.patch.object(codex_setup.sys, "executable", "/usr/bin/python3"):
+            hint = codex_setup._link_hint(root)
+        self.assertIn("-m aimost", hint)
+        self.assertIn("/usr/bin/python3", hint)
+        self.assertNotIn(str(root / "bin" / "aimost"), hint)
+
+    def test_code_root_names_an_installed_package_without_an_executable_hook(self):
+        root = self.tmp / "site" / "aimost"
+        (root / "bin").mkdir(parents=True)
+        (root / "bin" / "aimost-hook").write_text("#!/bin/sh\n")
+        (root / "codex_setup.py").write_text("")
+        with mock.patch.object(codex_setup, "__file__", str(root / "codex_setup.py")):
+            self.assertEqual(codex_setup.code_root(), root)
+            self.assertFalse(codex_setup._has_entry(codex_setup.code_root()))
+
+    def test_version_reads_an_installed_package_root(self):
+        root = self.tmp / "site" / "aimost"
+        root.mkdir(parents=True)
+        (root / "__init__.py").write_text('__version__ = "1.2.3"\n')
+        self.assertEqual(codex_setup._version(root), "1.2.3")
+
+    def test_refresh_does_not_roll_back_between_installed_package_roots(self):
+        def installed(parent, version):
+            root = parent / "aimost"
+            (root / "bin").mkdir(parents=True)
+            hook = root / "bin" / "aimost-hook"
+            hook.write_text("#!/bin/sh\n")
+            hook.chmod(0o755)
+            (root / "__init__.py").write_text(f'__version__ = "{version}"\n')
+            return root
+        old = installed(self.tmp / "site-old", "2.0.0")
+        codex_setup.write_shim(old)
+        self.assertEqual(codex_setup.code_root_file().read_text().strip(), str(old))
+        older = installed(self.tmp / "site-older", "1.0.0")
+        self.assertFalse(codex_setup.refresh_code_root(older), "an older installed root is not taken")
+        self.assertEqual(codex_setup.code_root_file().read_text().strip(), str(old))
+        newer = installed(self.tmp / "site-newer", "3.0.0")
+        self.assertTrue(codex_setup.refresh_code_root(newer))
+        self.assertEqual(codex_setup.code_root_file().read_text().strip(), str(newer))
 
     def test_shim_is_constant_and_silent(self):
         self.setup()

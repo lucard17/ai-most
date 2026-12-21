@@ -1,0 +1,3 @@
+include bin/aimost-hook
+recursive-include mcode-skills *
+recursive-include skills *
