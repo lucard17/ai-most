@@ -17,6 +17,10 @@ MODEL_FLAG = "--model"
 # The harness's provider and credential variables (names and prefixes): the dispatcher does not pass them on to a launch,
 # the courier's launch strips them, and the start-up line names those the dispatcher's own environment carries.
 PROVIDER_ENV = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "AWS_BEARER_", "CLAUDE_CODE_OAUTH_TOKEN")
+# Variables the dispatcher's environment may carry for another harness (a proxy for `codex`) that Claude Code has no
+# need of for its providers: the dispatcher never passes them to a launch of a `claude` role, and neither does the
+# courier or the model messenger.
+DROP_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
 # ``claude --bg`` only hands the session to the harness's daemon and exits: no memory cap on its scope bounds the session.
 HANDS_OFF = True
 # The user unit that hosts that daemon under the owner's memory cap (``bgdaemon``): started before a resume.
@@ -327,7 +331,7 @@ def _model_nudge(name: str, text: str):
     if settings:
         argv += ["--settings", settings]
     argv.append(prompt)
-    env = dict(os.environ)
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(DROP_ENV)}
     env.update(_session_env(name))
     rc = dispatch.wake_run(name, argv, cwd=_wake_dir(), timeout=120, env=env)
     return "ok" if rc == 0 else ("target", f"claude -p exit {rc}")

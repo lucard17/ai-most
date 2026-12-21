@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
 
 from . import paths, turn_origin
-from .adapters.claude import PROVIDER_ENV   # the one list: the dispatcher's start-up line and the launches read it too
+from .adapters.claude import DROP_ENV, PROVIDER_ENV   # the one lists: the dispatcher's start-up line and the launches read them too
 from .inbox import NAME_RE
 
 HOST = "127.0.0.1"
@@ -525,5 +525,8 @@ def launch_argv(claude: str, wake_id: str, to: str, text: str) -> List[str]:
 
 def launch_env(base: Mapping[str, str]) -> Dict[str, str]:
     """The environment of the courier's ``claude -p``: the dispatcher's own, without any credential or provider switch
-    (the settings file carries the only key) and without the role of the dispatcher."""
-    return {k: v for k, v in base.items() if k not in _STRIP_NAMES and not k.startswith(PROVIDER_ENV)}
+    (the settings file carries the only key), without the variables the bundled ``claude`` adapter keeps away from its
+    launches (``DROP_ENV``, e.g. a proxy the dispatcher's unit carries for another harness) and without the role of the
+    dispatcher."""
+    return {k: v for k, v in base.items()
+            if k not in _STRIP_NAMES and not k.startswith(PROVIDER_ENV) and not k.upper().startswith(DROP_ENV)}
