@@ -198,6 +198,8 @@ The guard works both ways.
 Where the terminal is the place — mode `cli`, or `auto` with a bot when the owner typed last — a shell command `aimost post … --ask` addressed to the owner (no `--to`, or a `--to` that names the owner) is refused with a hint to ask in the terminal and end the turn.
 A question to other people (`--to` without the owner), `aimost confirm` and a post without `--ask` pass.
 
+A card `--ask` is for people: a bot in `--to` is refused with exit code 6, and the hint says how a bot or a role is asked — mention its bot in the thread, or `aimost inbox put <role>`.
+
 ## 6. What is specific to a harness today
 
 The guards were written against Claude Code, and Codex runs the same hooks with the differences below.

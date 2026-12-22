@@ -8,7 +8,8 @@ Everything ``aimost post`` (and ``aimost channel``) sends goes through one pipel
      question's context and an edit (``draft.layout``), never with ``--plain``, for a ``.md`` document or a pin;
    - ``private_guard``     — on a connection with ``PRIVATE_GUARD=on``: a private pattern matched, code 5;
    - ``logins``            — a ``@login`` or ``--to`` addressee missing on the server: code 6; a bot as addressee of
-     buttons: code 6; a mentioned person or addressee not in the channel: code 7 (``--invite`` adds them);
+     buttons: code 6 (a question to a bot or a role goes to its thread: mention the bot in a post, or ``aimost inbox
+     put <role>``); a mentioned person or addressee not in the channel: code 7 (``--invite`` adds them);
 2. enabled plugins from ``TEXT_CHECKS`` (exit codes 20–39), e.g. turning tracker keys or MR references into links.
 
 A check is ``fn(draft) -> None``: it MAY rewrite the draft (``draft.map_text``), or raise ``Refused(code, hint)``. A check
@@ -21,6 +22,7 @@ Also here: how a ``.md`` document becomes post text (``md_chunks``) — Mattermo
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from typing import Callable, Dict, List, Optional
@@ -195,21 +197,47 @@ def logins(d: Draft) -> None:
     _members(d, {n: found[n].get("id") for n in names if found[n].get("id")})
 
 
+def _bot_role(d: Draft, login: str) -> Optional[str]:
+    """The role whose bot has this login, from the link state's handles files (the connection's own first) — or None."""
+    state = paths.link_state_dir()
+    name = (d.conn or {}).get("NAME")
+    own = state / f"{name}.handles.json" if name else None
+    try:
+        others = sorted(state.glob("*.handles.json"))
+    except OSError:
+        others = []
+    for p in ([own] if own else []) + [x for x in others if x != own]:
+        try:
+            handles = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(handles, dict):
+            continue
+        for role, bot in handles.items():
+            if str(bot).lower() == login.lower():
+                return str(role)
+    return None
+
+
 def _humans_only(d: Draft, users: List[dict]) -> None:
-    """An addressee of buttons is a person: a bot never presses, the question would hang unanswered."""
+    """An addressee of buttons is a person: a bot never presses, the question would hang unanswered.
+    A question to a bot or a role goes to its thread — a post mentioning the bot, or ``aimost inbox put <role>``."""
     bad = []
     for u in users:
         if not u.get("is_bot"):
             continue
+        login = u.get("username", "")
         own = None
         try:
             own = d.call("GET", "/users/" + d.call("GET", "/bots/" + u["id"])["owner_id"]).get("username")
         except Exception:
             pass
-        bad.append(f"@{u['username']}" + (f" — its person: `--to {own}`" if own else ""))
+        role = _bot_role(d, login)
+        how = f"mention @{login} in the thread" + (f" or `aimost inbox put {role}`" if role else "")
+        bad.append(f"@{login}: {how}" + (f"; its person: `--to {own}`" if own else ""))
     if bad:
         raise Refused(6, "--ask --to: a bot does not press buttons — " + "; ".join(bad) +
-                         ". The addressee of a question is a person (login — `aimost who <name>`).")
+                         ". A card `--ask` is for people (login — `aimost who <name>`).")
 
 
 def _members(d: Draft, ids: Dict[str, str]) -> None:
