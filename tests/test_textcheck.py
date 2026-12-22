@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 
 from helpers import IsolatedTest
@@ -155,6 +156,104 @@ class MdChunks(unittest.TestCase):
     def test_prefers_heading(self):
         parts = tc.md_chunks("# A\n" + "a" * 60 + "\n# B\nb", limit=100)
         self.assertEqual(parts, ["# A\n" + "a" * 60, "# B\nb"])
+
+
+class Logins(IsolatedTest):
+    """The addressee check against a fake server: a person passes, a bot is refused with the thread hint (spec: questions)."""
+
+    def server(self, users, owner=True):
+        def call(method, path, body=None):
+            if path == "/users/usernames":
+                return [u for u in users if u["username"].lower() in {n.lower() for n in body or []}]
+            if path.startswith("/bots/"):
+                if not owner:
+                    raise OSError("no bots api")
+                return {"owner_id": "o1"}
+            if path.startswith("/users/"):
+                return {"username": {"o1": "own"}.get(path.rsplit("/", 1)[-1], "")}
+            if path == "/channels/ch1":
+                return {"type": "O", "name": "ch1"}
+            if path == "/channels/ch1/members/ids":
+                return [{"user_id": u["id"]} for u in users if u["id"] in (body or [])]
+            raise AssertionError(f"unexpected call {method} {path}")
+        return call
+
+    def handles(self, mapping, filename="it.handles.json"):
+        d = paths.link_state_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / filename).write_text(json.dumps(mapping), encoding="utf-8")
+
+    def test_a_bot_addressee_is_refused_with_the_thread_hint(self):
+        self.handles({"mp-harness": "l17-mp-harness"})
+        users = [{"username": "l17-mp-harness", "id": "b1", "is_bot": True}]
+        d = tc.Draft("", to=["l17-mp-harness"], conn={"NAME": "it"}, call=self.server(users), channel_id="ch1", me="b9")
+        with self.assertRaises(tc.Refused) as r:
+            tc.logins(d)
+        self.assertEqual(r.exception.code, 6)
+        hint = r.exception.hint
+        self.assertIn("a bot does not press buttons", hint)
+        self.assertIn("mention @l17-mp-harness in the thread", hint)
+        self.assertIn("`aimost inbox put mp-harness`", hint)
+        self.assertIn("its person: `--to own`", hint)
+        self.assertIn("A card `--ask` is for people", hint)
+
+    def test_a_bot_without_a_known_role_omits_the_inbox(self):
+        users = [{"username": "devops", "id": "b2", "is_bot": True}]
+        d = tc.Draft("", to=["devops"], conn={"NAME": "it"}, call=self.server(users), channel_id="ch1", me="b9")
+        with self.assertRaises(tc.Refused) as r:
+            tc.logins(d)
+        self.assertEqual(r.exception.code, 6)
+        self.assertIn("mention @devops in the thread", r.exception.hint)
+        self.assertNotIn("inbox put", r.exception.hint)
+
+    def test_a_person_addressee_passes(self):
+        users = [{"username": "ann", "id": "u1", "is_bot": False}]
+        d = tc.Draft("", to=["ann"], conn={"NAME": "it"}, call=self.server(users), channel_id="ch1", me="b9")
+        tc.logins(d)
+
+    def test_the_login_case_does_not_matter(self):
+        self.handles({"mp-harness": "l17-mp-harness"})
+        users = [{"username": "L17-MP-Harness", "id": "b1", "is_bot": True}]
+        d = tc.Draft("", to=["l17-mp-harness"], conn={"NAME": "it"}, call=self.server(users), channel_id="ch1", me="b9")
+        with self.assertRaises(tc.Refused) as r:
+            tc.logins(d)
+        self.assertIn("`aimost inbox put mp-harness`", r.exception.hint)
+
+    def test_a_broken_handles_file_does_not_break_the_refusal(self):
+        d = paths.link_state_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "it.handles.json").write_text("not json", encoding="utf-8")
+        users = [{"username": "devops", "id": "b2", "is_bot": True}]
+        draft = tc.Draft("", to=["devops"], conn={"NAME": "it"}, call=self.server(users), channel_id="ch1", me="b9")
+        with self.assertRaises(tc.Refused) as r:
+            tc.logins(draft)
+        self.assertEqual(r.exception.code, 6)
+        self.assertIn("mention @devops in the thread", r.exception.hint)
+        self.assertNotIn("inbox put", r.exception.hint)
+
+    def test_a_bot_of_another_connection_finds_its_role(self):
+        self.handles({"mp-harness": "l17-mp-harness"}, "other.handles.json")
+        users = [{"username": "l17-mp-harness", "id": "b1", "is_bot": True}]
+        d = tc.Draft("", to=["l17-mp-harness"], conn={"NAME": "it"}, call=self.server(users), channel_id="ch1", me="b9")
+        with self.assertRaises(tc.Refused) as r:
+            tc.logins(d)
+        self.assertIn("`aimost inbox put mp-harness`", r.exception.hint)
+
+    def test_a_bot_and_a_person_together_refuse_only_the_bot(self):
+        users = [{"username": "devops", "id": "b2", "is_bot": True}, {"username": "ann", "id": "u1", "is_bot": False}]
+        d = tc.Draft("", to=["devops", "ann"], conn={"NAME": "it"}, call=self.server(users), channel_id="ch1", me="b9")
+        with self.assertRaises(tc.Refused) as r:
+            tc.logins(d)
+        self.assertIn("@devops", r.exception.hint)
+        self.assertNotIn("@ann", r.exception.hint)
+
+    def test_a_bot_without_a_person_has_no_person_hint(self):
+        users = [{"username": "devops", "id": "b2", "is_bot": True}]
+        d = tc.Draft("", to=["devops"], conn={"NAME": "it"}, call=self.server(users, owner=False),
+                     channel_id="ch1", me="b9")
+        with self.assertRaises(tc.Refused) as r:
+            tc.logins(d)
+        self.assertNotIn("its person", r.exception.hint)
 
 
 if __name__ == "__main__":

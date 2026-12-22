@@ -333,8 +333,10 @@ class Asks(World):
 
     def test_bot_addressee_and_non_member(self):
         ch = new_channel()
-        self.assertIn("bot does not press", self.refused(6, "--channel", ch["name"], "--ask", "Q?", "yes", "no",
-                                                          "--to", "devops"))
+        err = self.refused(6, "--channel", ch["name"], "--ask", "Q?", "yes", "no", "--to", "devops")
+        self.assertIn("bot does not press", err)
+        self.assertIn("mention @devops in the thread", err)
+        self.assertIn("A card `--ask` is for people", err)
         self.refused(7, "--channel", ch["name"], "--ask", "Q?", "yes", "no", "--to", "colleague")
         self.ok("--channel", ch["name"], "--ask", "Q?", "yes", "no", "--to", "colleague", "--invite")
 
