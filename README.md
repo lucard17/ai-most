@@ -96,6 +96,9 @@ What the bridge can do for a role depends on what its harness's adapter offers (
 Copy `src/aimost/data/config/health-targets.example.json`, fill in the addresses, point `EDGE_HEALTH_TARGETS` at it in the edge's environment, and set `AIMOST_PLUGINS=health` there and where you run `aimost commands register`.
 See `openspec/specs/health/spec.md`.
 
+**Alertmanager alerts** (optional): the edge takes an Alertmanager webhook at `POST /alerts` and posts one line per alert into the thread of its topic as the role's bot — a resolved alert is one `✅ resolved — …` line, and each line carries a three-day expiry for the edge's expiry pass (`EDGE_POST_EXPIRE=on`).
+Set `AIMOST_PLUGINS=...,alerts`, `EDGE_ALERTS_SECRET`, `EDGE_ALERTS_BOT_TOKEN` and `EDGE_ALERTS_FILE` in the edge's environment — [docs/alerts.md](docs/alerts.md).
+
 **Telegram reminders** (optional): questions that wait for the owner also reach one Telegram chat — a blocking one at once, others after `TELEGRAM_AFTER_H` (0.5 h), repeats no sooner than `TELEGRAM_REPEAT_H` (2 h), silence once answered.
 Put `TELEGRAM_TOKEN` (a `BotFather` token) and `TELEGRAM_CHAT_ID` in the connection file and add `telegram` to its `PLUGINS`.
 The message carries the item title, the asking role and the post link; nothing else leaves the machine, and the chat keeps the whole story (the pin and reminders do not change).

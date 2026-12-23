@@ -68,7 +68,8 @@ Reply = Tuple[int, dict]
 # plugin startup checks (``plugins.Registrar.startup``): fn(edge) -> an error line that stops the edge
 STARTUP_CHECKS: List[Callable] = []
 
-# path → handler(edge, body) -> Reply: plugin button endpoints with their own keys (``plugins.Registrar.edge_route``)
+# path → handler(edge, body) -> Reply: plugin endpoints with their own keys (``plugins.Registrar.edge_route``), e.g. a
+# button; the request's headers are in ``edge.headers`` (lower-case names)
 POST_ROUTES: Dict[str, Callable[["Edge", dict], Reply]] = {}
 WORKERS: List[Callable[["Edge"], None]] = []
 
@@ -126,12 +127,15 @@ class Edge:
         # work a handler leaves for after its reply is sent (a slash command's delayed answer must not overtake the
         # immediate one); the HTTP layer runs it, one request at a time
         self.after: List[Callable[[], None]] = []
+        # the request's headers in lower-case names; a plugin route checks its own key there (``reg.edge_route``)
+        self.headers: Dict[str, str] = {}
 
-    def serve_post(self, path: str, raw: bytes, send: Callable[[int, dict], None]) -> None:
+    def serve_post(self, path: str, raw: bytes, send: Callable[[int, dict], None],
+                   headers: Optional[Dict[str, str]] = None) -> None:
         """One POST: the answer, then the work its handler left for after it (``after``)."""
         self.after = []
         try:
-            code, obj = self.handle(path, raw)
+            code, obj = self.handle(path, raw, headers)
         except Exception as x:
             self.log(f"{urllib.parse.urlsplit(path).path}: {type(x).__name__}")
             code, obj = 500, {}
@@ -457,7 +461,8 @@ class Edge:
             text = commands.FAILED
         return 200, {"response_type": "ephemeral", "text": text}
 
-    def handle(self, path: str, raw: bytes) -> Reply:
+    def handle(self, path: str, raw: bytes, headers: Optional[Dict[str, str]] = None) -> Reply:
+        self.headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
         p = urllib.parse.urlsplit(path)
         name = p.path.lstrip("/")
         if commands.subcommands(name):
@@ -518,7 +523,8 @@ def make_server(edge: Edge, reload_s: Optional[float] = None, argv: Optional[Lis
             self.reply(404, {})
 
         def do_POST(self):
-            edge.serve_post(self.path, self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)), self.reply)
+            edge.serve_post(self.path, self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)), self.reply,
+                            dict(self.headers.items()))
 
         def reply(self, code: int, obj: dict) -> None:
             b = json.dumps(obj).encode()

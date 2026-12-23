@@ -36,7 +36,8 @@ from .connections import Connection, _split
 
 GROUP = "aimost.plugins"
 BUILTIN = {"aimost_gitlab": "gitlab"}   # module → plugin name
-OPTIONAL = {"aimost_health": "health", "aimost_admin": "admin", "aimost_telegram": "telegram"}
+OPTIONAL = {"aimost_health": "health", "aimost_admin": "admin", "aimost_telegram": "telegram",
+            "aimost_alerts": "alerts"}
 # shipped, off unless listed (PLUGINS / AIMOST_PLUGINS)
 KINDS = ("transport", "source", "delivery", "command", "answer_sink", "text_check", "admission", "grant", "notify")
 
@@ -185,8 +186,10 @@ class Registrar:
         self._pending.append(lambda: enabled_anywhere(self.plugin.name) and commands.register(cmd))
 
     def edge_route(self, path: str, fn: Callable) -> None:
-        """A POST endpoint of the edge for the plugin's own buttons: ``fn(edge, body) -> (code, reply)`` (``edge.POST_ROUTES``).
-        The plugin checks its own keys — the edge's button keys do not cover it."""
+        """A POST endpoint of the edge with its own keys (a button, a webhook): ``fn(edge, body) -> (code, reply)``
+        (``edge.POST_ROUTES``).
+        The plugin checks its own keys — the edge's button keys do not cover it; the request's headers are in
+        ``edge.headers`` (lower-case names)."""
         from . import edge
         self._pending.append(lambda: enabled_anywhere(self.plugin.name) and edge.POST_ROUTES.__setitem__(path, fn))
 
