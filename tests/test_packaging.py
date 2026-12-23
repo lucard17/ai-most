@@ -87,7 +87,7 @@ class Wheel(unittest.TestCase):
             data = {str(p.relative_to(ROOT / "src")) for p in (ROOT / "src" / "aimost" / "data").rglob("*")
                     if p.is_file()}
             self.assertTrue(data and data <= names, data - names)
-            for pkg in ("aimost_gitlab", "aimost_health"):          # the built-in plugins ship in the same wheel
+            for pkg in ("aimost_gitlab", "aimost_health", "aimost_alerts"):          # the built-in plugins ship in the same wheel
                 self.assertIn(f"{pkg}/__init__.py", names)
             ep = next(n for n in names if n.endswith("entry_points.txt"))
             self.assertIn("aimost = aimost.cli:main", z.read(ep).decode())
