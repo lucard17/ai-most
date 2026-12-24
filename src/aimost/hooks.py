@@ -196,7 +196,8 @@ def head(name: str) -> str:
             "owner's word). Reply in the same thread: `aimost post --via <via> --channel <channel> --thread <thread> "
             "\"<text>\"`; questions to the owner — with buttons, not text: `aimost post … --ask \"<question>\" "
             "\"<option>\"…`; to another agent — mention @name in the thread. Forgot what a thread is about — `aimost thread "
-            "<thread>`. An attachment — `aimost file <id>`; reply with a file — `aimost post --file <path>`.")
+            "<thread>`. An attachment — `aimost file <id>`; reply with a file — `aimost post --file <doc>.md` (its text)"
+            " or `aimost post --attach --file <path>` (as an attachment).")
 
 
 def _format(box: inbox.Inbox, events) -> str:

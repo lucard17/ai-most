@@ -60,6 +60,11 @@ def _mermaid_dir() -> Path:
 MERMAID = re.compile(r"^```mermaid[^\n]*\n(.*?)^```[ \t]*$", re.S | re.M)
 
 
+def document(files: List[str]) -> bool:
+    """One `.md` file: without text it is the post's text, not an attachment (``aimost post --file report.md``)."""
+    return len(files) == 1 and files[0].endswith(".md")
+
+
 def mermaid_images(text: str, warn: Callable[[str], None] = lambda m: None) -> List[str]:
     """PNG files of the ```mermaid blocks of text. Desktop clients draw them with a server plugin, phones show the code —
     so the images go into the thread as well. Renderer: ``AIMOST_MERMAID_BIN <in.mmd> <out.png>``, else mermaid-cli in
@@ -276,7 +281,7 @@ class Poster:
             raise PostError("--pin — a top-level post with text, no --thread and no buttons")
         where = self.resolve(channel, "" if pin else thread, new_thread or bool(pin))
         cid = where["channel_id"]
-        md_text = not text and len(files) == 1 and files[0].endswith(".md")
+        md_text = not text and document(files)
         chunks = [text]
         if md_text:
             with open(files[0], encoding="utf-8", errors="replace") as f:

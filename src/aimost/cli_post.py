@@ -29,7 +29,9 @@
   aimost post --open-asks
 
 Text: ``-`` reads it from standard input (``aimost post … - <<'EOF'``); a ``.md`` file without text is sent as the post's text (long — in parts into the thread), as an attachment only
-with ``--attach``. Two or more questions as text are refused (code 4) — ask with buttons; a quote or a log — ``--plain``.
+with ``--attach``. Another file without text is refused (code 2): it would go as an attachment with an empty post —
+name a single document ``.md``, pass the text via ``-``, or add ``--attach`` for an attachment with no text on purpose.
+Two or more questions as text are refused (code 4) — ask with buttons; a quote or a log — ``--plain``.
 A wall of text is refused (code 11): the first line over 200 characters, a paragraph or a line over 350, or over 500 without
 a field, a list or a heading — the point first, fields in bold each on its own line, lists as lists (``--plain``, a ``.md``
 document and a pin are not checked).
@@ -44,6 +46,7 @@ Role: ``AIMOST_ROLE`` or the Claude Code session's name. Connection: ``--via`` f
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 import urllib.error
@@ -131,7 +134,7 @@ def main(argv: List[str]) -> int:
                        "post the text separately")
         if opts.get("pin") and "attach" in flags:
             return die("--pin with --attach: a pin is one text post, nothing is attached to it")
-        if opts.get("pin") and files and not (len(files) == 1 and files[0].endswith(".md") and not a):
+        if opts.get("pin") and files and not (post.document(files) and not a):
             return die("--pin with --file: a pin is one text post — either \"<text>\" or one .md file as its text, "
                        "no attachments (they would be lost)")
         if "open-asks" in flags and (a or files):
@@ -170,6 +173,11 @@ def main(argv: List[str]) -> int:
             a = [sys.stdin.read()]
             if not a[0].strip():
                 return die("-: the text from standard input is empty — nothing posted")
+        if files and not (a and a[0].strip()) and "attach" not in flags and not post.document(files) \
+                and all(os.path.isfile(f) for f in files):
+            return die("--file without text: " + ", ".join(files) + " would go as an attachment with an empty post"
+                       " — name a single document `.md` to send it as the post's text, pass the text via `-` (stdin),"
+                       " or add `--attach` to post the attachment with no text on purpose")
         role = post.role_name()
         if not role:
             return die("no role name (not in a Claude Code session and no AIMOST_ROLE)")
@@ -199,7 +207,10 @@ def main(argv: List[str]) -> int:
                 out = p.ask(spec, to=opts.get("to", ""), invite="invite" in flags, ttl=ttl,
                             blocking="blocking" in flags, sink=opts.get("sink", ""), ref=opts.get("ref", ""), **where)
             else:
-                out = p.send(a[0] if a else "", files=files, attach="attach" in flags, invite="invite" in flags,
+                text = a[0] if a else ""
+                if files and not text.strip():
+                    text = ""
+                out = p.send(text, files=files, attach="attach" in flags, invite="invite" in flags,
                              plain="plain" in flags, pin=opts.get("pin", ""), expire_ms=expire, kind=opts.get("kind", ""),
                              **where)
     except (post.PostError, questions.AskError) as e:
