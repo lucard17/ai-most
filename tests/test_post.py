@@ -125,6 +125,38 @@ class Offline(IsolatedTest):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("standard input is empty", r.stderr)
 
+    def test_a_file_without_text_that_would_post_an_empty_message_is_refused(self):
+        txt = self.tmp / "ps-post-1.txt"
+        txt.write_text("plain text\n")
+        r = self.aimost("post", "--file", str(txt), env={"AIMOST_ROLE": "nobody"})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn(str(txt), r.stderr)
+        self.assertIn("empty post", r.stderr)
+        self.assertIn("`.md`", r.stderr)
+        self.assertIn("`-`", r.stderr)
+        self.assertIn("`--attach`", r.stderr)
+        md = self.tmp / "doc.md"
+        md.write_text("# T\n")
+        for args, why in ((["--file", str(md)], "a single .md document is the post's text"),
+                          (["--file", str(txt), "--attach"], "--attach is an attachment-only post on purpose"),
+                          (["--file", str(txt), "caption"], "text beside the file is fine"),
+                          (["--file", str(txt), "-"], "text from stdin is fine"),
+                          (["--file", str(md), "   "], "a blank text with a .md document leaves the document as the text"),
+                          (["--file", str(txt), "--attach", ""], "--attach with a blank text is attachment-only")):
+            r = self.aimost("post", *args, env={"AIMOST_ROLE": "nobody"}, input="text\n")
+            self.assertNotEqual(r.returncode, 2, why + ": " + r.stderr)
+        for blank in ("", "   "):
+            r = self.aimost("post", "--file", str(txt), blank, env={"AIMOST_ROLE": "nobody"})
+            self.assertEqual(r.returncode, 2, f"blank text {blank!r} counts as no text: " + r.stderr)
+            self.assertIn("empty post", r.stderr)
+        r = self.aimost("post", "--file", str(txt), "--file", str(md), env={"AIMOST_ROLE": "nobody"})
+        self.assertEqual(r.returncode, 2, "two files without text: " + r.stderr)
+        r = self.aimost("post", "--file", str(self.tmp / "nope.txt"), env={"AIMOST_ROLE": "nobody"})
+        self.assertNotIn("empty post", r.stderr, "a missing file is a missing file, not this refusal")
+        r = self.aimost("post", "--file", str(txt), "--open-asks", env={"AIMOST_ROLE": "nobody"})
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--open-asks", r.stderr, "its own refusal comes first")
+
 
 @requires_mattermost
 class Basics(World):
@@ -257,6 +289,15 @@ class Files(World):
         f.write_text("1,2,3\n")
         p = self.get(self.post_id(self.ok("--file", str(f), "numbers")))
         self.assertEqual((p["message"], len(p["file_ids"])), ("numbers", 1))
+
+    def test_a_text_file_without_text_is_refused_not_posted_empty(self):
+        f = self.tmp / "ps-post-1.txt"
+        f.write_text("plain text\n")
+        err = self.refused(2, "--file", str(f))
+        self.assertIn("empty post", err)
+        self.assertIn(str(f), err)
+        err = self.refused(2, "--file", str(self.tmp / "nope.txt"))
+        self.assertIn("no file", err, "a missing file is a missing file, not this refusal")
 
     def test_mermaid_image_into_thread(self):
         fake = self.tmp / "mmdc"

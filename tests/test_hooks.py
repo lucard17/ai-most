@@ -1263,6 +1263,7 @@ class InboxHook(HookTest):
         self.box.put("yes", sender="owner1", kind="answer", via="it", role="owner")
         out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("Inbox of session «harness»", out)
+        self.assertIn("aimost post --file <doc>.md", out, "the reply-with-a-file hint names the file rule")
         self.assertIn("MR updated", out, "the cursor is linear: everything unread goes")
         self.assertEqual(self.box.count(), 0)
         self.box.put("later", sender="x")
