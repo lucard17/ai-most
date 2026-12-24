@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.30 — 2026-12-24
+
+- `aimost post --file <path>` without text no longer posts an empty message instead of what the author meant (#302). A file goes as the post's text only in the document case (`post.document`): a single `.md`. Any other single file, a second file, or a whitespace-only text argument with files that are not a single document is refused with exit code 2 and a hint — name one `.md` document, pass the text via `-` (stdin), or add `--attach` to post the attachment with an empty body on purpose. An empty or whitespace text argument with files is normalised away for the post's text, and the inbox hook's hint names a file reply as `aimost post --file <doc>.md` (its text) or `aimost post --attach --file <path>` (an attachment). See `openspec/changes/post-file-refusal`.
+- Bridge only; no edge change.
+
 ## 0.2.29 — 2026-12-23
 
 - An OpenCode V2 adapter ships bundled (#297): a role on OpenCode is woken with `opencode2 run --session <id>` from its session map (`<state>/adapters/opencode-sessions.json`), its liveness is read from the shared service (`/api/session/active`, `/permission`, `/form`), and a live session is nudged via `POST /api/session/{id}/prompt`; the adapter's guard facts are named. The OpenCode side is set up with `aimost setup --opencode` (#298): it writes the hook shim and its `code-root`, renders the bridge plugin `<config>/opencode/plugin/index.js` (the `inbox` hook on a prompt — role, wake events, `/session-mode`; the guards through `execute.before`; urgent mid-turn events as a system block; the turn's end as a follow-up prompt; `AIMOST_ROLE` in the shell), adds the plugin directory to OpenCode's config and copies the skills `inbox`, `remind`, `session-mode`; a JSONC config with comments is refused untouched, a backup precedes every write. See `docs/opencode.md`, `openspec/changes/opencode-adapter`, `openspec/changes/opencode-setup`.
