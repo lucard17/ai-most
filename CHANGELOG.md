@@ -3,6 +3,12 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.32 — 2026-12-25
+
+- A route rule's channel is looked for among the channels the role's bot is in, in any team it joined (#307): `check_routes` validated `top <channel> -> <role>` and `mention @<login> <channel> -> <role>` against the connection's `TEAM` only, so a rule naming a channel of another team was turned off with a 404 and never fired. A server error keeps the rule on as before; a channel the role's bot is not in turns it off. See `docs/backlog.md` for the `top * -> <role>` idea.
+- Service direct messages of the bridge to the owner get a term and are edited in place (#308): an owner notice is one direct message post per cause (a waiting session, nobody to wake a role, an unreadable wake registry or an unknown registry field, a wake-failure streak, two live sessions under one name, a role that could not start, an unread reminder). A repeat edits that post instead of sending a new one, and the bridge deletes it by its own bot when the cause passes. A notice has a term of `AIMOST_NOTICE_TTL_H` hours (24 by default); the dispatcher pass sweeps expired notices and retries a failed delete after 10 minutes. Waiting notices are edited at most every `AIMOST_WAIT_NOTIFY_REPEAT_S` (1800 s); question cards, confirmations, discussions, the waiting list's reminders and digests and channel posts are unchanged (the edge's expiry pass still never reads direct messages). See `docs/notices.md`, `openspec/changes/notice-ttl`.
+- Bridge only; no edge change.
+
 ## 0.2.31 — 2026-12-25
 
 - A role's owner, co-owners and confirmers may answer its question cards (#304): a press on a question card is taken from its addressees and also from the asking role's owner, co-owners and confirmers without listing them in `--to` — the edge reads their chat ids from the asking bot's heartbeat (`confirmers`), and a missing or stale heartbeat leaves only the addressees; the bridge counts an answer, a decline, a discussion, a question about the card and a sent batch from the same people. An answer from a confirmer keeps the sender role `person` (the list allows the press, not owner weight); confirmation cards and sink questions are unchanged. See `openspec/changes/ask-card-confirmers`, `docs/authority.md`.
