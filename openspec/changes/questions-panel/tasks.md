@@ -10,7 +10,7 @@
 - [ ] *card* recognition, addressees, open and closed (`cards.go`).
 - [ ] the index in the key-value store with compare-and-set, the three post hooks, the backfill by search (`index.go`).
 - [ ] the route `GET /api/waiting` with the membership check, the websocket event `waiting_changed` (`api.go`).
-- Verify: `cd mattermost-plugin/server && go test ./...` — green.
+- Verify: the server tests pass: `cd mattermost-plugin/server && go test ./...`.
 
 ## 3. The web half
 - [ ] `webapp/main.js`: the channel header button with the counter, the right-hand panel, entries with text, age, channel, buttons and the link, the press through the post action, reload on `waiting_changed`.

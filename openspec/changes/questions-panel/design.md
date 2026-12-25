@@ -4,8 +4,7 @@
 
 ### D1. A plugin in this repository, built like its sibling
 
-`mattermost-plugin/` holds a Mattermost plugin with the id `ai-most`: a server half in Go (`server/`, the `mattermost/server/public` module), a web half in plain JavaScript loaded as the bundle with no bundler and no imports (`webapp/main.js`, `window.React`), `plugin.json` and `build.sh`, which runs the Go tests and packs `dist/ai-most.tar.gz` for linux amd64 and arm64.
-This is the shape `mattermost-plugin-openspec` already proved on Mattermost 12.1; it needs `go` and nothing from Node.
+`mattermost-plugin/` holds a Mattermost plugin with the id `ai-most`: a server half in Go (`server/`, the `mattermost/server/public` module), a web half in plain JavaScript loaded as the bundle with no bundler and no imports (`webapp/main.js`, `window.React`), `plugin.json` and `build.sh`, which runs the Go tests and packs `dist/ai-most.tar.gz` for linux amd64 and arm64. This is the shape `mattermost-plugin-openspec` already proved on Mattermost 12.1; it needs `go` and nothing from Node.
 
 Why here and not in a repository of its own: the plugin understands nothing but the *[card](../../../docs/glossary.md#card)*s of ai-most, and a change of a *card*'s properties must change the plugin in the same pull request.
 The Python package stays without dependencies: the plugin is a separate artifact with its own build and is not part of the package.
