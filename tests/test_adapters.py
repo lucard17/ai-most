@@ -1052,8 +1052,8 @@ class Shadow(td.DispatchTest):
         self.default_adapter_roles()
         self.once(AIMOST_DEFAULT_ADAPTER="codex")
         self.assertEqual(self.asked(), ["claude:steward", "codex:bar", "codex:foo"])
-        self.assertIn("start-codex foo", self.posted())
-        self.assertNotIn("claude -n foo", self.posted())
+        self.assertIn("start-codex foo", self.notice("nobody:foo"))
+        self.assertNotIn("claude -n foo", self.notice("nobody:foo"))
 
     def test_without_the_default_both_are_asked_of_claude(self):
         self.harness("codex", "start-codex")

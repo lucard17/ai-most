@@ -109,6 +109,10 @@ Defined in: [`openspec/specs/admin/spec.md`](../openspec/specs/admin/spec.md).
 The human whose machine and bridge a connection serves (`OWNER`), identified by the chat account id the connection remembers; their words, and within a role those of its co-owners, are the only ones that count as the owner's, and only as the chat server attests them; not the bot owner and not the edge owner, though the same person may be all three.
 Defined in: [`openspec/specs/authority/spec.md`](../openspec/specs/authority/spec.md).
 
+### owner notice
+A direct message the bridge sends the owner on its own about a standing condition — a session waiting for a person, nobody to wake a role, an unreadable wake registry or unknown fields in it, a streak of wake failures, two live sessions under one name, a role that could not start, an unread reminder; one notice is one post per cause, edited on a repeat, deleted when the cause passes or by its term `AIMOST_NOTICE_TTL_H` (24 hours by default).
+Defined in: [`openspec/specs/status/spec.md`](../openspec/specs/status/spec.md).
+
 ### peer mark
 The file that says a turn of a role was started by a peer — a colleague or another session — so the guards let through only reading and writes into the scratch directories until the owner's own words clear it.
 Defined in: [`openspec/specs/authority/spec.md`](../openspec/specs/authority/spec.md).

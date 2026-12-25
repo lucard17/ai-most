@@ -68,7 +68,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from . import activity, adapters, claude_store, connections, inbox, paths, trace, turn_origin
+from . import activity, adapters, claude_store, connections, inbox, notices, paths, trace, turn_origin
 
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
 
@@ -146,8 +146,8 @@ def _alert_state_file() -> Path:
 
 
 def _unreadable_registry(p: Path, r) -> None:
-    """A registry the bridge cannot read at all is an owner-level failure, not a role's: one ALERT line and one DM to the
-    owner per change of the file's content (a hash, not the mtime, which a touching writer resets for nothing)."""
+    """A registry the bridge cannot read at all is an owner-level failure, not a role's: one ALERT line and one owner
+    notice per change of the file's content (a hash, not the mtime, which a touching writer resets for nothing)."""
     try:
         digest = hashlib.sha256(p.read_bytes()).hexdigest()
     except OSError:
@@ -162,29 +162,30 @@ def _unreadable_registry(p: Path, r) -> None:
         log(f"ALERT wake registry {p} does not load — nobody is woken: {r.error}")
     text = (f"🔁 The wake registry {p} cannot be read, so the dispatcher wakes nobody: {r.error}. "
             "Fix the file (`aimost wake show` says what it sees); this message comes again only after the file changes.")
-    sent = _dm_owner(text)
+    sent = _dm_owner(text, key="registry-unreadable", now=now)
     if not sent:
         log("wake registry: the DM to the owner did not go out (no relay bot, or the post failed), tried again later")
     _write_json(f, {"hash": digest, "sent": sent, "tried": now})   # after the DM: an unsent one is tried again
 
 
-def _dm_owner(text: str) -> bool:
-    """A DM to the owner through the first connection that has a relay bot (the registry's failures belong to no role,
+def _dm_owner(text: str, key: str = "registry", now: Optional[float] = None) -> bool:
+    """An owner notice through the first connection that has a relay bot (the registry's failures belong to no role,
     so no role's bot can speak)."""
     for name, c in sorted(connections.connections().items()):
         relay = (c.get("RELAY") or "").strip()
         if not relay or not connections.bots(c).get(relay):
             continue
         try:
-            res = subprocess.run(post_argv() + ["--via", name, "--channel", "dm", "--plain", text], capture_output=True,
-                                 text=True, timeout=30, env=dict(os.environ, AIMOST_ROLE=relay))
-            return res.returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
+            notices.tell(key, text, via=name, role=relay, now=now)
+            return True
+        except Exception as e:
+            log(f"notice {key}: relay DM through {name}: {type(e).__name__}: {e}")
             return False
     return False
 
 
 def _clear_registry_alert() -> None:
+    notices.close("registry-unreadable")
     try:
         _alert_state_file().unlink()
     except OSError:
@@ -197,9 +198,12 @@ def _unknown_state_file() -> Path:
 
 def _tell_unknown_fields(p: Path, unknown: Dict[str, dict]) -> None:
     """Entries with fields this bridge does not know are not woken — silence over them is a half-configuration. The
-    telling is not a per-pass message: one ALERT line per role at most once an hour, one owner DM per entry until the
-    file's content (a hash, not the mtime) changes."""
+    telling is not a per-pass message: one ALERT line per role at most once an hour, one owner notice per role — edited
+    when the file's content (a hash, not the mtime) changes and closed when the entry is gone."""
     f = _unknown_state_file()
+    for key in notices.keys("registry-unknown:"):
+        if key.split(":", 1)[1] not in unknown:
+            notices.close(key)
     if not unknown:
         try:
             f.unlink()
@@ -214,7 +218,7 @@ def _tell_unknown_fields(p: Path, unknown: Dict[str, dict]) -> None:
     st = json.loads(json.dumps(old))
     if st.get("hash") != digest:
         st["hash"], st["dm"], st["tried"] = digest, [], {}
-    st.setdefault("dm", [])
+    dm = [r for r in st.get("dm") or [] if r in unknown]
     tried = {k: v for k, v in (st.get("tried") or {}).items() if k in unknown}
     alerts = {k: v for k, v in (st.get("alert") or {}).items() if k in unknown}
     now = time.time()
@@ -224,17 +228,17 @@ def _tell_unknown_fields(p: Path, unknown: Dict[str, dict]) -> None:
             alerts[role] = now
             log(f"ALERT wake registry {p}: the entry {role!r} has fields this bridge does not know ({fields}) — "
                 f"{role} is not woken")
-        if role not in st["dm"] and now - float(tried.get(role, 0)) >= _DM_RETRY_S:
+        if role not in dm and now - float(tried.get(role, 0)) >= _DM_RETRY_S:
             text = (f"🔁 The wake registry {p} has an entry for {role} with fields this bridge does not know ({fields}), "
                     f"so {role} is not woken. Update the bridge or remove the field (`aimost wake show` says what it "
                     "sees); this message comes again only after the file changes.")
-            if _dm_owner(text):
-                st["dm"].append(role)   # remembered only once it went out: an unsent DM is tried again
+            if _dm_owner(text, key=f"registry-unknown:{role}", now=now):
+                dm.append(role)   # remembered only once it went out: an unsent DM is tried again
                 tried.pop(role, None)
             else:
                 tried[role] = now
                 log("wake registry: the DM to the owner did not go out (no relay bot, or the post failed), tried again later")
-    st["alert"], st["tried"] = alerts, tried
+    st["dm"], st["alert"], st["tried"] = dm, alerts, tried
     if st != old:
         _write_json(f, st)
 
@@ -664,10 +668,10 @@ def _gone(box: inbox.Inbox, mod, aname: str, seconds: int) -> None:
                     log(f"wake {name}: the reply in thread {root[:8]} did not go out")
             except (OSError, subprocess.TimeoutExpired):
                 log(f"wake {name}: the reply in thread {root[:8]} did not go out")
-        _alert_owner(name, box, text)
+        _alert_owner(name, box, text, key=f"gone:{name}")
     else:
         try:
-            sent = _dm_owner(text)
+            sent = _dm_owner(text, key=f"gone:{name}")
         except Exception:
             sent = False
         if not sent:
@@ -717,7 +721,7 @@ def post_argv() -> List[str]:
 
 
 def orphan(box: inbox.Inbox, n: int, why: str, hint: Optional[str] = None, reason: str = "nobody") -> None:
-    """Events wait and nobody can be woken — tell the owner in a DM from the role's bot (no bot or connection — log only)."""
+    """Events wait and nobody can be woken — one owner notice from the role's bot (no bot or connection — log only)."""
     log(f"wake {box.name} ({n}): nobody to wake — {why}")
     _skip(box, reason)
     via = _last_via(box)
@@ -729,15 +733,21 @@ def orphan(box: inbox.Inbox, n: int, why: str, hint: Optional[str] = None, reaso
     text = (f"✋ {box.name}: {n} unread in the inbox, but there is nobody to wake — {why}. Start it: "
             + hint.replace("{role}", box.name) + ".")
     try:
-        # --plain: the text is the tool's own, one line — the layout check (code 11) would refuse it for a long session
-        # name, and the owner would never learn that the session has nobody to wake it
-        r = subprocess.run(post_argv() + ["--via", via, "--channel", "dm", "--plain", text], capture_output=True, text=True,
-                           timeout=30, env=dict(os.environ, AIMOST_ROLE=box.name))
-        ok = r.returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        ok = False
-    if not ok:
-        log(f"wake {box.name}: the DM to the owner did not go out")
+        notices.tell(f"nobody:{box.name}", text, via=via, role=box.name)
+    except Exception as e:
+        log(f"wake {box.name}: the DM to the owner did not go out: {type(e).__name__}: {e}")
+
+
+def _close_role_notices(name: str, box: Optional[inbox.Inbox] = None) -> None:
+    """A role's standing notices whose cause is no longer seen: it is live or woken, read its inbox, or got one session."""
+    for key in (f"nobody:{name}", f"ambiguous:{name}", f"gone:{name}"):
+        notices.close(key)
+    notices.close_prefix(f"alert:{name}:")
+    if box is not None:
+        try:
+            (box.dir / f"{name}.ambiguous").unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _last_via(box: inbox.Inbox) -> str:
@@ -763,6 +773,9 @@ def wake_ok(name: str, kind: str) -> None:
     st = _streaks()
     if st.pop(f"{name}{kind}", None) is not None:
         _save_streaks(st)
+    notices.close(f"alert:{name}:{kind}")
+    notices.close(f"gone:{name}")
+    notices.close(f"nobody:{name}")
 
 
 def wake_failed(name: str, kind: str, box: inbox.Inbox, n: int, note: str = "", adapter: str = "") -> None:
@@ -788,7 +801,7 @@ def wake_failed(name: str, kind: str, box: inbox.Inbox, n: int, note: str = "", 
             _alerted_in_pass.add(name)
             _pending_courier.pop(name, None)   # "events are not delivered" says more than "the courier is at fault"
             log(f"ALERT wake {name}: {rec['streak']} failures in a row ({kind}) — events are not delivered")
-            _alert_owner(name, box, _alert_text(name, kind, rec["streak"], note, adapter))
+            _alert_owner(name, box, _alert_text(name, kind, rec["streak"], note, adapter), key=f"alert:{name}:{kind}")
     _save_streaks(st)
 
 
@@ -805,7 +818,7 @@ def _flush_courier_alerts() -> None:
         _save_streaks(st)
         log(f"ALERT wake {name}: {streak} failures in a row (courier) — the way of the nudge is at fault"
             + (f", {note}" if note else ""))
-        _alert_owner(name, box, _alert_text(name, "courier", streak, note, adapter))
+        _alert_owner(name, box, _alert_text(name, "courier", streak, note, adapter), key=f"alert:{name}:courier")
 
 
 def _alert_text(name: str, kind: str, streak: int, note: str, adapter: str = "") -> str:
@@ -818,21 +831,21 @@ def _alert_text(name: str, kind: str, streak: int, note: str, adapter: str = "")
     return text + (f" {note[:1].upper()}{note[1:]}." if note else "")
 
 
-def _alert_owner(name: str, box: inbox.Inbox, text: str) -> bool:
-    """The role's bot first (it needs a connection named by the role's last event); when it cannot speak or its post
-    failed, the relay DM — an alert is never left only in the log. Whether it went out."""
+def _alert_owner(name: str, box: inbox.Inbox, text: str, key: str = "", now: Optional[float] = None) -> bool:
+    """An owner notice from the role's bot first (it needs a connection named by the role's last event); when it cannot
+    speak, the relay notice — an alert is never left only in the log. Whether it went out."""
+    key = key or f"alert:{name}"
     sent = False
     via = _last_via(box)
     if via:
         try:
-            r = subprocess.run(post_argv() + ["--via", via, "--channel", "dm", "--plain", text],
-                               capture_output=True, timeout=30, env=dict(os.environ, AIMOST_ROLE=name))
-            sent = r.returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            sent = False
+            notices.tell(key, text, via=via, role=name, now=now)
+            sent = True
+        except Exception as e:
+            log(f"wake {name}: the notice through {via}: {type(e).__name__}: {e}")
     if not sent:
         try:
-            sent = _dm_owner(text)
+            sent = _dm_owner(text, key=key, now=now)
         except Exception:
             sent = False
     if not sent:
@@ -869,6 +882,10 @@ def _pass_once() -> None:
     _reap()
     _alerted_in_pass.clear()
     _reminders()
+    try:
+        notices.sweep()
+    except Exception as e:
+        log(f"notices: sweep failed: {type(e).__name__}: {e}")
     rows = _session_list()
     from . import services
     if rows is None:
@@ -898,8 +915,10 @@ def _roles(d: Path, wl: Dict[str, dict], unknown: Set[str], unreadable: bool, se
         n = box.count()
         if n <= 0:
             _wake_memo.pop(name, None)
+            _close_role_notices(name, box)
             continue
         if name in served or name in unknown:   # a served role reads its own inbox; an unknown-field entry was told
+            _close_role_notices(name, box)
             _skip(box, "served" if name in served else "unknown-fields")
             continue
         try:
@@ -919,7 +938,8 @@ def _reminders() -> None:
         log(f"reminders: firing failed — {type(e).__name__}: {e}")
     try:
         for role, f in reminders.unread_reports():
-            if _alert_owner(role, inbox.Inbox(role), reminders.unread_text(role, f)):
+            key = f"reminder:{role}:{f.get('key') or f.get('id')}"
+            if _alert_owner(role, inbox.Inbox(role), reminders.unread_text(role, f), key=key):
                 reminders.reported(role, str(f.get("key")))
                 log(f"reminder {role} {f.get('id')}: unread, the owner was told")
                 trace.record("reminder-unread", src="dispatch", role=role, line=f.get("line"), data={"id": f.get("id")})
@@ -1093,6 +1113,7 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
     # adapter's rows give the fact. Nothing is written — the owner's mode file is the owner's.
     mode, mode_source = inbox.mode_of(name, background=is_background(name, rows or []))   # once per pass: each call reads the registry
     if mode == "cli":
+        notices.close(f"nobody:{name}")
         peers = _peer_lines(box)
         if peers:
             _cli_peer_wake(box, peers, lambda prev, now: _ask_live(box, n, entry, prev, now), mode_source)
@@ -1143,9 +1164,11 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
                 and (wmode != "resume" or now - last >= _env_f("AIMOST_RESUME_RETRY_S", 900))):
             return
     if st == "waiting" and cmd is None:
+        notices.close(f"nobody:{name}")
         _skip(box, "waiting")
         return
     if cmd is not None:
+        notices.close(f"nobody:{name}")
         env = dict(os.environ, AIMOST_WAKE_ROLE=name, AIMOST_WAKE_COUNT=str(n), AIMOST_WAKE_PROMPT=wake_prompt(name, n))
         rc = wake_run(name, [str(x) for x in cmd], cwd=os.path.expanduser("~"), timeout=60, env=env)
         if rc == 0:
@@ -1161,11 +1184,14 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
             _write(woke, prev, now)
         return
     if st != "none" and not callable(getattr(mod, "nudge", None)):
+        notices.close(f"nobody:{name}")
         return   # a live session of a harness with no nudge: its own hooks deliver
     if st == "busy":
+        notices.close(f"nobody:{name}")
         _skip(box, "busy")
         return
     if st == "idle":
+        notices.close(f"nobody:{name}")
         _nudge_idle(box, n, mod, aname, prev, total, now, woke)
         return
     # nobody alive: launch through the entry's adapter as `relaunch` allows, or tell the owner
@@ -1177,6 +1203,7 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
         return
     if (has_live or broken_off) and relaunch != "on":
         if relaunch == "off":   # the owner chose this silence: no DM, no hint asked, the log says so once an hour
+            notices.close(f"nobody:{name}")
             if _hourly(box.dir / f"{name}.relaunch-log"):
                 log(f"{name}: closed, {n} in the inbox — relaunch is off for it, leaving it alone")
             _skip(box, "relaunch-off")
@@ -1187,6 +1214,7 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
                adapters.hint_of(mod, name), reason="relaunch-warn")
         _write(woke, total, now, "orphan")
         return
+    notices.close(f"nobody:{name}")
     plan = adapters.attempt(box, entry, n, adapters.owner_flags(_role_settings(name)), mod=mod)
     if plan.kind == "failed":   # logged and fed to the streak by `attempt`; retried on the next pass
         _skip(box, "adapter-error")
@@ -1203,6 +1231,7 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
             from . import bgdaemon
             bgdaemon.ensure(unit, log)
         rc = wake_run(name, plan.argv, cwd=plan.cwd, timeout=wake_timeout(), env=launch_env(name, {aname: mod}), capped=not hands_off)
+        notices.close(f"nobody:{name}")
         if rc == 0:
             log(f"wake {name} ({n}) — resume ({aname})")
             # the client's exit code proves nothing for a session the harness may stop at once: the settle check
@@ -1219,6 +1248,7 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
         armed(box, "resume")
         return
     # fire-and-forget: started, not awaited — the cursor verdict (`verify`) is the whole proof
+    notices.close(f"nobody:{name}")
     rc = wake_detached(name, plan.argv, plan.cwd)
     _sent(box, "launch", aname, rc)
     if rc in (0, 124):   # 124: the hand-off did not answer and the unit may be queued — never launched twice
@@ -1276,14 +1306,19 @@ def _ambiguous(box: inbox.Inbox, mod, aname: str, total: int) -> bool:
     rows = adapters.sessions_of(mod, wake_timeout())
     mine = [r for r in rows or [] if r.get("name") == name]
     if len(mine) < 2:
+        mark = box.dir / f"{name}.ambiguous"
+        if mark.exists():
+            mark.unlink(missing_ok=True)
+            notices.close(f"ambiguous:{name}")
         return False
     _skip(box, "ambiguous")
     mark = box.dir / f"{name}.ambiguous"
+    notices.close(f"nobody:{name}")
     done = _read(mark)
     if done and done[0].isdigit() and total <= int(done[0]):
         return True
     log(f"wake {name} — {len(mine)} live sessions carry the name, none is woken ({aname}); the owner is told")
-    _alert_owner(name, box, ambiguous_text(name, mine, box.count()))
+    _alert_owner(name, box, ambiguous_text(name, mine, box.count()), key=f"ambiguous:{name}")
     _write(mark, total)
     return True
 
