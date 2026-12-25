@@ -35,7 +35,7 @@ import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
-from . import attest, confirm, confirm_spec, names, paths, questions
+from . import attest, confirm, confirm_spec, heartbeat, names, paths, questions
 from .names import P
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -553,12 +553,12 @@ def press(edge: "Edge", body: dict):
     if kind == "confirm":
         return _press_confirm(edge, post, props, ctx, uid, user)
     if kind == "ask-about":
-        return _press_ask_about(edge, post, meta, ctx, body, user, ctx.get("to"))
+        return _press_ask_about(edge, post, meta, ctx, body, uid, user, ctx.get("to"))
     spec = props.get(P("ask")) or {}
     if not spec:
         return 200, {"ephemeral_text": RETRY}
     to = spec.get("to")
-    if to and user not in to:
+    if not _may_press_ask(edge, meta, to, uid, user):
         verb = "decline it" if kind == "decline" else "answer it"
         return 200, {"ephemeral_text": f"This question is for {', '.join('@' + x for x in to)}: only they may {verb}. "
                                        "Write your opinion in the thread."}
@@ -629,8 +629,28 @@ def _press_decline(edge: "Edge", post: dict, props: dict, spec: dict, meta: dict
     return 200, {}
 
 
-def _press_ask_about(edge: "Edge", post: dict, meta: dict, ctx: dict, body: dict, user: str, to):
-    if to and user not in to:
+def _ask_confirmers(edge: "Edge", meta: dict) -> List[str]:
+    """Chat ids of the role's owner, co-owners and confirmers, read from the asking bot's heartbeat; [] when there is
+    none, it is stale or it cannot be read — then only the addressees may press (an older bridge lists none)."""
+    if meta.get("kind") != "ask":
+        return []
+    try:
+        hb = heartbeat.fetch(edge.api, meta.get("requester") or "")
+    except Exception as x:
+        edge.log(f"heartbeat of {meta.get('requester')}: not read ({type(x).__name__})")
+        return []
+    if not hb or heartbeat.offline(hb):
+        return []
+    return [x for x in (hb.get("confirmers") or []) if isinstance(x, str)]
+
+
+def _may_press_ask(edge: "Edge", meta: dict, to, uid: str, user: str) -> bool:
+    """A press on a question card is taken from an addressee or from the asking role's owner, co-owner or confirmer."""
+    return not to or user in to or uid in _ask_confirmers(edge, meta)
+
+
+def _press_ask_about(edge: "Edge", post: dict, meta: dict, ctx: dict, body: dict, uid: str, user: str, to):
+    if not _may_press_ask(edge, meta, to, uid, user):
         return 200, {"ephemeral_text": f"Only {', '.join('@' + x for x in to)} may ask about this card."}
     from .edge import MOBILE_HINT
     state = {k: v for k, v in ctx.items() if k not in ("secret", "sig", "csig")}
@@ -778,7 +798,7 @@ def dialog(edge: "Edge", st: dict, body: dict):
     if st.get("kind") == "ask-about":
         to = (props.get(P("ask")) or {}).get("to") or st.get("to")
         text = (sub.get("question") or "").strip()
-        if to and user not in to:
+        if not _may_press_ask(edge, meta, to, uid, user):
             return 200, {"errors": {"question": f"only {', '.join('@' + x for x in to)} may ask about this card"}}
         if not text:
             return 200, {"errors": {"question": "empty question"}}
@@ -791,7 +811,7 @@ def dialog(edge: "Edge", st: dict, body: dict):
     if not spec:
         return 200, {"errors": {"answer": RETRY}}
     to = spec.get("to")
-    if to and user not in to:
+    if not _may_press_ask(edge, meta, to, uid, user):
         return 200, {"errors": {"answer": f"the question is for {', '.join('@' + x for x in to)}"}}
     if props.get(P("cancelled")):
         return 200, {"errors": {"answer": gone_text(props[P("cancelled")])}}

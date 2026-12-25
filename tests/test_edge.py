@@ -68,6 +68,11 @@ class World(IsolatedTest):
         """A press on the pin's "not relevant" — the buttons the owner's key still signs (cards have the edge's own)."""
         return {"kind": "waiting-drop", "kid": kid, "secret": key, "q": "ask-9", "asker": "deployer"}
 
+    def beat(self, uid, age_s=0, confirmers=()):
+        """A heartbeat of a bot, fresh or stale, naming its role's owner, co-owners and confirmers (chat ids)."""
+        self.mm.prefs[(uid, heartbeat.CATEGORY)] = {heartbeat.NAME: heartbeat.value(
+            "deployer", "idle", now_ms=int((time.time() - age_s) * 1000), confirmers=list(confirmers))}
+
     @staticmethod
     def kv(text, name):
         return next((ln.split("=", 1)[1] for ln in text.splitlines() if ln.startswith(name + "=")), None)
@@ -288,6 +293,27 @@ class Addressees(World):
         self.mm.posts["CA"]["props"]["aimost_cancelled"] = {"why": "done elsewhere"}
         r = self.press(e, "CA", {"q": "ask-1", "part": 1, "option": 1})[1]
         self.assertIn("withdrawn: done elsewhere", r["ephemeral_text"])
+
+    def test_a_confirmer_of_the_asking_role_presses(self):
+        e = self.edge()
+        self.mm.user("UC", "carol")
+        self.mm.posts["CA"]["props"]["aimost_ask"]["to"] = ["bob"]
+        self.beat("BA", confirmers=["UC"])
+        self.press(e, "CA", {"q": "ask-1", "part": 1, "option": 2}, user="UC")
+        self.assertEqual(self.mm.posts["CA"]["props"]["aimost_answers"]["1"]["by"], "carol")
+
+    def test_a_stale_or_missing_heartbeat_leaves_only_addressees(self):
+        e = self.edge()
+        self.mm.user("UC", "carol")
+        self.mm.posts["CA"]["props"]["aimost_ask"]["to"] = ["bob"]
+        self.beat("BA", age_s=400, confirmers=["UC"])
+        r = self.press(e, "CA", {"q": "ask-1", "part": 1, "option": 1}, user="UC")[1]
+        self.assertIn("only they may", r["ephemeral_text"])
+        self.assertNotIn("aimost_answers", self.mm.posts["CA"]["props"])
+        self.mm.prefs.pop(("BA", heartbeat.CATEGORY), None)
+        r = self.press(e, "CA", {"q": "ask-1", "part": 1, "option": 1}, user="UC")[1]
+        self.assertIn("only they may", r["ephemeral_text"])
+        self.assertNotIn("aimost_answers", self.mm.posts["CA"]["props"])
 
 
 class Marks(World):
@@ -1136,6 +1162,40 @@ class EdgeCards(World):
         got = self.mm.posts[card["id"]]
         self.assertIn("✅ Confirm", self.buttons(got), "the card stays open")
         self.assertNotIn("aimost_confirm", got["props"], "a question is not an answer")
+
+    def test_a_confirmer_of_the_asking_role_answers_in_a_dialog(self):
+        e = self.edge()
+        card = self.card(e, self.ask_payload())
+        self.mm.user("UC", "carol")
+        self.beat("BA", confirmers=["UC"])
+        self.hit(e, card, "✍️ own answer", user="UC")
+        dlg = self.mm.requests("POST", "/actions/dialogs/open")[-1][2]["dialog"]
+        code, _ = e.handle_dialog({"user_id": "UC", "state": dlg["state"], "submission": {"answer": "later"}})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.mm.posts[card["id"]]["props"]["aimost_answers"]["1"]["by"], "carol")
+
+    def test_a_confirmer_of_the_asking_role_declines(self):
+        e = self.edge()
+        card = self.card(e, self.ask_payload())
+        self.mm.user("UC", "carol")
+        self.beat("BA", confirmers=["UC"])
+        code, _ = self.hit(e, card, "🚫 Decline", user="UC")
+        self.assertEqual(code, 200)
+        (rec,) = self.records()
+        self.assertEqual((rec["kind"], rec["user_id"], rec["declined"]), ("answer", "UC", True))
+        self.assertIn("🚫 declined — @carol", self.mm.posts[card["id"]]["message"])
+
+    def test_a_confirmer_of_the_asking_role_asks_about_the_card(self):
+        e = self.edge()
+        card = self.card(e, self.ask_payload(ask_button=True))
+        self.mm.user("UC", "carol")
+        self.beat("BA", confirmers=["UC"])
+        self.hit(e, card, "❓", user="UC")
+        dlg = self.mm.requests("POST", "/actions/dialogs/open")[-1][2]["dialog"]
+        code, _ = e.handle_dialog({"user_id": "UC", "state": dlg["state"], "submission": {"question": "which?"}})
+        self.assertEqual(code, 200)
+        (rec,) = self.records()
+        self.assertEqual((rec["kind"], rec["text"], rec["user_id"]), ("question", "which?", "UC"))
 
 
     # (card-request-out-of-sight) the request goes to the bot's direct message with the edge account

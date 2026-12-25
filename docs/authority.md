@@ -26,7 +26,7 @@ The bridge labels each chat post by who wrote it, and the label travels with the
 | A colleague, any other chat account | `person` | By the routing rules, and outside working hours it waits | Read-only |
 | Another agent, a bot of this bridge or of another person | `peer` | Only when it mentions the role's bot directly | Read-only |
 
-A confirmer (`CONFIRMERS=<role>:<login>`) may press that role's ✅, and has no other weight.
+A confirmer (`CONFIRMERS=<role>:<login>`) may press that role's ✅ and answer its questions, and has no other weight.
 
 What counts as the owner's word is decided by what the chat server attests, never by what a bot can write.
 The owner is the account id the connection remembers, and the word arrives in one of three ways: a post of that account, a reaction by it, or the edge account's record of a button press by it.
@@ -177,6 +177,10 @@ The edge account is the id the chat server says belongs to `EDGE_ACCOUNT`: the r
 Who may press: the owner, the role's co-owners and the confirmers of that role.
 A press by anyone else in the thread does not count, and a confirmer of another role does not count either.
 Outside a direct message the card mentions the owner and the allowed people who wrote in the thread.
+
+A question card takes a press from its addressees and from the role's owner, co-owners and confirmers.
+The edge reads their chat ids from the asking bot's heartbeat (`confirmers`), and a missing or stale heartbeat leaves only the addressees.
+An answer, a decline, a discussion, a question about the card and a sent batch all count from those people; a confirmer's word keeps the sender role `person`, and a sink question stays with the owner only.
 
 ## 5. Where a question goes
 
