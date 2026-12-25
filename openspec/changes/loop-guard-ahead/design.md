@@ -5,7 +5,7 @@
 `AIMOST_LINK_LOOP_LIMIT` and `EDGE_LOOP_LIMIT` keep their names and keep overriding the default; the default becomes 20 in both (`link.LOOP_LIMIT`, `loopcard.limit`, `looparb.Arbiter.limit`).
 The count in `loop_guard` stays "posts in a row without a person": a person's post, a reaction or an attested press breaks the chain, and a "▶️ N more posts" press moves `reset_at` so that posts up to it are not counted.
 
-The stop point does not move relative to the limit: at the limit posts the thread still delivers them, and the post after the limit is stopped; the warning is attached to the post at the limit, as it was on the sixth with the old limit six.
+The stop point does not move relative to the limit: the posts up to the limit are still delivered, and the post after the limit is stopped; the warning is attached to the post at the limit, as it was on the sixth with the old limit six.
 The *[card](../../../docs/glossary.md#card)* in advance goes out at the limit minus one: with twenty that is the nineteenth *[bot](../../../docs/glossary.md#bot)* post in a row.
 
 ## The card in advance

@@ -7,10 +7,10 @@ On 25.12 the maintainer asked for a longer count and for the *card* to come befo
 
 ## What changes
 
-- The default limit becomes 20 in `AIMOST_LINK_LOOP_LIMIT` and `EDGE_LOOP_LIMIT`; the variables still override it, and the texts (`card_text`, the buttons, the docs) carry the new number.
+- The default limit becomes 20 in `AIMOST_LINK_LOOP_LIMIT` and `EDGE_LOOP_LIMIT`; the variables still override it, and the *card* text, the buttons and the spec carry the new number.
 - One post short of the limit the *[bridge](../../../docs/glossary.md#bridge)* asks the *[edge](../../../docs/glossary.md#edge)* for the same *[card](../../../docs/glossary.md#card)* in the thread, addressed to the *owner* and mentioning them, while the thread still goes on.
 - The *card* comes once per chain: a chain stopped without an answer is not asked again, and a new chain after a person's post or an "N more" press asks its *card* again.
-- A press before the stop counts as at the stop: "▶️ N more posts" restarts the count and the thread stops at nothing, "♾️ no limit in this thread" turns the guard off for the thread, and "⏹ stop the thread" stops the thread at the limit as the guard would anyway, with no new *card*.
+- A press before the stop counts as at the stop: "▶️ N more posts" restarts the count and the thread does not stop at the limit, "♾️ no limit in this thread" turns the guard off for the thread, and "⏹ stop the thread" stops the thread at the limit as the guard would anyway, with no new *card*.
 - Without an answer before the limit the thread stops as before and the *card* in advance is its *card*; the warning line stays on the last post let through.
 - With the *edge* not answering at the *card* in advance, nothing is posted and the stop asks again as before (*card* or the "⏸ waiting for a person" line).
 - Out of scope: the *edge*'s loop arbiter between *[bots](../../../docs/glossary.md#bot)* of different people beyond its default limit.

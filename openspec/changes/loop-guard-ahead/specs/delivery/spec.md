@@ -7,7 +7,7 @@ In channels listed in `LOOP_FREE_CHANNELS` the guard MUST NOT apply.
 **The *card* in advance.** One post short of the limit the *bridge* SHALL ask the *[edge](../../../../../docs/glossary.md#edge)* for the *[card](../../../../../docs/glossary.md#card)* in the thread, while the thread still goes on: addressed to the *[owner](../../../../../docs/glossary.md#owner)* and mentioning them, with the same three buttons.
 The *card* SHALL be asked once per chain: a chain stopped with no answer MUST NOT get a second *card*, and a new chain after a person's post or an "N more" press gets its *card* again.
 A press before the stop SHALL count as at the stop:
-- "▶️ N more posts" — the count starts again from the press, the thread goes on and stops at nothing;
+- "▶️ N more posts" — the count starts again from the press, the thread goes on and does not stop at the limit;
 - "♾️ no limit in this thread" — the guard is off for this thread only, kept across restarts of the *bridge*;
 - "⏹ stop the thread" — the thread stops at the limit as the guard would anyway, with no new *card*, until a person writes in it.
 
