@@ -245,11 +245,17 @@ def asked_here(ctx: Ctx, p: dict) -> Optional[tuple]:
     return None
 
 
+def _may_answer_ids(ctx: Ctx, asker: str, to) -> set:
+    """Who may answer a question of role ``asker``: its addressees and the role's owner, co-owners and confirmers."""
+    return ctx.owner_ids(asker) | ctx.ids_of(to) | ctx.ids_of(connections.confirmers(ctx.c, asker))
+
+
 def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]] = None) -> None:
     """Answers pressed or typed through the edge: its records (``attest``), once each, only from those allowed — the
-    addressees and the asking role's owners; a sink question — only the owner. A sink plugin that took the press itself
-    marks the answer ``done`` in the props; that counts only when the plugin, asked over the server, says it recorded the
-    answer for this post and part and names an allowed user. An answer given after the question was cancelled or declined
+    addressees and the asking role's owner, co-owners and confirmers; a sink question — only the owner. A sink plugin
+    that took the press itself marks the answer ``done`` in the props; that counts only when the plugin, asked over the
+    server, says it recorded the answer for this post and part and names an allowed user. An answer given after the
+    question was cancelled or declined
     does not count. The owner's "🚫 Decline" (an ``answer`` record with ``declined`` and no option) closes the question: one
     ``answer`` event marked ``declined``, no option, and the registry says so. The answer goes to the asking session as an
     ``answer`` event."""
@@ -269,7 +275,7 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
     else:
         spec.pop("ref", None)
     sink = spec.get("sink") or ""
-    allowed = {ctx.owner} if sink else (ctx.owner_ids(asker) | ctx.ids_of(spec.get("to")))
+    allowed = {ctx.owner} if sink else _may_answer_ids(ctx, asker, spec.get("to"))
     rec = askstore.asks(asker).get(q)
     gone = [((props.get(P("cancelled")) or {}).get("at")), (rec or {}).get("cancelled_at")]
     gone = min([x for x in gone if x], default=None)
@@ -506,9 +512,9 @@ def _snooze_marks(ctx: Ctx, marks: dict) -> None:
 
 
 def on_discuss(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]] = None) -> None:
-    """"💬 discuss in DM" (the edge's record, one per person pressing): for an addressee or an owner of the asking role —
-    a thread "Discussion: …" in their DM with the session's bot, a line in the original thread, a ``discuss`` event. One
-    thread per person and post."""
+    """"💬 discuss in DM" (the edge's record, one per person pressing): for an addressee, or an owner, co-owner or
+    confirmer of the asking role — a thread "Discussion: …" in their DM with the session's bot, a line in the original
+    thread, a ``discuss`` event. One thread per person and post."""
     props = p.get("props") or {}
     recs = ctx.presses(p["id"], who) if recs is None else recs
     asked = asked_here(ctx, p)
@@ -519,7 +525,7 @@ def on_discuss(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
     tok = connections.bot(ctx.c, asker)
     if not tok:
         return
-    allowed = ctx.owner_ids(asker) | ctx.ids_of(spec.get("to"))
+    allowed = _may_answer_ids(ctx, asker, spec.get("to"))
     state = askstore.discussions(ctx.name)
     done = {(v.get("post"), v.get("user_id")) for v in state.values()}
 
@@ -564,7 +570,8 @@ def on_questions(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict
         return
     props = p.get("props") or {}
     to = asked[2].get("to") if asked else (props.get(P("ask")) or {}).get("to")
-    allowed = ctx.owner_ids(asker) | (ctx.ids_of(to) if asked else ctx.ids_of(connections.confirmers(ctx.c, asker)))
+    allowed = _may_answer_ids(ctx, asker, to) if asked else (
+        ctx.owner_ids(asker) | ctx.ids_of(connections.confirmers(ctx.c, asker)))
     sp = ctx.state("questions")
     done = set(_jload(sp, []))
     thread = p.get("root_id") or p["id"]

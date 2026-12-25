@@ -831,6 +831,30 @@ class EdgeCard(ChatWorld, IsolatedTest):
         self.assertEqual(self.events(), [])
         self.assertEqual(askstore.asks(self.role)["ask-1"]["state"], "open")
 
+    def test_a_confirmer_answers_the_roles_question(self):
+        pid = self.question(card=True, to=["ann"])
+        self.press_record(pid, "answer", uid=self.cathy, part="1", option=1)
+        self.seen(pid, ("aimost_answers", {"1": {"option": 1, "by": "cathy", "user_id": self.cathy, "at": 1}}))
+        (e,) = self.events()
+        self.assertEqual((e["kind"], e["from"], e["role"]), ("answer", "cathy", "person"))
+        self.assertEqual(askstore.asks(self.role)["ask-1"]["state"], "answered")
+
+    def test_a_confirmer_declines_the_roles_question(self):
+        pid = self.question(parts=2, card=True, to=["ann"])
+        self.press_record(pid, "answer", uid=self.cathy, declined=True)
+        self.seen(pid, ("aimost_declined", {"by": "cathy", "user_id": self.cathy, "at": 1}))
+        (e,) = self.events()
+        self.assertEqual((e["kind"], e["declined"]), ("answer", True))
+        self.assertEqual(askstore.asks(self.role)["ask-1"]["state"], "declined")
+
+    def test_a_confirmer_opens_a_discussion(self):
+        pid = self.question(card=True, to=["ann"])
+        self.press_record(pid, "discuss", uid=self.cathy)
+        self.seen(pid, ("aimost_discuss", {self.cathy: {"at": 1, "by": "cathy"}}))
+        (e,) = self.events()
+        self.assertEqual((e["kind"], e["role"]), ("discuss", "person"))
+        self.assertEqual([v["user"] for v in askstore.discussions("t").values()], ["cathy"])
+
     def test_the_deadline_goes_through_the_edge(self):
         self.start_edge()
         out = postmod.Poster("deployer", via="t", warn=lambda m: None).ask(
@@ -928,6 +952,13 @@ class QuestionButton(ChatWorld, IsolatedTest):
         self.press_record(pid, "question", uid=self.eve, text="which hosts?")
         waiting.on_post(self.conn(), json.loads(json.dumps(self.chat.posts[pid])), force=True)
         self.assertEqual(self.events(), [])
+
+    def test_a_confirmer_asks_about_the_card(self):
+        pid = self.question(card=True, to=["ann"])
+        self.press_record(pid, "question", uid=self.cathy, text="which hosts?")
+        waiting.on_post(self.conn(), json.loads(json.dumps(self.chat.posts[pid])), force=True)
+        (e,) = self.events()
+        self.assertEqual((e["kind"], e["from"], e["text"], e["role"]), ("question", "cathy", "which hosts?", "person"))
 
     def test_a_question_on_a_confirmation_card_reaches_the_session(self):
         c = self.confirmed("a1b2c3d4", commands=["x"], card=True, save=False)
