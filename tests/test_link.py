@@ -139,14 +139,14 @@ class Rules(IsolatedTest):
 
     def test_loop_guard(self):
         posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
-                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 8)]
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 22)]
         x = fake_link(threads={"R": posts})
-        p = {"id": "p7", "root_id": "R", "create_at": 7, "channel_id": "C"}
+        p = {"id": "p21", "root_id": "R", "create_at": 21, "channel_id": "C"}
         self.assertTrue(x.loop_guard(p, "deployer", self.CH))
         self.assertTrue(x.loop_guard(p, "deployer", self.CH))
         self.assertEqual(len([s for s in x.sent if isinstance(s[2], dict) and "waiting for a person" in s[2].get("message", "")]), 1,
                          "said once per thread")
-        self.assertFalse(x.loop_guard(dict(p, id="p6", create_at=6), "deployer", self.CH), "six in a row — fine")
+        self.assertFalse(x.loop_guard(dict(p, id="p20", create_at=20), "deployer", self.CH), "twenty in a row — fine")
         x.loop_free = {"agents"}
         self.assertFalse(x.loop_guard(p, "deployer", {"name": "agents", "type": "O"}))
         posts[3]["props"] = {"aimost_answers": {"1": {"user_id": "OWN"}}}
@@ -155,50 +155,198 @@ class Rules(IsolatedTest):
 
     def _tripped(self, posts):
         x = fake_link(threads={"R": posts})
-        p = {"id": "p7", "root_id": "R", "create_at": 7, "channel_id": "C"}
+        p = {"id": posts[-1]["id"], "root_id": "R", "create_at": posts[-1]["create_at"], "channel_id": "C"}
         with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD"}) as ask:
             self.assertTrue(x.loop_guard(p, "deployer", self.CH))
             self.assertTrue(x.loop_guard(p, "deployer", self.CH))
         self.assertEqual(ask.call_count, 1, "one card per pause")
         return x, p, ask.call_args
 
-    def _press(self, x, option, uid="OWN", at=7.5):
+    def _press(self, x, option, uid="OWN", at=21.5, post="CARD"):
         q = loopcard.load(x)["R"]["q"]
-        x.pressed["CARD"] = [{"kind": "answer", "user_id": uid, "option": option, "at": at}]
-        loopcard.on_answer(x, {"id": "CARD", "channel_id": "C", "props": {P("question"): q}}, "deployer")
+        x.pressed[post] = [{"kind": "answer", "user_id": uid, "option": option, "at": at}]
+        loopcard.on_answer(x, {"id": post, "channel_id": "C", "props": {P("question"): q}}, "deployer")
+
+    def test_the_default_limit_is_twenty(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AIMOST_LINK_LOOP_LIMIT", None)
+            self.assertEqual(loopcard.limit(), 20)
+            self.assertEqual(link.LOOP_LIMIT, 20)
+            os.environ["AIMOST_LINK_LOOP_LIMIT"] = "7"
+            self.assertEqual(loopcard.limit(), 7, "the variable still overrides the limit")
 
     def test_the_loop_guard_asks_the_owner_with_three_buttons(self):
         posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
-                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 8)]
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 22)]
         x, p, call = self._tripped(posts)
         payload = call.args[5]
         self.assertEqual(payload["to"], ["own"])
         self.assertEqual(payload["mention"], ["own"])
         self.assertEqual(payload["spec"]["sink"], loopcard.SINK)
         self.assertEqual(payload["spec"]["parts"][0]["options"],
-                         ["▶️ 6 more posts", "♾️ no limit in this thread", "⏹ stop the thread"])
+                         ["▶️ 20 more posts", "♾️ no limit in this thread", "⏹ stop the thread"])
         self.assertEqual(call.kwargs["root_id"], "R")
         self.assertFalse([s for s in x.sent if isinstance(s[2], dict) and "waiting for a person" in s[2].get("message", "")],
                          "the card, not the line")
 
+    def test_the_ahead_card_comes_one_post_before_the_limit(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 20)]
+        x = fake_link(threads={"R": posts})
+        with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD"}) as ask:
+            self.assertFalse(x.loop_guard(dict(posts[18], root_id="R", channel_id="C"), "deployer", self.CH))
+            ask.assert_not_called()
+            self.assertFalse(x.loop_guard(dict(posts[19], root_id="R", channel_id="C"), "deployer", self.CH),
+                             "the post is delivered: the thread has not stopped")
+        self.assertEqual(ask.call_count, 1)
+        payload = ask.call_args.args[5]
+        self.assertEqual((payload["to"], payload["mention"], payload["spec"]["sink"]), (["own"], ["own"], loopcard.SINK))
+        self.assertEqual(payload["spec"]["parts"][0]["options"],
+                         ["▶️ 20 more posts", "♾️ no limit in this thread", "⏹ stop the thread"])
+        self.assertEqual(ask.call_args.kwargs["root_id"], "R")
+        t = loopcard.load(x)["R"]
+        self.assertTrue(t.get("ahead"))
+        self.assertFalse(t.get("paused"))
+        self.assertTrue(t.get("q"))
+        self.assertEqual(t.get("post"), "CARD")
+        self.assertEqual(x.loop_tail, 19)
+        self.assertFalse([s for s in x.sent if isinstance(s[2], dict) and "waiting for a person" in s[2].get("message", "")],
+                         "no line: the thread goes on and the card is in advance")
+
+    def test_an_ahead_answer_lets_the_thread_go_on_without_a_stop(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 20)]
+        x = fake_link(threads={"R": posts})
+        with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD"}) as ask:
+            self.assertFalse(x.loop_guard(dict(posts[-1], id="p19", root_id="R", channel_id="C"), "deployer", self.CH))
+            self.assertEqual(ask.call_count, 1)
+        self._press(x, 1, at=19.5)
+        t = loopcard.load(x)["R"]
+        self.assertFalse(t.get("paused"))
+        self.assertEqual(t.get("reset_at"), 19.5)
+        self.assertNotIn("ahead", t)
+        self.assertNotIn("q", t)
+        with mock.patch.object(loopcard.cardreq, "ask", side_effect=[{"id": "CARD2"}, {"id": "CARD3"}]) as ask:
+            for i in range(20, 40):      # 19 more posts: the next ahead card; the 20th after the press: no stop
+                posts.append({"id": f"p{i}", "user_id": "BOT", "create_at": i})
+                self.assertFalse(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH),
+                                 f"post {i} goes on")
+            self.assertEqual(ask.call_count, 1, "the ahead card of the new chain, not a stop card")
+            self.assertTrue(loopcard.load(x)["R"].get("ahead"))
+            posts.append({"id": "p40", "user_id": "BOT", "create_at": 40})
+            self.assertTrue(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH),
+                            "twenty-one after the press stops, with no second card")
+        self.assertEqual(ask.call_count, 1, "the card in advance is the card of this stop")
+
+    def test_without_an_answer_the_stop_comes_once_with_no_second_card(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 20)]
+        x = fake_link(threads={"R": posts})
+        x.release_held = mock.Mock()
+        with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD"}) as ask:
+            self.assertFalse(x.loop_guard(dict(posts[-1], id="p19", root_id="R", channel_id="C"), "deployer", self.CH))
+            posts.append({"id": "p20", "user_id": "BOT", "create_at": 20})
+            self.assertFalse(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH))
+            self.assertEqual(x.loop_tail, 20, "the last post let through carries the warning")
+            posts.append({"id": "p21", "user_id": "BOT", "create_at": 21})
+            self.assertTrue(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH))
+            self.assertTrue(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH))
+        self.assertEqual(ask.call_count, 1, "one card for the chain: the ahead one")
+        t = loopcard.load(x)["R"]
+        self.assertTrue(t.get("paused"))
+        self.assertEqual(t.get("post"), "CARD")
+        loopcard.hold(x, "R", "p21", "deployer", "peer", "random")
+        self._press(x, 1, at=21.5)
+        self.assertFalse(loopcard.load(x)["R"].get("paused"))
+        x.release_held.assert_called_once_with({"post": "p21", "who": "deployer", "role": "peer", "channel": "random"})
+
+    def test_stop_pressed_in_advance_stops_at_the_limit_without_a_new_card(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 20)]
+        x = fake_link(threads={"R": posts})
+        with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD"}) as ask:
+            self.assertFalse(x.loop_guard(dict(posts[-1], id="p19", root_id="R", channel_id="C"), "deployer", self.CH))
+            self._press(x, 3, at=19.5)
+            self.assertFalse(loopcard.load(x)["R"].get("paused"), "said in advance: the thread is not stopped yet")
+            posts.append({"id": "p20", "user_id": "BOT", "create_at": 20})
+            self.assertFalse(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH),
+                             "the twentieth post goes on as any under the limit")
+            posts.append({"id": "p21", "user_id": "BOT", "create_at": 21})
+            self.assertTrue(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH),
+                            "the guard stops the thread at its limit, as it would anyway")
+            self.assertTrue(loopcard.load(x)["R"].get("paused"))
+        self.assertEqual(ask.call_count, 1, "stopped as the owner said, no new card")
+        posts.append({"id": "h", "user_id": "H2", "create_at": 22.5})
+        self.assertFalse(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH), "a person's post lifts it")
+        self.assertFalse(loopcard.load(x)["R"].get("paused"))
+
+    def test_no_limit_pressed_in_advance_turns_the_guard_off(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 20)]
+        x = fake_link(threads={"R": posts})
+        with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD"}) as ask:
+            self.assertFalse(x.loop_guard(dict(posts[-1], id="p19", root_id="R", channel_id="C"), "deployer", self.CH))
+            self._press(x, 2, at=19.5)
+            for i in range(20, 30):
+                posts.append({"id": f"p{i}", "user_id": "BOT", "create_at": i})
+                self.assertFalse(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH))
+        self.assertEqual(ask.call_count, 1)
+        self.assertTrue(loopcard.load(x)["R"].get("free"))
+
+    def test_a_person_in_the_thread_ends_the_ahead_card_chain(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 20)]
+        x = fake_link(threads={"R": posts})
+        with mock.patch.object(loopcard.cardreq, "ask", side_effect=[{"id": "CARD"}, {"id": "CARD2"}]) as ask:
+            self.assertFalse(x.loop_guard(dict(posts[-1], id="p19", root_id="R", channel_id="C"), "deployer", self.CH))
+            self.assertEqual(ask.call_count, 1)
+            posts.append({"id": "h", "user_id": "H2", "create_at": 19.5})
+            posts.append({"id": "p20", "user_id": "BOT", "create_at": 20})
+            self.assertFalse(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH))
+            t = loopcard.load(x)["R"]
+            self.assertNotIn("ahead", t)
+            self.assertNotIn("q", t)
+            for i in range(21, 39):     # 19 posts of the new chain after the person's post
+                posts.append({"id": f"p{i}", "user_id": "BOT", "create_at": i})
+                self.assertFalse(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH))
+            self.assertEqual(ask.call_count, 2, "the new chain gets its own ahead card")
+        self.assertTrue(loopcard.load(x)["R"].get("ahead"))
+
+    def test_ahead_card_not_drawn_when_the_edge_is_down_keeps_the_stop_for_later(self):
+        posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 20)]
+        x = fake_link(threads={"R": posts})
+        self.assertFalse(x.loop_guard(dict(posts[-1], id="p19", root_id="R", channel_id="C"), "deployer", self.CH))
+        self.assertNotIn("ahead", loopcard.load(x).get("R", {}))
+        self.assertFalse([s for s in x.sent if isinstance(s[2], dict) and "waiting for a person" in s[2].get("message", "")],
+                         "no line while the thread still goes on")
+        for i in range(20, 22):
+            posts.append({"id": f"p{i}", "user_id": "BOT", "create_at": i})
+        self.assertTrue(x.loop_guard(dict(posts[-1], root_id="R", channel_id="C"), "deployer", self.CH))
+        self.assertEqual(len([s for s in x.sent if isinstance(s[2], dict) and "waiting for a person" in s[2].get("message", "")]),
+                         1, "the stop falls back to the line once")
+
     def test_more_counts_again_from_the_press(self):
         posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
-                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 8)]
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 22)]
         x, p, _ = self._tripped(posts)
-        self._press(x, 1, uid="H2")
+        self._press(x, 1, uid="H2", at=21.5)
         self.assertTrue(x.loop_guard(p, "deployer", self.CH), "a press of someone who is not the owner changes nothing")
-        loopcard.hold(x, "R", "p7", "deployer", "peer", "random")
+        loopcard.hold(x, "R", "p21", "deployer", "peer", "random")
         x.release_held = mock.Mock()
-        self._press(x, 1)
+        self._press(x, 1, at=21.5)
         self.assertFalse(x.loop_guard(p, "deployer", self.CH), "the press is a person's word")
-        x.release_held.assert_called_once_with({"post": "p7", "who": "deployer", "role": "peer", "channel": "random"})
+        x.release_held.assert_called_once_with({"post": "p21", "who": "deployer", "role": "peer", "channel": "random"})
         self.assertNotIn("held", loopcard.load(x)["R"])
-        posts += [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(8, 15)]
-        q = dict(p, id="p14", create_at=14)
+        posts += [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(22, 43)]
         with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD2"}) as ask:
-            self.assertFalse(x.loop_guard(dict(p, id="p13", create_at=13), "deployer", self.CH), "six after the press")
-            self.assertTrue(x.loop_guard(q, "deployer", self.CH), "the seventh after the press asks again")
-        self.assertEqual(ask.call_count, 1)
+            self.assertFalse(x.loop_guard(dict(p, id="p40", create_at=40), "deployer", self.CH),
+                             "nineteen after the press: the card in advance, the thread goes on")
+            self.assertEqual(ask.call_count, 1)
+            self.assertFalse(x.loop_guard(dict(p, id="p41", create_at=41), "deployer", self.CH), "twenty after the press")
+            self.assertTrue(x.loop_guard(dict(p, id="p42", create_at=42), "deployer", self.CH),
+                            "twenty-one after the press stops, with the card already out")
+        self.assertEqual(ask.call_count, 1, "no second card for the stop")
 
     def test_no_limit_holds_for_this_thread_across_a_restart(self):
         posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
@@ -213,45 +361,47 @@ class Rules(IsolatedTest):
 
     def test_stop_keeps_the_thread_paused_without_a_new_card(self):
         posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
-                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 10)]
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 22)]
         x, p, _ = self._tripped(posts)
-        loopcard.hold(x, "R", "p7", "deployer", "peer", "random")
+        loopcard.hold(x, "R", "p21", "deployer", "peer", "random")
         x.release_held = mock.Mock()
         self._press(x, 3)
         x.release_held.assert_not_called()
         with mock.patch.object(loopcard.cardreq, "ask") as ask:
-            self.assertTrue(x.loop_guard(dict(p, id="p9", create_at=9), "deployer", self.CH))
+            self.assertTrue(x.loop_guard(dict(p, id="p22", create_at=22), "deployer", self.CH))
         ask.assert_not_called()
-        posts.append({"id": "h", "user_id": "H1", "create_at": 10})
-        self.assertFalse(x.loop_guard(dict(p, id="h", create_at=10), "deployer", self.CH), "a person's post lifts it")
+        posts.append({"id": "h", "user_id": "H2", "create_at": 22.5})
+        self.assertFalse(x.loop_guard(dict(p, id="h", create_at=22.5), "deployer", self.CH), "a person's post lifts it")
         self.assertFalse(loopcard.load(x)["R"]["paused"])
 
     def test_the_edges_own_buttons_decline_stops_own_answer_goes_on(self):
         posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
-                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 8)]
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 22)]
         x, p, _ = self._tripped(posts)
         q = loopcard.load(x)["R"]["q"]
-        x.pressed["CARD"] = [{"kind": "answer", "user_id": "OWN", "declined": True, "at": 7.5}]
+        x.pressed["CARD"] = [{"kind": "answer", "user_id": "OWN", "declined": True, "at": 21.5}]
         loopcard.on_answer(x, {"id": "CARD", "props": {P("question"): q}}, "deployer")
         self.assertTrue(loopcard.load(x)["R"]["paused"])
         loopcard.save(x, {})
         x, p, _ = self._tripped(posts)
         q = loopcard.load(x)["R"]["q"]
-        x.pressed["CARD"] = [{"kind": "answer", "user_id": "OWN", "text": "go on, but sum up", "at": 7.5}]
+        x.pressed["CARD"] = [{"kind": "answer", "user_id": "OWN", "text": "go on, but sum up", "at": 21.5}]
         loopcard.on_answer(x, {"id": "CARD", "props": {P("question"): q}}, "deployer")
         self.assertFalse(x.loop_guard(p, "deployer", self.CH))
 
     def test_a_person_post_no_bot_got_still_ends_the_pause(self):
         posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
-                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 8)]
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 22)]
         x, p, _ = self._tripped(posts)
-        posts.append({"id": "h", "user_id": "H2", "create_at": 7.2})      # a colleague, no mention: no bot gets it
-        posts += [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(8, 15)]
-        self.assertFalse(x.loop_guard(dict(p, id="p8", create_at=8), "deployer", self.CH))
+        posts.append({"id": "h", "user_id": "H2", "create_at": 21.2})      # a colleague, no mention: no bot gets it
+        posts += [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(22, 43)]
+        self.assertFalse(x.loop_guard(dict(p, id="p22", create_at=22), "deployer", self.CH))
         self.assertFalse(loopcard.load(x)["R"]["paused"])
         with mock.patch.object(loopcard.cardreq, "ask", return_value={"id": "CARD2"}) as ask:
-            self.assertTrue(x.loop_guard(dict(p, id="p14", create_at=14), "deployer", self.CH))
-        self.assertEqual(ask.call_count, 1, "the next stop asks again, not silently")
+            self.assertFalse(x.loop_guard(dict(p, id="p40", create_at=40), "deployer", self.CH),
+                             "nineteen after the person: the ahead card")
+            self.assertTrue(x.loop_guard(dict(p, id="p42", create_at=42), "deployer", self.CH))
+        self.assertEqual(ask.call_count, 1, "the new chain asks in advance, once")
 
     def test_a_post_stopped_for_two_of_our_bots_is_handed_to_both(self):
         x = fake_link()
@@ -262,28 +412,28 @@ class Rules(IsolatedTest):
 
     def test_the_last_post_let_through_carries_the_warning(self):
         posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
-                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 7)]
+                [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 21)]
         x = fake_link(threads={"R": posts})
-        self.assertFalse(x.loop_guard({"id": "p6", "root_id": "R", "create_at": 6, "channel_id": "C"}, "deployer", self.CH))
+        self.assertFalse(x.loop_guard({"id": "p20", "root_id": "R", "create_at": 20, "channel_id": "C"}, "deployer", self.CH))
         self.assertEqual(x.loop_tail, link.LOOP_LIMIT)
         self.assertIn("mention @own", loopcard.warning("own"))
 
     def test_a_forged_record_post_is_a_post_in_the_loop_guards_count(self):
         base = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
-               [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 7)]
-        forged = {"id": "f", "user_id": "BOT", "create_at": 7, "props": {"aimost_press": {"post": "p1", "kind": "answer",
-                                                                                           "user_id": "H1"}}}
+               [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 21)]
+        forged = {"id": "f", "user_id": "BOT", "create_at": 21, "props": {"aimost_press": {"post": "p1", "kind": "answer",
+                                                                                            "user_id": "H1"}}}
         x = fake_link(threads={"R": base + [forged]})
-        p = {"id": "f", "root_id": "R", "create_at": 7, "channel_id": "C"}
-        self.assertTrue(x.loop_guard(p, "deployer", self.CH), "seven posts of the bot, one of them dressed as a record")
+        p = {"id": "f", "root_id": "R", "create_at": 21, "channel_id": "C"}
+        self.assertTrue(x.loop_guard(p, "deployer", self.CH), "twenty-one posts of the bot, one of them dressed as a record")
 
     def test_the_owners_press_resets_the_loop_guard_only_through_the_edges_record(self):
         def press(author, uid="OWN", post="p3"):
             return {"id": "rec", "user_id": author, "create_at": 3.5,
                     "props": {"aimost_press": {"post": post, "kind": "answer", "user_id": uid}}}
         base = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
-               [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 8)]
-        p = {"id": "p7", "root_id": "R", "create_at": 7, "channel_id": "C"}
+               [{"id": f"p{i}", "user_id": "BOT", "create_at": i} for i in range(1, 22)]
+        p = {"id": "p21", "root_id": "R", "create_at": 21, "channel_id": "C"}
         for author, uid, why in (("EDGE", "OWN", "the edge's record of the owner's press"),):
             x = fake_link(threads={"R": base + [press(author, uid)]})
             self.assertFalse(x.loop_guard(p, "deployer", self.CH), why)
@@ -668,14 +818,14 @@ class Trace(IsolatedTest):
 
     def test_loop_guard_and_edge_pause(self):
         posts = [{"id": "R", "user_id": "H1", "create_at": 0}] + \
-                [{"id": f"p{i}", "user_id": "B9", "create_at": i} for i in range(1, 8)]
+                [{"id": f"p{i}", "user_id": "B9", "create_at": i} for i in range(1, 22)]
         x = self.world(threads={"R": posts})
-        p = {"id": "p7", "message": "@me-deployer again", "root_id": "R", "user_id": "B9", "create_at": 7, "update_at": 7,
+        p = {"id": "p21", "message": "@me-deployer again", "root_id": "R", "user_id": "B9", "create_at": 21, "update_at": 21,
              "channel_id": "C"}
         x.role = lambda uid, who=None: "peer"
         x.on_post(p, "deployer", {"since": 0, "seen": [], "got": []}, self.CH_RND, 0)
         (g,) = self.recs("not-routed")
-        self.assertEqual((g["data"]["rule"], g["post"], g["thread"]), ("loop-guard", "p7", "R"))
+        self.assertEqual((g["data"]["rule"], g["post"], g["thread"]), ("loop-guard", "p21", "R"))
         x2 = self.world()
         x2.edge_paused = lambda p, who: True
         self.post(x2, "@me-deployer hi", ch=self.CH_RND, pid="q" * 26)

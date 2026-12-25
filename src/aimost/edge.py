@@ -28,7 +28,7 @@ Environment:
                          post in its thread (``on`` by default); a press on a bot's post (the pin) is always a post
     EDGE_RELOAD_S        how often the edge checks its own code and re-executes on change (1; 0 — never)
     EDGE_UNFOLLOW_EVERY_S  period of the /unfollow sweep (900; 0 — no sweep thread)
-    EDGE_LOOP            ``off`` — no loop arbiter; EDGE_LOOP_EVERY_S (20), EDGE_LOOP_LIMIT (6), EDGE_LOOP_RENEW_S (6 h),
+    EDGE_LOOP            ``off`` — no loop arbiter; EDGE_LOOP_EVERY_S (20), EDGE_LOOP_LIMIT (20), EDGE_LOOP_RENEW_S (6 h),
                          EDGE_LOOP_FREE_CHANNELS, EDGE_CHANNEL_OWNERS (``<channel>:<bot login>``) — see ``looparb``
     EDGE_OFFLINE_EVERY_S  period of the offline watcher (60; 0 — off; see ``offline``)
     The admin plugin's sweep (``aimost_admin.executor``) also reads: EDGE_STATUS_TTL_H (24) — hours after its outcome the

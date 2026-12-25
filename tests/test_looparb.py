@@ -49,46 +49,46 @@ def ping_pong(w, channel, n=8, mention=True):
 class Chain(unittest.TestCase):
     def test_bots_of_two_people_answering_each_other(self):
         w = world()
-        root = ping_pong(w, w.ch, 8)
+        root = ping_pong(w, w.ch, 22)
         w.arb.pass_()
         mark = w.c.posts[root]["props"].get(P("loop_pause"))
-        self.assertTrue(mark, "seven links — a pause")
-        self.assertEqual((mark["authors"], mark["owners"], mark["links"]), (["ann-dev", "bob-ops"], ["ann", "bob"], 7))
-        self.assertEqual(len([x for x in w.c.posts.values() if x["root_id"] == root]), 8, "no post in the thread")
+        self.assertTrue(mark, "twenty-one links — a pause")
+        self.assertEqual((mark["authors"], mark["owners"], mark["links"]), (["ann-dev", "bob-ops"], ["ann", "bob"], 21))
+        self.assertEqual(len([x for x in w.c.posts.values() if x["root_id"] == root]), 22, "no post in the thread")
         self.assertIn(root, w.arb._prefs(w.c.me, looparb.PAUSE_CAT))
 
-    def test_six_links_are_not_a_loop(self):  # seven bot posts
+    def test_twenty_links_are_not_a_loop(self):  # twenty-one bot posts
         w = world()
-        root = ping_pong(w, w.ch, 7)
+        root = ping_pong(w, w.ch, 21)
         w.arb.pass_()
         self.assertNotIn(P("loop_pause"), w.c.posts[root]["props"])
 
     def test_without_mentions_only_bots_of_the_same_owner(self):
         w = world()
         root = w.c.post(w.ch, w.ann, "go")
-        for i in range(9):     # two bots of ann: after the first mentions they keep answering without @
+        for i in range(22):    # two bots of ann: after the first mentions they keep answering without @
             who, other = (w.a, "ann-qa") if i % 2 == 0 else (w.a2, "ann-dev")
             w.c.post(w.ch, who, f"@{other} ok" if i < 2 else "ok", root=root)
         w.arb.pass_()
         self.assertTrue(w.c.posts[root]["props"].get(P("loop_pause")), "same owner: a talk partner counts without @")
         w2 = world()
-        r2 = ping_pong(w2, w2.ch, 9, mention=False)
+        r2 = ping_pong(w2, w2.ch, 22, mention=False)
         w2.arb.pass_()
         self.assertNotIn(P("loop_pause"), w2.c.posts[r2]["props"], "bots of different people: only @ counts")
 
     def test_reports_to_people_are_not_a_loop(self):
         w = world()
         root = w.c.post(w.ch, w.ann, "deploy")
-        for i in range(8):     # b reports to a, a never addresses b
+        for i in range(22):    # b reports to a, a never addresses b
             w.c.post(w.ch, w.b if i % 2 == 0 else w.a, "@ann-dev done" if i % 2 == 0 else "noted", root=root)
         w.arb.pass_()
         self.assertNotIn(P("loop_pause"), w.c.posts[root]["props"])
 
     def test_a_person_or_a_reaction_breaks_the_chain(self):
         w = world()
-        root = ping_pong(w, w.ch, 5)
+        root = ping_pong(w, w.ch, 22)
         w.c.post(w.ch, w.bob, "hm", root=root)
-        for i in range(5):
+        for i in range(10):
             w.c.post(w.ch, w.a if i % 2 == 0 else w.b, "@bob-ops x" if i % 2 == 0 else "@ann-dev y", root=root)
         w.arb.pass_()
         self.assertNotIn(P("loop_pause"), w.c.posts[root]["props"])
@@ -101,9 +101,9 @@ class Chain(unittest.TestCase):
     def test_a_press_breaks_the_chain_only_through_the_edges_record(self):
         for how in ("claim", "record"):
             w = world()
-            root = ping_pong(w, w.ch, 8)
+            root = ping_pong(w, w.ch, 22)
             bots = sorted((x for x in w.c.posts.values() if x["root_id"] == root), key=lambda x: x["create_at"])
-            mid = bots[4]
+            mid = bots[10]
             if how == "claim":
                 mid["props"][P("answers")] = {"1": {"user_id": w.ann, "option": 1}}
             else:
@@ -115,8 +115,8 @@ class Chain(unittest.TestCase):
 
     def test_dms_and_free_channels_are_not_read(self):
         w = world(free="agents")
-        ping_pong(w, w.dm, 8)
-        ping_pong(w, w.free, 8)
+        ping_pong(w, w.dm, 22)
+        ping_pong(w, w.free, 22)
         w.arb.pass_()
         read = {p for m, p in w.c.calls if p.startswith("/channels/") and "/posts" in p}
         self.assertFalse(any(w.dm in p or w.free in p for p in read))
@@ -124,9 +124,15 @@ class Chain(unittest.TestCase):
 
 
 class Mark(unittest.TestCase):
+    def test_the_limit_is_twenty_by_default_and_env_overrides(self):
+        w = world()
+        self.assertEqual(w.arb.limit, 20)
+        e = edgemod.Edge(env={"EDGE_SECRET": SECRET, "EDGE_LOOP_LIMIT": "3"}, call=w.c, log=lambda m: None)
+        self.assertEqual(looparb.Arbiter(e).limit, 3, "the variable still overrides the limit")
+
     def test_signature_and_age(self):
         w = world()
-        root = ping_pong(w, w.ch, 8)
+        root = ping_pong(w, w.ch, 22)
         w.arb.pass_()
         rp = w.c.posts[root]
         conn = {"EDGE_SECRET": SECRET}
@@ -141,7 +147,7 @@ class Mark(unittest.TestCase):
 
     def test_a_mark_the_edge_did_not_set_is_removed(self):
         w = world()
-        root = ping_pong(w, w.ch, 8)
+        root = ping_pong(w, w.ch, 22)
         w.arb.pass_()
         mark = w.c.posts[root]["props"][P("loop_pause")]
         w.arb.clear()
@@ -153,7 +159,7 @@ class Mark(unittest.TestCase):
 
     def test_renewed(self):
         w = world()
-        root = ping_pong(w, w.ch, 8)
+        root = ping_pong(w, w.ch, 22)
         w.arb.pass_()
         first = w.c.posts[root]["props"][P("loop_pause")]
         w.arb.pass_(now=time.time() + 7 * 3600)
@@ -166,7 +172,7 @@ class Mark(unittest.TestCase):
 class Lifting(unittest.TestCase):
     def test_a_person_in_the_thread(self):
         w = world()
-        root = ping_pong(w, w.ch, 8)
+        root = ping_pong(w, w.ch, 22)
         w.arb.pass_()
         w.c.post(w.ch, w.bob, "stop it", root=root)
         w.arb.pass_()
@@ -175,7 +181,7 @@ class Lifting(unittest.TestCase):
 
     def test_continue_only_by_an_owner(self):
         w = world()
-        root = ping_pong(w, w.ch, 8)
+        root = ping_pong(w, w.ch, 22)
         w.arb.pass_()
         eve = w.c.user("eve")
         self.assertIn("owner", w.arb.cont(root, eve))
@@ -192,7 +198,7 @@ class Lifting(unittest.TestCase):
 
     def test_continue_through_the_edge(self):
         w = world()
-        root = ping_pong(w, w.ch, 8)
+        root = ping_pong(w, w.ch, 22)
         w.arb.pass_()
         looparb._ARB[id(w.e)] = w.arb
         self.addCleanup(looparb._ARB.pop, id(w.e), None)
@@ -208,7 +214,7 @@ class Bridge(IsolatedTest):
     def setUp(self):
         super().setUp()
         self.w = world()
-        self.root = ping_pong(self.w, self.w.ch, 8)
+        self.root = ping_pong(self.w, self.w.ch, 22)
         self.w.arb.pass_()
 
     def link(self, owner="ann"):

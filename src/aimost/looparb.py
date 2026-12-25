@@ -10,7 +10,7 @@ messages, not ``EDGE_LOOP_FREE_CHANNELS``) and counts, per thread, the chain of 
 * a link is a post of B after another bot's post addressed to B; the chain goes on when its last link addresses the author
   of the next one. A person's post, or a bot post a person touched (an answer button, a confirmation, a reaction), breaks it.
 
-More than ``EDGE_LOOP_LIMIT`` (6) links, at least two authors — a signed mark ``<prefix>_loop_pause`` on the thread root
+More than ``EDGE_LOOP_LIMIT`` (20) links, at least two authors — a signed mark ``<prefix>_loop_pause`` on the thread root
 (no post in the thread). Bridges do not wake roles by bot posts of a paused thread; the mark's owners see it as a line in
 "Waiting for you" with "continue". It is lifted by a person's post in the thread or by "continue" pressed by one of the
 mark's owners. Active pauses live in the edge bot's preferences (``<prefix>_loop_pause/<root>``), lifted-by-button ones —
@@ -81,7 +81,7 @@ class Arbiter:
     def __init__(self, edge):
         e = edge.env
         self.edge = edge
-        self.limit = int(e.get("EDGE_LOOP_LIMIT", "6"))
+        self.limit = int(e.get("EDGE_LOOP_LIMIT", "20"))
         self.every = float(e.get("EDGE_LOOP_EVERY_S", "20"))
         self.renew = float(e.get("EDGE_LOOP_RENEW_S", str(6 * 3600)))
         self.tail = int(e.get("EDGE_LOOP_TAIL", "200"))   # a long thread: its root and its tail only
