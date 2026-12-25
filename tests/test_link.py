@@ -50,6 +50,48 @@ class Routes(unittest.TestCase):
         self.assertEqual(link.mentions({"message": "@ann, @bob.x and a@mail.org @here"}), {"ann", "bob.x"})
 
 
+class RouteCheck(ChatWorld, IsolatedTest):
+    """A rule's channel is looked for among the channels the role's bot is in, whatever team they belong to: a bot of a
+    connection reads every team it joined, so a rule naming a channel of another team stays on."""
+
+    def setUp(self):
+        super().setUp()
+        self.chat_world()
+
+    def link_with(self, *lines):
+        (paths.config_dir() / "connections" / "t.routes").write_text("\n".join(lines) + "\n")
+        with redirect_stderr(self.err):
+            return link.Link(self.conn())
+
+    def test_a_channel_of_another_team_keeps_the_rule_on(self):
+        eng = self.chat.team("english")
+        self.chat.channel(eng, "general", "O", {self.ann, self.bot})
+        self.err = io.StringIO()
+        x = self.link_with("dm -> self", "mention -> self", "top general -> deployer", "thread -> self")
+        self.assertEqual([r["line"] for r in x.rules()],
+                         ["dm -> self", "mention -> self", "top general -> deployer", "thread -> self"])
+        self.assertNotIn("is off", self.err.getvalue())
+        self.assertEqual(x.relevant({"id": "P", "message": "hello", "root_id": "", "user_id": self.ann}, "deployer",
+                                    {"name": "general", "type": "O"}), "channel")
+
+    def test_a_channel_the_role_bot_is_not_in_is_off(self):
+        eng = self.chat.team("english")
+        self.chat.channel(eng, "ops", "O", {self.ann, self.rogue})     # another role's bot is there, not this one
+        self.err = io.StringIO()
+        x = self.link_with("dm -> self", "top ops -> deployer", "thread -> self")
+        self.assertEqual([r["line"] for r in x.rules()], ["dm -> self", "thread -> self"])
+        self.assertIn("ops", self.err.getvalue())
+        self.assertIn("is off", self.err.getvalue())
+
+    def test_a_server_error_keeps_the_rule_on(self):
+        eng = self.chat.team("english")
+        self.chat.channel(eng, "general", "O", {self.ann, self.bot})
+        self.chat.fail_once = [rf"GET /users/{self.bot}/channels"]
+        self.err = io.StringIO()
+        x = self.link_with("dm -> self", "top general -> deployer", "thread -> self")
+        self.assertEqual([r["line"] for r in x.rules()], ["dm -> self", "top general -> deployer", "thread -> self"])
+
+
 def fake_link(c=None, threads=None, humans=None):
     """A Link without a server: one role ``deployer`` (bot id BOT), owner OWN."""
     x = link.Link.__new__(link.Link)

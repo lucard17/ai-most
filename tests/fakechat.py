@@ -285,6 +285,14 @@ class Chat:
                 if c["team_id"] == r.group(1) and c["name"] == r.group(2):
                     return c
             raise err(path, 404)
+        if method == "GET" and m(r"/teams/name/([^/]+)/channels/name/([^/]+)"):
+            r = m(r"/teams/name/([^/]+)/channels/name/([^/]+)")
+            for t in self.teams.values():
+                if t["name"] == r.group(1):
+                    for c in self.channels.values():
+                        if c["team_id"] == t["id"] and c["name"] == r.group(2):
+                            return c
+            raise err(path, 404)
         if method == "GET" and m(rf"/channels/{I}"):
             c = self.channels.get(m(rf"/channels/{I}").group(1))
             if not c:

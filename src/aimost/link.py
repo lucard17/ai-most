@@ -13,7 +13,8 @@ matches add up:
     mention -> self                    the role's bot is mentioned
     mention @owner <channel>|* -> R    the role's people (OWNER, the role's CO_OWNERS) mentioned at the top level
     mention @<login> <channel>|* -> R
-    top <channel> -> R                 a person's top-level post in the channel, except people talking to each other
+    top <channel> -> R                 a person's top-level post in the channel, except people talking to each other; the
+                                       channel is one the role's bot is in, in any team it joined (not only ``TEAM``)
     thread -> self                     a thread whose root the role's bot wrote or that reached the role by a rule above
 
 The default set: ``dm``, ``mention``, ``top <channel> -> <role>`` for each ``CHANNEL_OWNERS=<channel>:<role>``, ``thread``.
@@ -332,23 +333,25 @@ class Link:
 
     # ── routes ─────────────────────────────────────────────────────────────────────────────────────────────────────
     def check_routes(self) -> None:
-        """A role not admitted or without a bot, a channel missing from the team — a warning, the rule is off."""
-        chans: Dict[str, bool] = {}
+        """A role not admitted or without a bot, a channel the role's bot is not in — a warning, the rule is off.
+        A bot reads the channels it is in across all teams, so its channel names decide, not the connection's TEAM."""
+        chans: Dict[Tuple[str, str], bool] = {}
         for r in self.routes:
             role = r.get("role")
             if role and role != "self" and role not in self.bots:
                 r["off"] = f"role {role} is not admitted by the connection or has no bot"
             elif r.get("chan") and r["chan"] != "*":
-                if r["chan"] not in chans:
+                key = (role or "", r["chan"])
+                if key not in chans:
                     try:
-                        self.api("GET", f"/teams/name/{self.c['TEAM']}/channels/name/{r['chan']}")
-                        chans[r["chan"]] = True
+                        names = {c.get("name") for c in self.api("GET", f"/users/{self.ids[role]}/channels", who=role)}
+                        chans[key] = r["chan"] in names
                     except urllib.error.HTTPError as e:
-                        chans[r["chan"]] = e.code != 404
+                        chans[key] = e.code != 404
                     except Exception:
-                        chans[r["chan"]] = True        # a network failure is no reason to switch a rule off
-                if not chans[r["chan"]]:
-                    r["off"] = f"channel {r['chan']} is not in the team"
+                        chans[key] = True        # a network failure is no reason to switch a rule off
+                if not chans[key]:
+                    r["off"] = f"channel {r['chan']} is not one the bot of {role} is in"
             if r.get("off"):
                 log(f"[{self.name}] rule “{r['line']}” is off: {r['off']}")
 
