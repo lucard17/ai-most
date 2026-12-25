@@ -20,8 +20,9 @@ The default set: ``dm``, ``mention``, ``top <channel> -> <role>`` for each ``CHA
 Someone else's thread reaches the role only by a mention, or in full after ``aimost inbox follow``; ``mute`` silences a
 thread except mentions. A post by another bot (a colleague's agent) — only when it mentions the role's bot, as ``peer``;
 other bots' posts (buttons, CI, automation) — never. Not delivered: own posts, system posts, webhook posts, progress posts,
-and everything after ``AIMOST_LINK_LOOP_LIMIT`` (6) agent posts in a row in a thread without a person — then the owner gets
-a card "N more / no limit in this thread / stop" (``loopcard``; not in ``LOOP_FREE_CHANNELS``).
+and everything after ``AIMOST_LINK_LOOP_LIMIT`` (20) agent posts in a row in a thread without a person — then the owner
+gets a card "N more / no limit in this thread / stop" (``loopcard``; not in ``LOOP_FREE_CHANNELS``), in advance one
+post before the limit.
 
 **Receipts** — reactions of the addressee's bot: 📬 in the inbox (⌨️ — the role is in CLI mode), 👀 read (inbox ack),
 ⚠️ an owner's post reached nobody where an agent was expected, or mentions a ``@name`` that does not exist.
@@ -60,7 +61,7 @@ from .names import P
 
 Connection = connections.Connection
 
-LOOP_LIMIT = int(os.environ.get("AIMOST_LINK_LOOP_LIMIT", "6"))
+LOOP_LIMIT = int(os.environ.get("AIMOST_LINK_LOOP_LIMIT", "20"))
 EVERY_S = float(os.environ.get("AIMOST_LINK_EVERY_S", "3"))
 FULL_S = float(os.environ.get("AIMOST_LINK_FULL_S", "60"))
 RETRY_S = float(os.environ.get("AIMOST_LINK_RETRY_S", "30"))
@@ -485,8 +486,9 @@ class Link:
         jsave(path, loops)
 
     def loop_guard(self, p: dict, who: str, ch: Optional[dict] = None) -> bool:
-        """True — the post is stopped: more than ``LOOP_LIMIT`` agent posts in a row without a person (``loopcard`` asks the
-        owner what next). ``loop_tail`` keeps the count for the warning on the last post let through."""
+        """True — the post is stopped: more than ``LOOP_LIMIT`` agent posts in a row without a person (``loopcard`` asks
+        the owner what next; the card comes in advance one post short of the limit, ``loopcard.ahead``). ``loop_tail``
+        keeps the count for the warning on the last post let through."""
         self.loop_tail = 0
         root = p.get("root_id")
         if not root or (ch or {}).get("name") in self.loop_free or loopcard.is_free(self, root):
@@ -501,11 +503,14 @@ class Link:
             else:
                 break
         self.loop_tail = tail
-        if tail <= LOOP_LIMIT:
+        if tail > LOOP_LIMIT:
+            loopcard.trip(self, p, who, root)
+            return True
+        if tail >= LOOP_LIMIT - 1:
+            loopcard.ahead(self, p, who, root, tail)    # the card in advance; the post itself goes on
+        else:
             loopcard.lift(self, root)        # a chain under the limit: whatever broke it, the pause is over
-            return False
-        loopcard.trip(self, p, who, root)
-        return True
+        return False
 
     # ── reactions ──────────────────────────────────────────────────────────────────────────────────────────────────
     def reaction_target(self, p: dict, who: str) -> Optional[str]:
