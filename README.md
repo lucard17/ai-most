@@ -16,6 +16,7 @@ Waking a closed session of any harness — the adapter interface, the wake regis
 What the contract asks of a harness, and why — [docs/harnesses.md](docs/harnesses.md).
 How the bridge decides who may make a session act — the weight of words, the read-only peer turn, buttons before dangerous commands — [docs/authority.md](docs/authority.md).
 Alarms a role can rely on — reminders kept by the bridge that wake the role through its inbox, set with `aimost remind` or `/agent remind` — [docs/reminders.md](docs/reminders.md).
+Service direct messages the bridge sends the owner on its own — one post per cause, edited on a repeat and deleted when the cause passes or its term ends (`AIMOST_NOTICE_TTL_H`, 24 h) — [docs/notices.md](docs/notices.md).
 
 ## How it fits together
 

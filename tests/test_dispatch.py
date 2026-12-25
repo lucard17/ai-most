@@ -12,15 +12,50 @@ import shutil
 import subprocess
 import sys
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from fakes import SessionTest
+from helpers import IsolatedTest
+from noticeworld import notice_world
 
-from aimost import adapters, dispatch, hours, inbox, paths, trace, turn_origin, wakecourier
+from aimost import adapters, dispatch, hours, inbox, notices, paths, trace, turn_origin, wakecourier
 from aimost.adapters import claude as claude_adapter
 from aimost.adapters import codex as codex_adapter
+
+
+class FakeNotices:
+    """An in-memory owner-notice store: one record per key, the last text wins (an edit), close drops it."""
+
+    def __init__(self):
+        self.recs = {}
+        self.calls = []
+
+    def tell(self, key, text, *, via, role, now=None):
+        rec = {"key": key, "text": text, "via": via, "role": role, "at": time.time() if now is None else now}
+        self.recs[key] = rec
+        self.calls.append(("tell", key, text))
+        return dict(rec)
+
+    def close(self, key, *, now=None):
+        self.calls.append(("close", key))
+        self.recs.pop(key, None)
+        return True
+
+    def close_prefix(self, prefix, *, now=None):
+        keys = [k for k in self.recs if k.startswith(prefix)]
+        for k in keys:
+            self.calls.append(("close", k))
+            self.recs.pop(k, None)
+        return len(keys)
+
+    def keys(self, prefix=""):
+        return sorted(k for k in self.recs if k.startswith(prefix))
+
+    def sweep(self, now=None):
+        return 0
 
 
 class DispatchTest(SessionTest):
@@ -35,6 +70,11 @@ class DispatchTest(SessionTest):
         dispatch._wake_memo.clear()
         dispatch._told.clear()
         paths.config_dir().mkdir(parents=True)
+        self.nrecs = FakeNotices()
+        for fn in ("tell", "close", "close_prefix", "keys", "sweep"):
+            p = mock.patch.object(notices, fn, getattr(self.nrecs, fn))
+            p.start()
+            self.addCleanup(p.stop)
         self.wake_list("steward")
         self.sid = self.session("steward", sid="SID-1")
         self.box = inbox.Inbox("steward")
@@ -77,6 +117,12 @@ class DispatchTest(SessionTest):
             return (self.tmp / "posted").read_text()
         except FileNotFoundError:
             return ""
+
+    def notice(self, key):
+        return (self.nrecs.recs.get(key) or {}).get("text", "")
+
+    def notices_text(self):
+        return "\n".join(r["text"] for r in self.nrecs.recs.values())
 
 
 SEP = "\x1f"
@@ -173,23 +219,28 @@ class WakeAlert(DispatchTest):
         for _ in range(4):
             self.once(**env)
         self.assertIn("claude nudge failed (claude -p exit 1)", self.dlog())
-        self.assertEqual(self.posted(), "", "below the threshold: log only")
+        self.assertEqual(self.notices_text(), "", "below the threshold: log only")
         self.once(**env)
         self.assertIn("ALERT wake steward", self.dlog())
-        p = self.posted()
+        p = self.notice("alert:steward:-p")
         self.assertIn("steward", p)
         self.assertEqual(p.count("in a row"), 1)
+        told = lambda: len([c for c in self.nrecs.calls if c[:2] == ("tell", "alert:steward:-p")])
+        self.assertEqual(told(), 1)
         self.once(**env)  # the sixth failure — cooldown, no second DM
-        self.assertEqual(self.posted().count("in a row"), 1)
-        self.claude_fails(failing=False)  # the wake succeeds — the streak resets
+        self.assertEqual(told(), 1)
+        self.assertEqual(self.notice("alert:steward:-p").count("in a row"), 1)
+        self.claude_fails(failing=False)  # the wake succeeds — the streak resets and the notice goes
         self.once(**env)
+        self.assertNotIn("alert:steward:-p", self.nrecs.recs)
         self.claude_fails()
         self.box.put("three", via="chan9")
         for _ in range(4):
             self.once(**env)
-        self.assertEqual(self.posted().count("in a row"), 1, "a fresh streak below the threshold after a reset")
+        self.assertEqual(told(), 1, "a fresh streak below the threshold after a reset")
         self.once(**env)
-        self.assertEqual(self.posted().count("in a row"), 2, "a new full streak alerts again")
+        self.assertEqual(told(), 2, "a new full streak alerts again as a new notice")
+        self.assertEqual(self.notice("alert:steward:-p").count("in a row"), 1)
 
     def streak_to_the_threshold(self, via="chan9"):
         self.claude_fails()
@@ -211,20 +262,20 @@ class WakeAlert(DispatchTest):
             self.assertEqual(dm.call_count, 1, "the next failure inside the cooldown adds none")
 
     def test_the_relay_carries_the_alert_when_the_roles_post_failed(self):
-        (self.tmp / "post").write_text('#!/bin/sh\nexit 1\n')
-        with mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:
+        with mock.patch.object(dispatch.notices, "tell", side_effect=RuntimeError("post failed")), \
+                mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:
             self.streak_to_the_threshold()
             self.assertEqual(dm.call_count, 1)
 
     def test_the_roles_bot_alone_when_it_can_speak(self):
         with mock.patch.object(dispatch, "_dm_owner", return_value=True) as dm:
             self.streak_to_the_threshold()
-            self.assertEqual(self.posted().count("in a row"), 1)
+            self.assertEqual(self.notice("alert:steward:-p").count("in a row"), 1)
             self.assertEqual(dm.call_count, 0, "one message, not two")
 
     def test_an_alert_that_goes_out_nowhere_is_logged_once_and_never_raises(self):
-        (self.tmp / "post").write_text('#!/bin/sh\nexit 1\n')
-        with mock.patch.object(dispatch, "_dm_owner", return_value=False) as dm:
+        with mock.patch.object(dispatch.notices, "tell", side_effect=RuntimeError("no connection")), \
+                mock.patch.object(dispatch, "_dm_owner", return_value=False) as dm:
             self.streak_to_the_threshold()
             self.once()
             self.assertEqual(dm.call_count, 1)
@@ -342,12 +393,14 @@ class Courier(DispatchTest):
     def test_a_courier_fault_streak_alerts_while_the_fallback_succeeds(self):
         self.mode("garbage")
         self.wake_n(4)
-        self.assertEqual(self.posted(), "")
+        self.assertEqual(self.notices_text(), "")
         self.wake_n(1)
         self.assertRegex(self.dlog(), r"ALERT wake steward: 5 failures in a row \(courier\)")
-        self.assertEqual(self.posted().count("(courier)"), 1)
+        self.assertEqual(self.notice("alert:steward:courier").count("(courier)"), 1)
+        told = lambda: len([c for c in self.nrecs.calls if c[:2] == ("tell", "alert:steward:courier")])
+        self.assertEqual(told(), 1)
         self.wake_n(1)
-        self.assertEqual(self.posted().count("(courier)"), 1, "inside the cooldown")
+        self.assertEqual(told(), 1, "inside the cooldown")
         self.assertEqual(self.n("-p --model haiku"), 6, "every wake was still delivered")
 
     def test_a_courier_alert_does_not_hide_the_alert_that_events_are_not_delivered(self):
@@ -356,14 +409,14 @@ class Courier(DispatchTest):
         self.mode("garbage")
         (self.tmp / "claude" / "model_rc").write_text("1")
         self.wake_n(5)
-        posted = self.posted()
+        posted = self.notices_text()
         self.assertIn("are not delivered", posted)
-        self.assertNotIn("the model messenger delivers the wakes meanwhile", posted.split("are not delivered")[0] + "x"
-                         if False else "")
         self.assertEqual(posted.count("not delivered"), 1)
         self.assertGreater(self.streaks()["steward" + SEP + "-p"]["alerted"], 0)
+        told = lambda: len([c for c in self.nrecs.calls if c[:2] == ("tell", "alert:steward:-p")])
+        self.assertEqual(told(), 1)
         self.wake_n(1)
-        self.assertEqual(posted.count("not delivered"), self.posted().count("not delivered"), "inside the cooldown")
+        self.assertEqual(self.notices_text().count("are not delivered"), 1, "inside the cooldown")
 
     def test_a_courier_alert_does_not_hide_the_alert_that_events_are_not_delivered(self):
         """Courier garbage and a failing model messenger both reach the threshold in one pass: the owner is told that
@@ -372,14 +425,18 @@ class Courier(DispatchTest):
         self.mode("garbage")
         (self.tmp / "claude" / "model_rc").write_text("1")
         self.wake_n(5)
-        posted = self.posted()
+        posted = self.notices_text()
         self.assertIn("are not delivered", posted)
         self.assertNotIn("delivers the wakes meanwhile", posted)
         st = self.streaks()
         self.assertGreater(st["steward" + SEP + "-p"]["alerted"], 0)
         self.assertEqual(st["steward" + SEP + "courier"]["alerted"], 0, "a suppressed alert is not stamped")
+        told = lambda: len([c for c in self.nrecs.calls if c[:2] == ("tell", "alert:steward:-p")])
+        self.assertEqual(told(), 1)
+        self.assertEqual([c for c in self.nrecs.calls if c[:2] == ("tell", "alert:steward:courier")], [],
+                         "the suppressed alert went out nowhere in this pass")
         self.wake_n(1)
-        self.assertEqual(self.posted().count("are not delivered"), 1, "inside the cooldown")
+        self.assertEqual(self.notices_text().count("are not delivered"), 1, "inside the cooldown")
 
     def test_a_courier_that_times_out_is_a_fault(self):
         self.mode("hang")
@@ -432,8 +489,8 @@ class Courier(DispatchTest):
         (self.tmp / "claude" / "model_rc").write_text("1")
         self.wake_n()
         self.assertEqual(self.dlog().count("ALERT wake steward"), 1, "the worse alert alone is raised")
-        self.assertEqual(self.posted().count("in a row"), 1, "the owner gets one message for the role")
-        self.assertIn("are not delivered", self.posted())
+        self.assertEqual(self.notice("alert:steward:-p").count("in a row"), 1, "the owner gets one message for the role")
+        self.assertIn("are not delivered", self.notice("alert:steward:-p"))
 
     def test_a_courier_success_resets_the_streaks_of_both_kinds(self):
         (paths.private_dir(paths.inbox_dir()) / "wake-failures.json").write_text(json.dumps({
@@ -484,7 +541,8 @@ class Courier(DispatchTest):
         self.courier_ok_then_update()
         self.mode("garbage")
         self.wake_n(5)
-        self.assertRegex(self.posted(), r"\(courier\).*2\.1\.329 \(Claude Code\) → 2\.1\.400 \(Claude Code\)")
+        self.assertRegex(self.notice("alert:steward:courier"),
+                         r"\(courier\).*2\.1\.329 \(Claude Code\) → 2\.1\.400 \(Claude Code\)")
 
     def test_a_change_logged_before_a_restart_is_not_logged_again(self):
         self.courier_ok_then_update()
@@ -687,14 +745,27 @@ class Wake(DispatchTest):
         inbox.Inbox("lonely").put("hi", via="it")
         self.box.unread(ack=True)
         self.once()
-        self.assertRegex(self.posted(), r"^lonely --via it --channel dm --plain ✋ lonely: 1 unread .*not in the wake list.*"
-                                        r"`claude -n lonely`")
+        rec = self.nrecs.recs["nobody:lonely"]
+        self.assertEqual((rec["via"], rec["role"]), ("it", "lonely"))
+        self.assertRegex(rec["text"], r"^✋ lonely: 1 unread .*not in the wake list.*`claude -n lonely`")
         self.assertEqual(self.n("--resume"), 0)
         self.once()
-        self.assertEqual(self.posted().count("\n"), 1, "the same inbox lines — not repeated")
+        self.assertEqual(len([c for c in self.nrecs.calls if c[:2] == ("tell", "nobody:lonely")]), 1,
+                         "the same inbox lines — not repeated")
         inbox.Inbox("ghost").put("hey", via="it")
         self.once(AIMOST_WAKE_HINT="`agent open {role}`")
-        self.assertRegex(self.posted(), r"ghost .*no session with this name exists.*`agent open ghost`")
+        self.assertRegex(self.notice("nobody:ghost"), r"no session with this name exists.*`agent open ghost`")
+
+    def test_nobody_to_wake_notice_goes_when_the_inbox_is_read(self):
+        inbox.set_mode("lonely", "chat")
+        lonely = inbox.Inbox("lonely")
+        lonely.put("hi", via="it")
+        self.box.unread(ack=True)
+        self.once()
+        self.assertIn("nobody:lonely", self.nrecs.recs)
+        lonely.unread(ack=True)
+        self.once()
+        self.assertNotIn("nobody:lonely", self.nrecs.recs)
 
     def test_role_served_by_a_service_is_not_woken(self):
         """A role answered by a unit reads its own inbox: no wake-up, no "nobody to wake" notice to the owner."""
@@ -853,15 +924,17 @@ class Policy(DispatchTest):
         self.box.put("two", via="chan9")
         self.once()
         self.assertEqual(self.n("--resume"), 0)
-        self.assertEqual(self.posted().count("\n"), 1)
-        self.assertIn("`claude -n steward`", self.posted())
+        told = lambda: len([c for c in self.nrecs.calls if c[:2] == ("tell", "nobody:steward")])
+        self.assertEqual(told(), 1)
+        self.assertIn("`claude -n steward`", self.notice("nobody:steward"))
         for _ in range(3):
             self.once(AIMOST_RESUME_RETRY_S="0")
-        self.assertEqual(self.posted().count("\n"), 1, "a timer never repeats the telling")
+        self.assertEqual(told(), 1, "a timer never repeats the telling")
         self.assertEqual(self.n("--resume"), 0)
         self.box.put("three", via="chan9")
         self.once()
-        self.assertEqual(self.posted().count("\n"), 2, "a new batch of events is told again")
+        self.assertEqual(told(), 2, "a new batch of events edits the same notice")
+        self.assertEqual(list(self.nrecs.recs), ["nobody:steward"], "one notice, not a second DM")
 
     def test_relaunch_warn_does_not_resume_after_a_message_wake_ended(self):
         self.registry('name = "steward"')
@@ -889,8 +962,9 @@ class Policy(DispatchTest):
         self.two_closed()
         self.once(AIMOST_DEFAULT_RELAUNCH="on")
         self.assertEqual((self.n("--resume SID-2"), self.n("--resume SID-1")), (1, 0))
-        self.assertIn("claude -n steward", self.posted(), "the entry's own warn tells the owner with the start hint")
-        self.assertNotIn("claude -n side", self.posted())
+        self.assertIn("claude -n steward", self.notice("nobody:steward"),
+                      "the entry's own warn tells the owner with the start hint")
+        self.assertNotIn("nobody:side", self.nrecs.recs)
 
     def test_an_entrys_own_off_wins_over_the_default_relaunch(self):
         self.registry('name = "steward"\nrelaunch = "off"')
@@ -912,13 +986,13 @@ class Policy(DispatchTest):
         inbox.set_mode("ghost", "chat")
         self.once(AIMOST_DEFAULT_RELAUNCH="on")
         self.assertEqual(self.n("--resume SID-9"), 0)
-        self.assertIn("claude -n ghost", self.posted(), "told, not launched")
+        self.assertIn("claude -n ghost", self.notice("nobody:ghost"), "told, not launched")
 
     def test_without_the_default_an_absent_relaunch_is_warn(self):
         self.two_closed()
         self.once()
         self.assertEqual(self.n("--resume"), 0)
-        self.assertIn("claude -n side", self.posted())
+        self.assertIn("claude -n side", self.notices_text())
 
     # ── a silent live-session query
     def test_a_silent_query_leaves_only_that_harness_roles(self):
@@ -1034,11 +1108,14 @@ class Policy(DispatchTest):
         self.box.put("two", via="chan9")
         self.once()
         self.assertFalse((self.tmp / "codex-calls").exists())
-        self.assertRegex(self.posted(), r"nobody to wake — no session with this name exists.*AIMOST_ROLE=steward")
+        rec = self.nrecs.recs["nobody:steward"]
+        self.assertEqual((rec["via"], rec["role"]), ("chan9", "steward"))
+        self.assertRegex(rec["text"], r"nobody to wake — no session with this name exists")
         self.box.put("three", via="chan9")
         self.once(AIMOST_WAKE_HINT="`agent open {role}`")
-        self.assertRegex(self.posted().splitlines()[1], r"`agent open steward`")
-        self.assertNotIn("AIMOST_ROLE", self.posted().splitlines()[1])
+        self.assertIn("`agent open steward`", self.notice("nobody:steward"))
+        self.assertEqual(len([c for c in self.nrecs.calls if c[:2] == ("tell", "nobody:steward")]), 2,
+                         "the new batch edits the same notice")
 
     def test_a_broken_adapter_feeds_the_streak_and_the_pass_goes_on(self):
         d = self.tmp / "ad"
@@ -1103,7 +1180,8 @@ class Policy(DispatchTest):
         self.assertEqual(self.lv_calls(), [])
         self.assertRegex(self.dlog(), r"wake steward — adapter 'lv' live\(\) raised RuntimeError: boom")
         self.assertEqual(self.streaks()["steward" + SEP + "adapter"]["streak"], 6)
-        self.assertEqual(self.posted().count("in a row"), 1, "the fifth failure alerts the owner once")
+        self.assertEqual(self.notice("alert:steward:adapter").count("in a row"), 1,
+                         "the fifth failure alerts the owner once")
         self.assertEqual(self.n("--resume SID-2"), 6, "the other role is woken on every pass")
 
     def test_a_third_party_live_that_hangs_is_bounded(self):
@@ -1296,7 +1374,7 @@ class Policy(DispatchTest):
         self.registry('name = "steward"')
         self.box.put("two", via="chan9")
         self.once()
-        self.assertIn("aimost wake add steward --relaunch on", self.posted())
+        self.assertIn("aimost wake add steward --relaunch on", self.notice("nobody:steward"))
 
 
 class DetachedWake(DispatchTest):
@@ -1564,8 +1642,8 @@ class NudgeContract(DispatchTest):
         for _ in range(5):
             self.box.put("more", via="chan9")
             self.once()
-        self.assertRegex(self.posted(), r"nx.*\(courier\).*After the nx change 1 -> 2")
-        self.assertEqual(self.posted().count("in a row"), 1)
+        self.assertRegex(self.notice("alert:steward:courier"), r"nx.*\(courier\).*After the nx change 1 -> 2")
+        self.assertEqual(self.notice("alert:steward:courier").count("in a row"), 1)
 
     def test_a_live_session_of_an_adapter_without_nudge_is_left_to_its_hooks(self):
         # cannot be red on the old code: the old seam also skipped every adapter but claude
@@ -1610,7 +1688,7 @@ class NudgeContract(DispatchTest):
         self.registry('name = "steward"\nadapter = "nw"\nrelaunch = "on"')
         self.box.put("two", via="chan9")
         self.once()
-        self.assertRegex(self.posted(), r"nobody to wake.*open steward by hand")
+        self.assertRegex(self.notice("nobody:steward"), r"nobody to wake.*open steward by hand")
         self.assertEqual(self.streaks(), {}, "a missing wake is a shape, not a failure")
 
 
@@ -2391,20 +2469,19 @@ class DeadResume(DispatchTest):
 
     def test_a_resume_that_died_is_reported_in_the_thread_and_to_the_owner(self):
         self.resume()
-        self.assertEqual(self.posted(), "", "nothing is said before the settle time")
+        self.assertEqual((self.posted(), self.notices_text()), ("", ""), "nothing is said before the settle time")
         self.once()   # the default settle time (60 s) has not passed
-        self.assertEqual(self.posted(), "")
+        self.assertEqual((self.posted(), self.notices_text()), ("", ""))
         self.settle()
         lines = self.posted().splitlines()
         reply = [x for x in lines if "--thread root1" in x]
         self.assertEqual(len(reply), 1, lines)
         self.assertTrue(reply[0].startswith("steward --via chan9 "), "from the role's own bot")
         self.assertIn("steward could not start — its owner is told", reply[0])
-        dm = [x for x in lines if "--channel dm" in x]
-        self.assertEqual(len(dm), 1, lines)
-        self.assertTrue(dm[0].startswith("steward --via chan9 "))
-        self.assertIn("please look", dm[0], "the post it could not answer")
-        self.assertIn("claude -n steward", dm[0], "the adapter's start hint")
+        rec = self.nrecs.recs["gone:steward"]
+        self.assertEqual((rec["via"], rec["role"]), ("chan9", "steward"))
+        self.assertIn("please look", rec["text"], "the post it could not answer")
+        self.assertIn("claude -n steward", rec["text"], "the adapter's start hint")
         self.assertEqual([r["data"]["result"] for r in trace.read_all() if r["code"] == "wake-verdict"], ["gone"])
 
     def test_every_waiting_post_gets_a_reply_in_its_own_thread(self):
@@ -2465,7 +2542,7 @@ class DeadResume(DispatchTest):
     def test_a_role_without_its_own_bot_goes_through_the_relay_dm_only(self):
         told = []
         with mock.patch.object(dispatch.connections, "has_bot", return_value=False), \
-                mock.patch.object(dispatch, "_dm_owner", lambda text: told.append(text) or True):
+                mock.patch.object(dispatch, "_dm_owner", lambda text, *a, **k: told.append(text) or True):
             self.resume()
             self.settle()
         self.assertEqual(self.posted(), "")
@@ -2506,7 +2583,7 @@ class Ambiguous(DispatchTest):
              "startedAt": 1796300000000}])
 
     def dms(self):
-        return [x for x in self.posted().splitlines() if "--channel dm" in x]
+        return list(self.nrecs.recs.values())
 
     def skips(self):
         return [r["data"]["reason"] for r in trace.read_all() if r["code"] == "wake-skipped"]
@@ -2515,8 +2592,9 @@ class Ambiguous(DispatchTest):
         self.once()
         self.assertEqual(self.calls(), "", "no nudge, no resume")
         self.assertEqual(len(self.dms()), 1)
-        dm = self.posted()   # the message is several lines
-        self.assertTrue(dm.startswith("steward --via chan9 "), "from the role's own bot")
+        rec = self.nrecs.recs["ambiguous:steward"]
+        self.assertEqual((rec["via"], rec["role"]), ("chan9", "steward"), "from the role's own bot")
+        dm = rec["text"]
         for must in ("SID-1", "SID-OLD", "terminal", "background", "/w/term", "/w/bg", "started", "last active"):
             self.assertIn(must, dm)
         self.assertRegex(dm, r"Keep SID-1 \(active last\)", "the one active last")
@@ -2533,7 +2611,9 @@ class Ambiguous(DispatchTest):
         self.once()
         self.box.put("more", sender="colleague", via="chan9", thread="root2", post="post2", channel="town")
         self.once()
-        self.assertEqual(len(self.dms()), 2)
+        self.assertEqual(len(self.dms()), 1, "one notice, edited")
+        self.assertEqual(len([c for c in self.nrecs.calls if c[:2] == ("tell", "ambiguous:steward")]), 2)
+        self.assertIn("unread wait in the inbox", self.notice("ambiguous:steward"))
         self.assertEqual(self.calls(), "")
 
     def test_one_session_again_is_woken_as_before(self):
@@ -2542,7 +2622,7 @@ class Ambiguous(DispatchTest):
         self.box.put("again", sender="colleague", via="chan9", thread="root2", post="post2", channel="town")
         self.once()
         self.assertEqual(self.n("-p --model haiku"), 1, "nudged")
-        self.assertEqual(len(self.dms()), 1)
+        self.assertEqual(len(self.dms()), 0, "the notice goes when one session remains")
 
     def test_a_role_with_one_live_session_is_never_told_about_two(self):
         self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"},
@@ -2776,3 +2856,93 @@ class CommandArgv(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoWakeNotice(IsolatedTest):
+    """The nobody-to-wake message is one owner notice: edited by a new batch of events, deleted by its term."""
+
+    def setUp(self):
+        super().setUp()
+        self.w = notice_world(self, role="s")
+        self.box = inbox.Inbox("s")
+        self.box.put("hello", sender="ann", via="t")
+
+    def dm(self):
+        return self.w.owner_posts(author=self.w.bot_id)
+
+    def test_one_post_edited_by_a_new_batch_and_deleted_by_its_term(self):
+        dispatch.orphan(self.box, 1, "no session", "`claude -n s`")
+        (first,) = self.dm()
+        self.assertIn("1 unread", first["message"])
+        self.assertIn("`claude -n s`", first["message"])
+        dispatch.orphan(self.box, 3, "no session", "`claude -n s`")
+        (again,) = self.dm()
+        self.assertEqual(again["id"], first["id"], "the new batch edits the same post")
+        self.assertIn("3 unread", again["message"])
+        os.environ["AIMOST_NOTICE_TTL_H"] = "0.0001"
+        self.addCleanup(os.environ.pop, "AIMOST_NOTICE_TTL_H", None)
+        self.assertEqual(notices.sweep(now=time.time() + 1.0), 1)
+        self.assertEqual(self.dm(), [], "the term ended the notice")
+
+
+class RegistryNotice(IsolatedTest):
+    """Registry alerts are owner notices through the relay: one post per cause, edited on a hash change, closed when
+    the registry loads again, deleted by their term."""
+
+    def setUp(self):
+        super().setUp()
+        self.w = notice_world(self)
+        self.p = self.tmp / "wake.list"
+
+    def dm(self):
+        return self.w.owner_posts(author=self.w.relay_id)
+
+    def test_unreadable_registry_notice_is_edited_on_change_and_closed_when_read(self):
+        self.p.write_text("broken\n")
+        dispatch._unreadable_registry(self.p, types.SimpleNamespace(error="version 2"))
+        (first,) = self.dm()
+        self.assertIn("cannot be read", first["message"])
+        self.assertIn("version 2", first["message"])
+        writes = len(self.w.chat.writes)
+        dispatch._unreadable_registry(self.p, types.SimpleNamespace(error="version 2"))
+        self.assertEqual(len(self.w.chat.writes), writes, "the same content tells nothing")
+        self.p.write_text("broken again\n")
+        dispatch._unreadable_registry(self.p, types.SimpleNamespace(error="neither shape"))
+        (again,) = self.dm()
+        self.assertEqual(again["id"], first["id"], "the changed content edits the same post")
+        self.assertIn("neither shape", again["message"])
+        dispatch._clear_registry_alert()
+        self.assertEqual(self.dm(), [])
+        self.assertEqual(notices.keys(), [])
+
+    def test_the_term_deletes_it_and_the_same_broken_file_does_not_repost(self):
+        os.environ["AIMOST_NOTICE_TTL_H"] = "0.0001"
+        self.addCleanup(os.environ.pop, "AIMOST_NOTICE_TTL_H", None)
+        self.p.write_text("broken\n")
+        dispatch._unreadable_registry(self.p, types.SimpleNamespace(error="broken"))
+        self.assertEqual(len(self.dm()), 1)
+        self.assertEqual(notices.sweep(now=time.time() + 1.0), 1)
+        self.assertEqual(self.dm(), [])
+        dispatch._unreadable_registry(self.p, types.SimpleNamespace(error="broken"))
+        self.assertEqual(self.dm(), [], "one notice per change of the file")
+
+    def test_unknown_fields_notices_follow_the_entries(self):
+        self.p.write_text("one\n")
+        a = {"a": {"unknown_fields": ["x"]}}
+        dispatch._tell_unknown_fields(self.p, a)
+        (pa,) = self.dm()
+        self.assertIn("fields this bridge does not know (x)", pa["message"])
+        self.p.write_text("two\n")
+        dispatch._tell_unknown_fields(self.p, {"a": {"unknown_fields": ["x"]}, "b": {"unknown_fields": ["y"]}})
+        posts = self.dm()
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(next(p for p in posts if p["id"] != pa["id"])["message"].count("(y)"), 1)
+        self.assertEqual(pa["id"], next(p["id"] for p in posts if "fields this bridge does not know (x)"
+                                        in p["message"]))
+        dispatch._tell_unknown_fields(self.p, {"b": {"unknown_fields": ["y"]}})
+        posts = self.dm()
+        self.assertEqual(len(posts), 1, "the entry that is gone loses its notice")
+        self.assertIn("(y)", posts[0]["message"])
+        dispatch._tell_unknown_fields(self.p, {})
+        self.assertEqual(self.dm(), [])
+        self.assertEqual(notices.keys("registry-unknown:"), [])

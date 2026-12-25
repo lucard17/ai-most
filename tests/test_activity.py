@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from helpers import IsolatedTest
+import noticeworld
 from itenv import IT, requires_mattermost
 
 from aimost import activity, claude_store, confirm, heartbeat, hours, paths
@@ -186,6 +187,62 @@ def sessions():
         state, _ = activity._states([{"name": "a", "status": None}, {"name": "b", "status": "odd"}])
         self.assertNotIn("a", state)
         self.assertNotIn("b", state)
+
+
+class WaitingNotice(IsolatedTest):
+    """The waiting reminder is one owner notice: one post per wait, edited at the repeat, deleted with the wait or by
+    its term (status spec: owner notices; waiting requirement)."""
+
+    def setUp(self):
+        super().setUp()
+        self.w = noticeworld.notice_world(self)
+        self.agents = [{"session_id": "sid-1", "name": "s", "status": "waiting", "waiting_for": "permission"}]
+
+    def dms(self):
+        return self.w.owner_posts(author=self.w.bot_id)
+
+    def test_one_post_per_wait_edited_at_the_repeat_and_deleted_when_it_ends(self):
+        t0 = 2_000_000_000.0
+        activity.waiting_notify(self.agents, now=t0)
+        activity.waiting_notify(self.agents, now=t0 + 119)
+        self.assertEqual(self.dms(), [])
+        activity.waiting_notify(self.agents, now=t0 + 130)
+        (post,) = self.dms()
+        pid = post["id"]
+        self.assertIn("**s** is waiting for permission 2 min 10 s", post["message"])
+        activity.waiting_notify(self.agents, now=t0 + 400)
+        self.assertEqual(len(self.dms()), 1, "inside the repeat window nothing is sent")
+        activity.waiting_notify(self.agents, now=t0 + 130 + 1800)
+        (again,) = self.dms()
+        self.assertEqual(again["id"], pid, "the repeat edits the same post")
+        self.assertIn("32 min 10 s", again["message"])
+        self.assertEqual(json.loads((activity.activity_dir() / "waiting.json").read_text())["sid-1"]["told"], t0 + 1930)
+        activity.waiting_notify([], now=t0 + 2000)
+        self.assertEqual(self.dms(), [], "the notice goes when the wait ends")
+        self.assertEqual(json.loads((activity.activity_dir() / "waiting.json").read_text()), {})
+
+    def test_the_term_ends_the_post_and_a_later_repeat_creates_a_fresh_one(self):
+        os.environ["AIMOST_NOTICE_TTL_H"] = "1"
+        self.addCleanup(os.environ.pop, "AIMOST_NOTICE_TTL_H", None)
+        t0 = 2_000_000_000.0
+        activity.waiting_notify(self.agents, now=t0)
+        activity.waiting_notify(self.agents, now=t0 + 130)
+        (old,) = self.dms()
+        activity.waiting_notify(self.agents, now=t0 + 130 + 1800)      # inside the term
+        self.assertEqual([p["id"] for p in self.dms()], [old["id"]])
+        activity.waiting_notify(self.agents, now=t0 + 130 + 3601)      # the term ended; the repeat due too
+        (new,) = self.dms()
+        self.assertNotEqual(new["id"], old["id"])
+        self.assertNotIn(old["id"], self.w.chat.posts)
+
+    def test_wait_notify_as_posts_from_the_named_bot(self):
+        w = noticeworld.notice_world(self, role="plain", role_bot=False, env="WAIT_NOTIFY_AS=relay")
+        agents = [{"session_id": "p1", "name": "plain", "status": "waiting", "waiting_for": "permission"}]
+        activity.waiting_notify(agents, now=2000.0)
+        activity.waiting_notify(agents, now=2130.0)
+        (post,) = w.owner_posts()
+        self.assertEqual(post["user_id"], w.relay_id)
+        self.assertNotIn("from session", post["message"])
 
 
 @requires_mattermost
@@ -372,6 +429,7 @@ class Real(IsolatedTest):
         self.assertIn(f"**{self.role}** is waiting for permission 2 min 10 s", posts[0])
         activity.waiting_notify([], now=t0 + 500)
         self.assertEqual(json.loads((activity.activity_dir() / "waiting.json").read_text()), {})
+        self.assertEqual(self.dm_posts(), [], "the notice goes when the wait ends")
 
     def transcript(self, sid, peer=""):
         """A transcript whose turn started from a peer's message, then a tool call ran (the reason the notice must not
@@ -406,7 +464,7 @@ class Real(IsolatedTest):
             confirm.save(self.role, dict(json.loads(f.read_text()), used=True))     # used up: the request is over
         activity.waiting_notify(agents, now=now + 2000)   # past the repeat window
         posts = self.dm_posts()
-        self.assertEqual(len(posts), 2, posts)            # newest first
+        self.assertEqual(len(posts), 1, posts)            # the repeat edits the same notice
         self.assertIn("is waiting on a message from another session (@review-bot)", posts[0])
         self.assertNotIn("check the schedule", posts[0])
 

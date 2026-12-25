@@ -250,32 +250,40 @@ class DispatcherReadsTheRegistry(td.DispatchTest):
         self.assertEqual(self.calls(), "", "nobody woken")
         self.assertEqual(self.dlog().count("ALERT"), 1, self.dlog())
         self.assertIn(str(paths.wake_list()), self.dlog())
-        self.assertEqual(self.posted().count("\n"), 1, self.posted())
-        self.assertRegex(self.posted(), r"^hub --via w --channel dm --plain .*" + re.escape(str(paths.wake_list())))
+        rec = self.nrecs.recs["registry-unreadable"]
+        self.assertEqual((rec["via"], rec["role"]), ("w", "hub"))
+        self.assertIn(str(paths.wake_list()), rec["text"])
         self.once()
         self.once()
         self.assertEqual(self.dlog().count("ALERT"), 1, "same bytes: no new ALERT")
-        self.assertEqual(self.posted().count("\n"), 1, "same bytes: no new DM")
+        self.assertEqual(len([c for c in self.nrecs.calls if c[:2] == ("tell", "registry-unreadable")]), 1,
+                         "same bytes: no new notice")
         os.utime(paths.wake_list(), (1, 1))   # a touch is not a change
         self.once()
-        self.assertEqual(self.posted().count("\n"), 1, "mtime does not count")
+        self.assertEqual(len([c for c in self.nrecs.calls if c[:2] == ("tell", "registry-unreadable")]), 1,
+                         "mtime does not count")
         self.put(NEWER)
         self.once()
-        self.assertEqual(self.posted().count("\n"), 2, "changed bytes: a new DM")
+        self.assertEqual(len([c for c in self.nrecs.calls if c[:2] == ("tell", "registry-unreadable")]), 2,
+                         "changed bytes: the same notice is edited")
+        self.assertEqual(len(self.nrecs.recs), 1)
         self.assertEqual(self.dlog().count("ALERT"), 2)
-        self.assertIn("version 2", self.posted().splitlines()[1])
+        self.assertIn("version 2", self.notice("registry-unreadable"))
 
     def test_a_registry_that_heals_wakes_again_and_a_new_break_alerts_again(self):
         self.relay()
         self.put(NEITHER)
         self.once()
+        self.assertIn("registry-unreadable", self.nrecs.recs)
         self.put(GOOD)
         self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
         self.once()
+        self.assertNotIn("registry-unreadable", self.nrecs.recs, "the notice goes when the registry loads")
         self.assertEqual(self.n("-p --model haiku"), 1)
         self.put(NEITHER)
         self.once()
-        self.assertEqual(self.posted().count("\n"), 2)
+        self.assertIn("registry-unreadable", self.nrecs.recs)
+        self.assertEqual(len([c for c in self.nrecs.calls if c[:2] == ("tell", "registry-unreadable")]), 2)
 
     def test_the_alert_is_keyed_on_a_hash_of_the_bytes(self):
         self.relay()
@@ -298,24 +306,29 @@ class DispatcherReadsTheRegistry(td.DispatchTest):
         self.assertNotIn("nobody to wake", self.dlog())
         self.assertEqual(self.dlog().count("ALERT"), 1)
         self.assertIn("sandbox", self.dlog())
-        self.assertEqual(self.posted().count("\n"), 1)
-        self.assertRegex(self.posted(), r"^hub --via w --channel dm --plain .*steward.*sandbox")
+        rec = self.nrecs.recs["registry-unknown:steward"]
+        self.assertEqual((rec["via"], rec["role"]), ("w", "hub"))
+        self.assertIn("steward", rec["text"])
+        self.assertIn("sandbox", rec["text"])
+        told = lambda: len([c for c in self.nrecs.calls if c[:2] == ("tell", "registry-unknown:steward")])
         for _ in range(3):
             self.once()
-        self.assertEqual((self.dlog().count("ALERT"), self.posted().count("\n")), (1, 1), "not per pass")
+        self.assertEqual((self.dlog().count("ALERT"), told()), (1, 1), "not per pass")
         os.utime(paths.wake_list(), (1, 1))
         self.once()
-        self.assertEqual(self.posted().count("\n"), 1, "a touch is not a change")
-        # the ALERT line comes again after an hour; the DM only after the content changes
+        self.assertEqual(told(), 1, "a touch is not a change")
+        # the ALERT line comes again after an hour; the notice only after the content changes
         st = paths.inbox_dir() / "registry-unknown.json"
         d = json.loads(st.read_text())
         d["alert"]["steward"] -= 7200
         st.write_text(json.dumps(d))
         self.once()
-        self.assertEqual((self.dlog().count("ALERT"), self.posted().count("\n")), (2, 1))
+        self.assertEqual((self.dlog().count("ALERT"), told()), (2, 1))
         self.put('version = 1\n\n[[entry]]\nname = "steward"\nsandbox = "y"\n')
         self.once()
-        self.assertEqual(self.posted().count("\n"), 2, "changed content: one more DM")
+        self.assertEqual(told(), 2, "changed content: the same notice is edited")
+        self.assertEqual(len(self.nrecs.recs), 1)
+        self.assertIn("sandbox", self.notice("registry-unknown:steward"))
 
     def test_an_unknown_field_entry_does_not_stop_the_known_ones(self):
         self.put('version = 1\n\n[[entry]]\nname = "steward"\nsandbox = "x"\n\n[[entry]]\nname = "side"\n'

@@ -18,9 +18,9 @@ Bot status (custom status) — ``status_sync`` with the adapter's session rows, 
 after the bridge was offline (the edge may have set the status meanwhile): at the dispatcher's start, and — since a
 downtime of the link or a sleeping machine does not restart the dispatcher — when a look every
 ``AIMOST_STATUS_RECHECK_S`` (300 s) finds the edge's marker over a fresh heartbeat.
-``waiting_notify`` — a session waiting for a person longer than ``AIMOST_WAIT_NOTIFY_AFTER_S`` (120 s) gets one direct
-message to the owner, repeated at most every ``AIMOST_WAIT_NOTIFY_REPEAT_S`` (1800 s); the bot is the session's own,
-else ``WAIT_NOTIFY_AS`` of the connection.
+``waiting_notify`` — a session waiting for a person longer than ``AIMOST_WAIT_NOTIFY_AFTER_S`` (120 s) gets one owner
+notice: one direct message to the owner, edited at most every ``AIMOST_WAIT_NOTIFY_REPEAT_S`` (1800 s), deleted when
+the wait ends or by its term (``notices``); the bot is the session's own, else ``WAIT_NOTIFY_AS`` of the connection.
 
 State — ``AIMOST_ACTIVITY_DIR`` (``<state>/activity``, 0700): ``<role>.json`` — the running turn, ``status.json``,
 ``waiting.json``. API failures never break the caller.
@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
-from . import claude_store, connections, heartbeat, hours, mattermost, paths
+from . import claude_store, connections, heartbeat, hours, mattermost, notices, paths
 from .names import P
 
 SHOW = 6
@@ -486,13 +486,6 @@ def last_action(session_id: str) -> str:
     return ""
 
 
-def _dm_owner(c: connections.Connection, tok: str, text: str) -> None:
-    me = mattermost.api(c, "GET", "/users/me", token=tok)["id"]
-    owner = mattermost.api(c, "GET", f"/users/username/{c['OWNER']}", token=tok)["id"]
-    ch = mattermost.api(c, "POST", "/channels/direct", [me, owner], token=tok)["id"]
-    mattermost.api(c, "POST", "/posts", {"channel_id": ch, "message": text}, token=tok)
-
-
 def waiting_notify(agents: List[dict], now: Optional[float] = None) -> None:
     now = now or time.time()
     paths.private_dir(activity_dir())
@@ -523,8 +516,11 @@ def waiting_notify(agents: List[dict], now: Optional[float] = None) -> None:
         text = (f"✋ **{name}** is waiting {phrase} {mins(now - e['since'])}"
                 + (f" — `{detail}`" if detail else "") + f"\n{hint}")
         try:
-            _dm_owner(c, tok, text)
+            notices.tell(f"waiting:{sid}", text, via=c["NAME"], role=who, now=now)
             e["told"] = now
         except Exception as ex:
             log(f"{name}: waiting — message not sent: {ex}")
+    for sid in set(st) - set(seen):
+        notices.close(f"waiting:{sid}", now=now)
     _write_json(sp, seen)
+    notices.sweep(now=now)
