@@ -36,3 +36,12 @@
 - [x] The marked snapshot is cached with the `agents()` snapshot instead of recomputed on every call.
 - [x] Documents, design and delta updated for the target address, same-name and cycle rules, the title check and the restart cache.
 - Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests` — green; `test_openspec_shape.py`, `test_glossary.py`, `test_prose_lines.py` — green.
+
+## 6. Second review follow-up
+
+- [x] `claude_store.messaging_socket`: skip a registry record whose pid is dead or whose `procStart` does not match `/proc/<pid>/stat`, take the newest `updatedAt` among the live ones.
+  Tests `ContinuedIn.test_a_dead_registry_record_does_not_supply_the_socket`, `ContinuedIn.test_the_newest_live_record_wins_and_a_reused_pid_is_skipped`.
+- [x] `wakecourier._valid`: a `uds:` address is accepted only over a safe path alphabet — no quotes, semicolons or whitespace.
+  Test `tests/test_wakecourier.py` (Script.test_a_uds_address_is_a_target_and_quotes_are_refused).
+- [x] Live check on an ephemeral Claude Code session: the courier's `claude -p` `SendMessage` to its `uds:<socket>` returned `ok` and the wake line is in the session's transcript (logged in the report to mp-harness).
+- Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests` — green; `test_openspec_shape.py`, `test_glossary.py`, `test_prose_lines.py` — green.

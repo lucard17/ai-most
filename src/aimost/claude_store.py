@@ -711,11 +711,38 @@ def transcript_cwd(p: Path) -> Optional[str]:
 
 
 # ── the registry of live sessions, the session list ────────────────────────────────────────────────────────────────────
+def _pid_alive(pid: object, proc_start: object = None) -> bool:
+    """Whether the process ``pid`` runs now; a Linux pid reused by another process (``proc_start`` differs from
+    ``/proc/<pid>/stat``) counts as gone."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    if os.name == "nt":
+        from . import winexec
+        return winexec.pid_alive(pid)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass   # exists, not ours
+    if proc_start and os.path.isdir("/proc"):
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+                after = f.read().rsplit(")", 1)[1].split()
+            if len(after) > 19 and after[19].isdigit() and after[19] != str(proc_start):
+                return False
+        except (OSError, IndexError):
+            pass
+    return True
+
+
 def messaging_socket(sid: str) -> Optional[str]:
     """The peer-messaging socket of the live session ``sid`` from the harness's session registry
-    (``<config>/sessions/*.json``), or None when no record names that session or it has no socket."""
+    (``<config>/sessions/*.json``): the newest ``updatedAt`` record whose process is alive (a stale record left by a
+    killed session is skipped), or None when no live record names that session or it has no socket."""
     if not sid:
         return None
+    best = None   # (updatedAt, socket)
     for r in roots():
         try:
             files = sorted((r / "sessions").glob("*.json"))
@@ -726,11 +753,16 @@ def messaging_socket(sid: str) -> Optional[str]:
                 s = json.loads(f.read_text())
             except (OSError, ValueError):
                 continue
-            if isinstance(s, dict) and s.get("sessionId") == sid:
-                p = s.get("messagingSocketPath")
-                if isinstance(p, str) and p:
-                    return p
-    return None
+            if not isinstance(s, dict) or s.get("sessionId") != sid:
+                continue
+            sock = s.get("messagingSocketPath")
+            if not isinstance(sock, str) or not sock or not _pid_alive(s.get("pid"), s.get("procStart")):
+                continue
+            at = s.get("updatedAt")
+            at = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else 0.0
+            if best is None or at >= best[0]:
+                best = (at, sock)
+    return best[1] if best else None
 
 
 def live_cwd(name: str) -> Optional[str]:

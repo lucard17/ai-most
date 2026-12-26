@@ -33,7 +33,8 @@ A link is followed only when its target transcript exists and its latest title i
 
 A nudge used to carry the role's name only: with two live sessions of that name, a bare name can reach the stale process or make Claude Code ask for a `name [ref]` token the courier cannot know.
 The *adapter* therefore addresses the one current live session by its explicit peer socket, `uds:<socket>`, read from the session registry (`sessions/*.json`, `messagingSocketPath` by `sessionId`) — a local address Claude Code's `SendMessage` accepts without a listing.
-When there is no single current session with a known socket, the nudge falls back to the role's name as before; the courier accepts both a session name and a `uds:` address.
+The socket comes from the newest `updatedAt` record of that session whose process is alive and, on Linux, whose `procStart` matches `/proc/<pid>/stat`: a record left by a killed process is skipped, so a resumed session is not addressed at a dead socket.
+When there is no single current session with a known socket, the nudge falls back to the role's name as before; the courier accepts both a session name and a `uds:` address of a safe path alphabet (no quotes, semicolons or whitespace, since the model messenger quotes it inside its prompt).
 A dead socket fails the send as a `target` refusal; the dispatcher counts it and tells the *owner* by the streak as any other failed nudge.
 
 ### D6. What stays out

@@ -1053,11 +1053,45 @@ class ContinuedIn(AdapterTest):
         self.found_first(self.OLD)
         self.assertEqual(self.mod.find("worker"), self.OLD, "only the tail of the transcript is read")
 
-    def registry_socket(self, sid: str, socket: str, name: str = "worker", pid: int = 4242) -> None:
+    def registry_socket(self, sid: str, socket: str, name: str = "worker", pid: Optional[int] = None) -> None:
         d = self.tmp / "home" / ".claude" / "sessions"
         d.mkdir(parents=True, exist_ok=True)
+        pid = pid if pid is not None else os.getpid()
         (d / f"{pid}.json").write_text(json.dumps(
             {"pid": pid, "sessionId": sid, "name": name, "messagingSocketPath": socket}))
+
+    def dead_pid(self) -> int:
+        import subprocess as sp
+        import sys as _sys
+        p = sp.Popen([_sys.executable, "-c", "pass"])
+        p.wait()
+        return p.pid
+
+    def test_a_dead_registry_record_does_not_supply_the_socket(self):
+        dead = self.dead_pid()
+        self.registry_socket(self.NEW, "/run/user/1000/cc-socks/dead.sock", pid=dead)
+        self.assertIsNone(claude_store.messaging_socket(self.NEW))
+        self.registry_socket(self.NEW, "/run/user/1000/cc-socks/live.sock")
+        self.assertEqual(claude_store.messaging_socket(self.NEW), "/run/user/1000/cc-socks/live.sock")
+
+    def test_the_newest_live_record_wins_and_a_reused_pid_is_skipped(self):
+        if not os.path.isdir("/proc") or os.name == "nt":
+            self.skipTest("procStart is compared on Linux only")
+        d = self.tmp / "home" / ".claude" / "sessions"
+        d.mkdir(parents=True, exist_ok=True)
+        pid = os.getpid()
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            start = f.read().rsplit(")", 1)[1].split()[19]
+        (d / f"{pid}.json").write_text(json.dumps(
+            {"pid": pid, "procStart": "1", "sessionId": self.NEW, "updatedAt": 20,
+             "messagingSocketPath": "/run/user/1000/cc-socks/reused.sock"}))
+        (d / f"{pid}-a.json").write_text(json.dumps(
+            {"pid": pid, "procStart": start, "sessionId": self.NEW, "updatedAt": 10,
+             "messagingSocketPath": "/run/user/1000/cc-socks/older.sock"}))
+        (d / f"{pid}-b.json").write_text(json.dumps(
+            {"pid": pid, "procStart": start, "sessionId": self.NEW, "updatedAt": 30,
+             "messagingSocketPath": "/run/user/1000/cc-socks/newer.sock"}))
+        self.assertEqual(claude_store.messaging_socket(self.NEW), "/run/user/1000/cc-socks/newer.sock")
 
     def test_the_nudge_targets_the_current_sessions_socket(self):
         paths.private_dir(paths.inbox_dir())

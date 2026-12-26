@@ -52,6 +52,7 @@ Two current live sessions under one name SHALL remain ambiguous as before.
 A link whose transcript is gone or whose latest title is not `name`, or a cycle, SHALL stop the walk at the last session of the role found so far.
 
 **Who gets the wake.** A nudge of the bundled `claude` *adapter* SHALL address the one current live session by its peer socket (`uds:<socket>` from the session registry, `messagingSocketPath` by `sessionId`) when known.
+The socket SHALL come from the newest registry record of that session whose process is alive (with the recorded process start matching, where the platform records it), so a record left by a killed session is skipped.
 Without a single current session with a socket it SHALL fall back to the role's name as before.
 The courier SHALL accept a session name or a `uds:` address as the target, so a same-named superseded process cannot receive the wake.
 
@@ -59,6 +60,11 @@ The courier SHALL accept a session name or a `uds:` address as the target, so a 
 - **WHEN** two live Claude Code sessions carry the role's name, and the older transcript's tail has a `continued-in` record naming the newer live session
 - **THEN** `sessions()` lists both rows, the older with `superseded_in` set to the newer id, `live()` follows the current one, and a *[dispatcher pass](../../../../../docs/glossary.md#dispatcher-pass)* nudges it without an ambiguous-session message
 Test: `tests/test_adapters.py` (ContinuedIn.test_a_live_row_continued_in_a_live_one_is_marked_and_not_current), `tests/test_dispatch.py` (ContinuedIn.test_a_live_superseded_session_is_not_ambiguous_and_the_current_one_is_woken)
+
+#### Scenario: a stale session record is not the socket
+- **WHEN** the session registry holds a record of a killed process and a live record for the same session id
+- **THEN** `messaging_socket` skips the dead (or reused-pid) record and answers the live one, or nothing when only dead ones exist
+Test: `tests/test_adapters.py` (ContinuedIn.test_a_dead_registry_record_does_not_supply_the_socket, ContinuedIn.test_the_newest_live_record_wins_and_a_reused_pid_is_skipped)
 
 #### Scenario: the target session is not live
 - **WHEN** a live session's transcript has a `continued-in` record naming a session that is not live
@@ -73,7 +79,7 @@ Test: `tests/test_adapters.py` (ContinuedIn.test_a_target_of_another_name_is_not
 #### Scenario: a nudge reaches the current session
 - **WHEN** the role has two live sessions, the old one superseded, and the current session's socket is in the session registry
 - **THEN** the courier and the model messenger address the current session by `uds:<socket>`; without such a socket the role's name is the target
-Test: `tests/test_adapters.py` (ContinuedIn.test_the_nudge_targets_the_current_sessions_socket, ContinuedIn.test_the_courier_addresses_the_current_sessions_socket, ContinuedIn.test_without_a_registry_socket_the_role_name_is_the_target)
+Test: `tests/test_adapters.py` (ContinuedIn.test_the_nudge_targets_the_current_sessions_socket, ContinuedIn.test_the_courier_addresses_the_current_sessions_socket, ContinuedIn.test_without_a_registry_socket_the_role_name_is_the_target), `tests/test_wakecourier.py` (Script.test_a_uds_address_is_a_target_and_quotes_are_refused)
 
 #### Scenario: a closed role resumes the latest session of the chain
 - **WHEN** both sessions of the chain are closed and the role has unread events
