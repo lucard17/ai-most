@@ -31,6 +31,7 @@ It may define:
 | `role_of(hook_input)` | no | The role name the session carries, or `None`. Read from the bundled module like `WRITE_TOOLS`; a harness without it finds no role, so no guard applies to it, and `aimost setup --check` fails for it. |
 | `turn_origin(hook_input, since)` | no | Who started the current turn, from what the harness's own record shows: `owner` (the owner's words started it or were typed into it at or after `since`, the time of the peer mark, `0` when there is none), `owner_chat`, `peer` or `unknown`. It never raises. Read from the bundled module like `WRITE_TOOLS`; without it the guards decide on the marks alone. |
 | `refuse(reason)` | no | The hook output that makes the harness refuse a tool call: a tuple of stdout text, stderr text and exit code. Read from the bundled module like `WRITE_TOOLS`; without it a refusal has the Claude Code form. |
+| `QUESTION_TOOLS` | no | The names of the harness's terminal question dialog. A dialog the ask guard lets through is written into the question registry and gets its *[mirror card](glossary.md#mirror-card)* in chat ([asks](asks.md)); without it the harness has no terminal question to mirror. Read from the bundled module like `WRITE_TOOLS`. |
 
 Anything else a module carries is ignored.
 

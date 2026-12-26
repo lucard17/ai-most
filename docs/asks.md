@@ -1,0 +1,113 @@
+# Questions to the owner
+
+A session asks the *[owner](glossary.md#owner)* in one of two places: in chat with a question *[card](glossary.md#card)*, or in the terminal question dialog.
+Every such question is written into the question registry, a question asked in the terminal gets a *[mirror card](glossary.md#mirror-card)* in chat, and one answer closes the question everywhere.
+The behaviour is specified in `openspec/specs/questions/spec.md` and `openspec/specs/authority/spec.md`.
+
+Example: session `ops` is in `cli` mode and opens the terminal dialog "Restart the worker?"
+with options "now" and "tonight".
+The dialog opens at once, and the *owner*'s direct message with the `ops` *[bot](glossary.md#bot)* holds a *card* with the same question, the buttons "now" and "tonight", and the line `asked in the terminal of session ops — a press here reaches the session when its dialog closes`.
+The *owner* picks "tonight" in the terminal; the *card* reads `⏹ Question cancelled: answered in the terminal: tonight`, and a later press on it is refused.
+
+## Where a question goes
+
+The ask guard decides where the *owner* is asked (`docs/authority.md`): a session labelled `cli` asks in the terminal, `chat` in chat, and `auto` where the *owner* spoke last.
+Where the terminal is the place, the session asks with the terminal dialog and ends its turn; its own `aimost post --ask` to the *owner* is refused there, because the *[bridge](glossary.md#bridge)* posts the question's mirror itself and a second *card* would split the answers.
+A question to other people (`--to` without the *owner*) goes as a *card* as before.
+
+## The mirror and its place
+
+The *bridge*'s hook on the question dialog writes the question into the registry and posts its mirror before the dialog opens.
+A subagent's dialog is not mirrored.
+The dialog's questions become the *card*'s parts: the header is the title, the question is the text, and each option's label and description are the button and its meaning.
+Every part takes a free-text answer, as the dialog's "Other" does.
+A multiple-choice question lists its options in its text and takes its answer as option numbers, `1,3`, which the *bridge* maps back to the labels.
+
+The poster:
+- a role with its own *bot* posts the mirror with it, through the role's own connection;
+- a role without one gets its mirror from the relay *bot* of the connection that `ASK_MIRROR_VIA` names, signed with the role's name; the role need not be admitted to that connection;
+- a role no connection can reach gets the registry record only (`mirror: no-connection`).
+
+The role's chat thread is the thread of its latest inbox event that came from chat, through the posting connection, younger than `AIMOST_MIRROR_THREAD_H` hours.
+An older thread, or one of another server, is linked from the direct message instead.
+
+The places (`ASK_MIRROR`, `ASK_MIRROR_ROLES`):
+
+| Place | Where the mirror goes |
+| ----- | --------------------- |
+| `auto` (default) | The role's chat thread, else the *owner*'s direct message. |
+| `dm` | The *owner*'s direct message with the posting *bot*. |
+| `thread` | The role's chat thread only; without one, no mirror (`mirror: no-thread`). |
+| `channel:<name>` | A new thread in that channel of the connection's team, addressed to the *owner*. |
+| `off` | No mirror; the registry record only. |
+
+The relay posts into a channel thread only where it is already a member, and never joins a channel for it; otherwise its mirror goes into the *owner*'s direct message with a link to the thread.
+Every other relay post keeps the old rule: only the *owner*'s direct message.
+
+The *card* request gets at most `AIMOST_MIRROR_TIMEOUT_S` seconds.
+A failure never stops the dialog: the record keeps the reason in `mirror` (`edge-down`, `refused: <why>`).
+A *card* the *[edge](glossary.md#edge)* draws after the timeout is found by its ask id on the next *[dispatcher pass](glossary.md#dispatcher-pass)*: an open question adopts it, an answered or cancelled one has it closed.
+
+## The registry
+
+The registry is `<state>/asks/<role>.jsonl`, one record per question:
+
+| Field | Meaning |
+| ----- | ------- |
+| `asked` | `chat` (`aimost post --ask`), `terminal` (the terminal dialog) or `local` (`aimost ask new --local`). |
+| `spec` | The question as asked: its parts with titles, texts, options, meanings, the recommended option and `multi`. |
+| `post` | The *card*'s post id; null for a question without a *card*. |
+| `session`, `tool` | The session id and the dialog's tool-use id of a terminal question. |
+| `mirror` | The mirror's place, or why there is none. |
+| `where`, `answer`, `by`, `answered_at` | The accepted answer: `chat`, `terminal` or `panel`; the text per part; who; when. |
+
+Reconciliation with the server never changes a record that has `where`: the answer accepted first stays the answer.
+
+## One answer
+
+An answer is accepted under a lock on the role's registry, and the first recorded answer wins; a later one gets `already` with the first one's place, author and text.
+An answer outside chat first reads the *card* and counts the presses the *edge* attests: an attested press of any part means chat came first and owns the whole question, and its parts not pressed yet wait on the *card*.
+
+- **The terminal.** The hook after the dialog records the answer as `where: terminal` and closes the *card* with the *edge*'s cancel request; no `answer` event is put, because the session already holds it.
+  When chat answered first, the hook tells the session `answered first in chat: <answer> — act on that answer, not on the dialog's`, and names the parts still waiting on the *card*.
+- **Chat.** A press on the mirror is recorded as on any *card* and reaches the role as an `answer` event that names the dialog (`mirror: <tool-use id>`).
+  While the dialog is open, the dispatcher types no wake and no *[nudge](glossary.md#nudge)* into the session's pane: typed text would land in the dialog's "Other".
+  Once the dialog has returned, its event is dropped unread for the parts the dialog's hook already told the session.
+- **A panel.** `aimost ask answer --where panel` is accepted only for a question without a *card*.
+  It puts an `answer` event with the *owner*'s weight into the role's inbox; for a question with a *card* it is refused with the *card*'s link.
+
+A dialog that ends without an answer — the *owner* interrupts it, another hook denies it, or its session dies — leaves an orphan.
+The session's next own hook (a new prompt, the end of the turn, a failed dialog, the next tool call of the main agent) cancels it with "the terminal question was closed without an answer"; a subagent's hook never does.
+The *dispatcher pass* cancels the orphans of a session that is gone.
+
+## `aimost ask` for panels
+
+`aimost ask` serves the hooks and a local panel; every subcommand prints a JSON object with `--json`.
+
+```
+aimost ask new --role <role> (--spec <file.json> | --dialog <file.json> | "<question>" "<option>"…) [--local] [--session <id> --tool <id>]
+aimost ask ls [--open] [--role <role>]
+aimost ask show <q>
+aimost ask answer <q> (--option <n> | --text "<text>") [--part <n>] --where panel
+aimost ask cancel <q> "<why>"
+```
+
+`new` prints `q`, `post`, `link`, `mirror` and `state`; `--local` posts nothing.
+`ls` and `show` give `q`, `role`, `asked`, `title`, `spec`, `to`, `at`, `ttl`, `blocking`, `state`, `post`, `link`, `mirror`, `session`, `tool`, `where`, `answer` and `by`; a question with a *card* takes its state from the server.
+`answer` prints `result` (`accepted`, `already` or `refused`) with `where`, `by`, `answer` and, when refused, `why` and the *card*'s `link`; it exits 0, 1 for `already` and 2 for `refused`.
+The command takes `--where panel` only and no answerer's login: `by` is the *owner* of the role's connection, or the operating-system user without one.
+`cancel` closes the *card* as `aimost post --cancel` does; for a question without a *card* it only writes the record.
+
+In a role session's shell, `aimost ask new` and `aimost ask answer` are refused, a subagent's too: the hooks and the panel call them, not the session.
+`aimost ask ls`, `aimost ask show` and `aimost ask cancel` pass.
+A confirmation (`aimost confirm`) has no mirror and no answer outside its *card*.
+
+## Settings
+
+| Setting | Where | Default | Meaning |
+| ------- | ----- | ------- | ------- |
+| `ASK_MIRROR` | A connection key | `auto` | The mirror's place for every role of that connection; a bad value reads as `auto` and is logged. |
+| `ASK_MIRROR_ROLES` | A connection key | — | `<role pattern>=<place>,…`, for example `review-*=thread,ops=channel:ops-room`; the first match wins. |
+| `ASK_MIRROR_VIA` | A key of the default connection | the default connection | The connection whose relay posts the mirrors of roles without a *bot*. |
+| `AIMOST_MIRROR_TIMEOUT_S` | The environment | 5 | Seconds the hook gives the *card* request. |
+| `AIMOST_MIRROR_THREAD_H` | The environment | 24 | How old the role's chat thread may be and still take the mirror. |
