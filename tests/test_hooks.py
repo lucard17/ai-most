@@ -1581,6 +1581,14 @@ class AskGuard(HookTest):
             self.assertIn("terminal", r.stdout)
             self.assertIn("/session-config mode chat", r.stdout)
 
+    def test_the_card_refusal_names_the_mirror(self):
+        inbox.set_mode(self.ROLE, "cli")
+        r = self.card(self.sid, 'aimost post --via it --ask "Merge X?" "1" "2"')
+        out = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        for needle in ("terminal question dialog", "end the turn", "the bridge posts the question's mirror in chat itself",
+                       "second card", "`/session-config mode chat`"):
+            self.assertIn(needle, out)
+
     def test_a_card_to_a_colleague_passes_in_cli(self):
         inbox.set_mode(self.ROLE, "cli")
         for cmd in ('aimost post --thread t --to bob --ask "Ready?" "1" "2"', 'aimost post --thread t "done"',
@@ -1610,6 +1618,47 @@ class AskGuard(HookTest):
         inbox.set_global_mode("chat")
         self.assertEqual(self.ask(self.sid).stdout, "", "own cli label under a global chat still asks in the terminal")
         self.assertTrue(self.denied(self.card(self.sid, 'aimost post --via it --ask "Merge X?" "1" "2"')))
+
+
+class AskCommandGuard(HookTest):
+    """authority: "A session does not answer its own question" — ``aimost ask new|answer`` in a role session's shell is
+    refused, a subagent's too; ``ls``, ``show`` and ``cancel`` pass."""
+    ROLE = "deployer"
+    card = AskGuard.card
+
+    def setUp(self):
+        super().setUp()
+        (paths.config_dir() / "connections").mkdir(parents=True)
+        (paths.config_dir() / "bots" / "it").mkdir(parents=True)
+        (paths.config_dir() / "connections" / "it.env").write_text(
+            "URL=http://127.0.0.1:1\nOWNER=owner1\nTEAM=t\nSESSIONS=deployer\n")
+        (paths.config_dir() / "bots" / "it" / "deployer").write_text("tok")
+
+    def test_a_session_answers_itself(self):
+        from aimost import askstore
+        askstore.ask_record(self.ROLE, {"q": "ask-1", "asked": "local", "state": "open", "post": None})
+        for cmd in ("aimost ask answer ask-1 --option 1 --where panel", "aimost ask new --role deployer --local q a b",
+                    "cd /tmp && aimost ask answer ask-1 --text yes --where panel --json",
+                    "x=$(aimost ask answer ask-1 --option 1 --where panel)", "env A=1 aimost ask new --role x q a b"):
+            r = self.card(self.sid, cmd)
+            self.assertTrue(self.denied(r), cmd)
+            out = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+            for needle in ("`aimost ask ls`", "`aimost ask show <q>`", "`aimost ask cancel <q>", "AskUserQuestion"):
+                self.assertIn(needle, out)
+        self.assertTrue(self.denied(self.card(self.sid, "aimost ask answer ask-1 --option 1 --where panel",
+                                              agent_id="sub")), "a subagent is refused too")
+        inbox.set_mode(self.ROLE, "cli")
+        self.assertTrue(self.denied(self.card(self.sid, "aimost ask answer ask-1 --option 1 --where panel")))
+        self.assertEqual(askstore.asks(self.ROLE)["ask-1"]["state"], "open", "the record stays open")
+
+    def test_a_session_lists_its_questions(self):
+        for cmd in ("aimost ask ls --open --json", "aimost ask show ask-1", 'aimost ask cancel ask-1 "moot"',
+                    'echo "aimost ask answer ask-1"', "git log --grep 'aimost ask new'"):
+            self.assertEqual(self.card(self.sid, cmd).stdout, "", cmd)
+        self.assertEqual(self.card(self.sid, "aimost ask ls --open --json", agent_id="sub").stdout, "")
+
+    def test_a_session_without_a_role_is_left_alone(self):
+        self.assertEqual(self.card(self.session("not a role name"), "aimost ask answer ask-1 --option 1").stdout, "")
 
 
 class SessionMode(HookTest):
