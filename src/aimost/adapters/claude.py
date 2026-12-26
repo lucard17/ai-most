@@ -61,6 +61,9 @@ WRITE_TOOLS = {"Bash": "shell", "Edit": _paths_of("file_path"), "Write": _paths_
 # wake-up tools, TaskStop, Workflow, the worktree and plan-mode tools, and every MCP tool.
 READ_TOOLS = ("Read", "Grep", "Glob", "LS", "NotebookRead", "WebSearch", "WebFetch", "TodoWrite", "BashOutput",
               "ExitPlanMode", "AskUserQuestion", "ToolSearch", "ListAgents")
+# The terminal question dialog: a dialog the ask guard lets through is written into the question registry and mirrored
+# in chat (questions spec, "A question asked in the terminal gets a mirror card").
+QUESTION_TOOLS = ("AskUserQuestion",)
 
 
 def role_of(hook_input: dict) -> Optional[str]:

@@ -35,6 +35,7 @@ SKIP_WORDS = {
     "silent": "the liveness query did not answer",
     "ambiguous": "two live sessions carry the name, none is woken and the owner was told which is which",
     "unknown-fields": "the wake registry has an entry with fields this bridge cannot read",
+    "terminal-question": "the session sits in an open terminal question dialog; nothing is typed into it",
 }
 
 

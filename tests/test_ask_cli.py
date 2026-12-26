@@ -1,0 +1,225 @@
+"""``aimost ask`` — the question registry for hooks and a local panel (questions spec, "The `aimost ask` command";
+authority: "A panel answer is the owner's word only without a card"; extensions: the command-line contract).
+
+The command runs in-process (``cli_ask.main``) against the fake chat with a real edge (``test_mirror.MirrorWorld``)."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+from unittest import mock
+
+from test_mirror import DIALOG, MirrorWorld
+
+from aimost import askstore, cli_ask, inbox, mirror, paths
+
+
+HARNESS_ENV = ("CLAUDECODE", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID")
+
+
+class AskCli(MirrorWorld):
+    def setUp(self):
+        super().setUp()
+        saved = {k: os.environ.pop(k) for k in list(os.environ) if k in HARNESS_ENV or k.startswith("__MAVIS_MCODE_TOOLS_")}
+        self.addCleanup(os.environ.update, saved)
+
+    def run_ask(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli_ask.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def js(self, *args, code=0):
+        rc, out, err = self.run_ask(*args, "--json")
+        self.assertEqual(rc, code, out + err)
+        return json.loads(out)
+
+    def local(self, title="Deploy now?", options=("yes", "later")):
+        return self.js("new", "--role", self.ROLE, "--local", title, *options)["q"]
+
+    def carded(self):
+        f = self.tmp / "dialog.json"
+        f.write_text(json.dumps(DIALOG))
+        d = self.js("new", "--role", self.ROLE, "--dialog", str(f), "--session", "s1", "--tool", "tu1")
+        self.assertTrue(d["post"], d)
+        return d["q"]
+
+    def events(self, role=None):
+        return [e for _, e in inbox.Inbox(role or self.ROLE).unread(ack=True)]
+
+
+class Command(AskCli):
+    def test_new_prints_its_fields(self):
+        d = self.js("new", "--role", self.ROLE, "--local", "Deploy now?", "yes", "later")
+        self.assertEqual(set(d), {"q", "post", "link", "mirror", "state"})
+        self.assertEqual((d["post"], d["link"], d["state"]), (None, None, "open"))
+        q = self.carded()
+        d = self.js("show", q)
+        self.assertEqual((d["asked"], d["mirror"], d["session"], d["tool"]), ("terminal", "dm", "s1", "tu1"))
+        self.assertIn(f"/t/pl/{d['post']}", d["link"])
+
+    def test_new_with_a_spec_file(self):
+        f = self.tmp / "spec.json"
+        f.write_text(json.dumps({"parts": [{"title": "Ship?", "options": ["yes", "no"]}]}))
+        d = self.js("new", "--role", self.ROLE, "--spec", str(f))
+        self.assertTrue(d["post"])
+
+    def test_ls_and_show(self):
+        q = self.local()
+        d = self.js("ls", "--open")
+        (row,) = d["questions"]
+        self.assertEqual(set(row), set(cli_ask.FIELDS))
+        self.assertEqual((row["q"], row["role"], row["asked"], row["state"]), (q, self.ROLE, "local", "open"))
+        self.assertEqual(row["spec"]["parts"][0]["options"], ["yes", "later"])
+        self.assertEqual(self.js("show", q)["q"], q)
+        self.assertEqual(self.js("ls", "--role", "nobody")["questions"], [])
+        rc, out, _ = self.run_ask("ls")
+        self.assertEqual(rc, 0)
+        self.assertIn(q, out)
+
+    def test_a_question_closed_in_chat_shows_closed_at_once(self):
+        q = self.carded()
+        card = self.chat.posts[askstore.asks(self.ROLE)[q]["post"]]
+        self.press_button(card, next(n for n in self.buttons(card) if n.endswith("now")))
+        self.assertEqual(self.js("show", q)["state"], "answered", "from the server, before the bridge's pass")
+        self.assertEqual(self.js("ls", "--open")["questions"], [])
+
+    def test_cancel(self):
+        q = self.local()
+        d = self.js("cancel", q, "moot")
+        self.assertEqual(d["state"], "cancelled")
+        q2 = self.carded()
+        self.js("cancel", q2, "moot")
+        card = self.chat.posts[askstore.asks(self.ROLE)[q2]["post"]]
+        self.assertTrue(card["message"].startswith("⏹ Question cancelled: moot"))
+
+    def test_usage(self):
+        self.assertEqual(self.run_ask()[0], 2)
+        self.assertEqual(self.run_ask("nope")[0], 2)
+        self.assertEqual(self.run_ask("new", "Q?", "a", "b")[0], 2, "no --role")
+        q = self.local()
+        self.assertEqual(self.run_ask("answer", q, "--option", "1")[0], 2, "no --where")
+        self.assertEqual(self.run_ask("answer", q, "--option", "9", "--where", "panel")[0], 2)
+        self.assertEqual(askstore.asks(self.ROLE)[q]["state"], "open")
+
+    def test_no_by(self):
+        q = self.local()
+        rc, out, err = self.run_ask("answer", q, "--option", "1", "--where", "panel", "--by", "mallory")
+        self.assertEqual(rc, 2, out + err)
+        self.assertEqual(askstore.asks(self.ROLE)[q]["state"], "open")
+        self.assertEqual(self.events(), [])
+
+    def test_the_command_cannot_answer_for_the_terminal(self):
+        q = self.carded()
+        before = json.dumps(self.chat.posts[askstore.asks(self.ROLE)[q]["post"]], sort_keys=True)
+        rc, out, err = self.run_ask("answer", q, "--option", "1", "--where", "terminal")
+        self.assertEqual(rc, 2)
+        self.assertIn("--where panel", err)
+        rec = askstore.asks(self.ROLE)[q]
+        self.assertEqual((rec["state"], rec.get("where")), ("open", None))
+        self.assertEqual(json.dumps(self.chat.posts[rec["post"]], sort_keys=True), before, "the card is unchanged")
+
+    def test_a_panel_tries_a_carded_question(self):
+        q = self.carded()
+        rec = askstore.asks(self.ROLE)[q]
+        before = json.dumps(self.chat.posts[rec["post"]], sort_keys=True)
+        d = self.js("answer", q, "--option", "1", "--where", "panel", code=2)
+        self.assertEqual(d["result"], "refused")
+        self.assertIn(f"/t/pl/{rec['post']}", d["link"])
+        self.assertEqual(json.dumps(self.chat.posts[rec["post"]], sort_keys=True), before)
+        self.assertEqual(askstore.asks(self.ROLE)[q]["state"], "open")
+        self.assertEqual(self.events(), [])
+
+    def test_already(self):
+        q = self.local()
+        self.js("answer", q, "--option", "2", "--where", "panel")
+        d = self.js("answer", q, "--option", "1", "--where", "panel", code=1)
+        self.assertEqual((d["result"], d["where"], d["answer"]), ("already", "panel", {"1": "later"}))
+
+
+class NoTool(AskCli):
+    def test_new_without_a_tool_is_local_and_never_an_orphan(self):
+        d = self.js("new", "--role", self.ROLE, "Deploy now?", "yes", "later")
+        self.assertTrue(d["post"], "a card is still posted")
+        rec = askstore.asks(self.ROLE)[d["q"]]
+        self.assertEqual(rec["asked"], "local")
+        self.assertEqual(mirror.sweep(self.ROLE), [])
+        self.assertEqual(askstore.asks(self.ROLE)[d["q"]]["state"], "open")
+
+
+class Unreachable(AskCli):
+    def test_a_card_for_a_role_no_connection_admits_is_refused(self):
+        rc, out, err = self.run_ask("new", "--role", "drone", "Deploy now?", "yes", "later")
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("--local", err)
+        self.assertEqual(askstore.asks("drone"), {}, "nothing written")
+        self.assertEqual(self.cards(), [])
+        self.assertEqual(self.run_ask("new", "--role", "drone", "--local", "Deploy now?", "yes", "later")[0], 0)
+
+
+class InsideASession(AskCli):
+    """``new`` and ``answer`` refuse inside an agent harness session's shell, whatever the hooks saw."""
+
+    def test_refused_inside_a_harness_session(self):
+        q = self.local()
+        for env in ({"CLAUDECODE": "1"}, {"__MAVIS_MCODE_TOOLS_X": "1"}, {"CODEX_SANDBOX": "seatbelt"}):
+            with mock.patch.dict(os.environ, env):
+                for args in (("answer", q, "--option", "1", "--where", "panel"),
+                             ("new", "--role", self.ROLE, "--local", "Q?", "a", "b")):
+                    rc, out, err = self.run_ask(*args)
+                    self.assertEqual(rc, 2, (env, args, out))
+                    self.assertIn("session", err)
+                self.assertEqual(self.run_ask("ls")[0], 0, "reading passes")
+                self.assertEqual(self.run_ask("show", q)[0], 0)
+        self.assertEqual(askstore.asks(self.ROLE)[q]["state"], "open")
+        self.assertEqual(len(askstore.asks(self.ROLE)), 1, "nothing new written")
+
+
+class Contract(AskCli):
+    """extensions: a panel reads the questions and answers through the documented command."""
+
+    def test_a_panel_lists_and_answers(self):
+        q = self.local()
+        (row,) = self.js("ls", "--open")["questions"]
+        self.assertEqual((row["q"], row["spec"]["parts"][0]["options"]), (q, ["yes", "later"]))
+        d = self.js("answer", q, "--option", "2", "--where", "panel")
+        self.assertEqual((d["result"], d["where"], d["by"], d["answer"]), ("accepted", "panel", "ann", {"1": "later"}))
+        (e,) = self.events()
+        self.assertEqual(e["kind"], "answer")
+        self.assertEqual(self.js("ls", "--open")["questions"], [])
+        self.assertEqual(self.js("show", q)["where"], "panel")
+
+
+class PanelWeight(AskCli):
+    """authority: a panel answer weighs as the owner's word only for a question without a card."""
+
+    def test_a_question_without_a_card(self):
+        q = self.local()
+        self.js("answer", q, "--text", "ship it now", "--where", "panel")
+        (e,) = self.events()
+        self.assertEqual((e["kind"], e["role"], e["from"]), ("answer", "owner", "ann"))
+        self.assertIn("ship it now", e["text"])
+
+    def test_a_question_with_a_card(self):
+        q = self.carded()
+        d = self.js("answer", q, "--option", "1", "--where", "panel", code=2)
+        self.assertEqual(d["result"], "refused")
+        self.assertTrue(d["link"])
+        self.assertEqual(self.events(), [], "no event is put")
+
+    def test_a_local_panel_answers(self):
+        """The spec's scenario: a question without a card, then another whose mirror card is open."""
+        q1, q2 = self.local(), self.carded()
+        self.assertEqual(self.js("answer", q1, "--option", "1", "--where", "panel")["result"], "accepted")
+        self.assertEqual(self.js("answer", q2, "--option", "1", "--where", "panel", code=2)["result"], "refused")
+        (e,) = self.events()
+        self.assertEqual((e["role"], e["q"]), ("owner", q1))
+
+    def test_without_a_connection_by_is_the_os_user(self):
+        for f in (paths.config_dir() / "connections").glob("*.env"):
+            f.unlink()
+        q = mirror.new("solo", mirror.dialog_spec(DIALOG), local=True)["q"]
+        import getpass
+        self.assertEqual(self.js("answer", q, "--option", "1", "--where", "panel")["by"], getpass.getuser())

@@ -901,7 +901,46 @@ def _pass_once() -> None:
     wl, unknown, unreadable = _load_registry()
     served = services.served()
     with claude_store.one_pass():   # admission and the adapter's find ask for the same role: one lookup a role
+        _mirrors(wl)
         _roles(d, wl, unknown, unreadable, served, rows)
+
+
+def _mirrors(wl: Dict[str, dict]) -> None:
+    """Mirror cards of terminal questions (questions spec): the open questions of a role whose session is gone are
+    cancelled, late cards adopted or closed. A role's liveness is its adapter's ``live``; no answer — left alone."""
+    from . import mirror
+
+    def live(name: str) -> Optional[str]:
+        entry = wl.get(name) or {}
+        if entry.get("argv") is not None:
+            return None
+        try:
+            mod = adapters.load(str(entry.get("adapter") or _default_adapter(say=False)))
+        except adapters.AdapterError:
+            return None
+        if not adapters.has_live(mod):
+            return None
+        try:
+            return adapters.bounded(mod.live, wake_timeout(), "live()", name)
+        except (Exception, SystemExit):
+            return None
+    try:
+        mirror.pass_once(live)
+    except Exception as e:
+        log(f"mirror: pass failed: {type(e).__name__}: {e}")
+
+
+def _in_dialog(box: inbox.Inbox) -> bool:
+    """The session has an open terminal question: it sits in the question dialog, where typed text would land in the
+    dialog's "Other" — no wake and no nudge is typed into its pane (questions spec)."""
+    from . import mirror
+    try:
+        if mirror.open_dialogs(box.name):
+            _skip(box, "terminal-question")
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _roles(d: Path, wl: Dict[str, dict], unknown: Set[str], unreadable: bool, served: dict,
@@ -1106,6 +1145,8 @@ def _cli_peer_wake(box: inbox.Inbox, peers: List[int], ask, source: str = "") ->
     if st == "busy":
         _skip(box, "busy")
         return
+    if _in_dialog(box):
+        return
     _nudge_idle(box, len(peers), mod, aname, prev, len(box._lines()), now, box.dir / f"{name}.woke")
 
 
@@ -1194,6 +1235,8 @@ def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
         return
     if st == "idle":
         notices.close(f"nobody:{name}")
+        if _in_dialog(box):
+            return
         _nudge_idle(box, n, mod, aname, prev, total, now, woke)
         return
     # nobody alive: launch through the entry's adapter as `relaunch` allows, or tell the owner

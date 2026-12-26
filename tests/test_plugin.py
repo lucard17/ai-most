@@ -44,7 +44,8 @@ class Manifest(IsolatedTest):
         self.assertEqual(got, {("SessionStart", "", "units"), ("PostToolUse", "*", "inbox"), ("PostToolUse", "Bash", "gitlab"), ("Stop", "", "inbox"), ("UserPromptSubmit", "", "session-mode"),
                                ("PreToolUse", "AskUserQuestion|Bash", "ask-guard"),
                                ("PreToolUse", "Bash", "confirm-guard"), ("PreToolUse", "Bash", "quote-guard"),
-                               ("PreToolUse", ".*", "peer-guard")})
+                               ("PreToolUse", ".*", "peer-guard"), ("PostToolUse", "AskUserQuestion", "ask-mirror"),
+                               ("PostToolUseFailure", "AskUserQuestion", "ask-mirror")})
 
     def test_every_guard_names_its_harness(self):
         reg = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]

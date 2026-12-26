@@ -93,6 +93,10 @@ Defined in: [`openspec/specs/admin/spec.md`](../openspec/specs/admin/spec.md).
 What an adapter can say about a role's session: `none` (closed), `idle` (can be told to read its inbox now), `busy` or `waiting` (for a person); a harness that cannot say it is woken fire-and-forget.
 Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.md).
 
+### mirror card
+The question card in chat that mirrors a question a session asks in the terminal dialog: the bridge's own hook posts it before the dialog opens, in the role's chat thread or the owner's direct message, by the role's bot or the relay; one answer — in the terminal, on the card, or in a local panel for a question without a card — closes the question everywhere, and the first recorded answer wins.
+Defined in: [`openspec/specs/questions/spec.md`](../openspec/specs/questions/spec.md).
+
 ### nudge
 Telling a live idle session to read its inbox, by a message the harness delivers; it is how a live session is woken, as opposed to resuming a closed one.
 Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.md).

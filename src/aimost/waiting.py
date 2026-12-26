@@ -34,7 +34,7 @@ import urllib.error
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import askstore, attest, cardreq, connections, inbox, mattermost, paths, plugins, questions, trace
+from . import askstore, attest, cardreq, connections, inbox, mattermost, mirror, paths, plugins, questions, trace
 from .linkctx import Ctx, _ctx, context  # noqa: F401  (the per-connection context lives with the bridge)
 from .names import P
 
@@ -285,6 +285,11 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
     ap = ctx.state("answered")
     answered = set(_jload(ap, []))
     parts = spec.get("parts") or []
+    # a mirror of a terminal question: its answer names the dialog (``mirror``), and a relay's mirror reaches its role on
+    # the registry's proof — the hook asked for it — whether or not this connection admits the role (questions spec)
+    mirrored = reg.get("asked") == "terminal"
+    mark = {"mirror": reg["tool"], "q": q} if mirrored and reg.get("tool") else {}
+    reaches = connections.admitted(ctx.c, asker) or mirrored
     redraw = False
     # a one-part question is pressed on the text the role posted (the registry keeps its hash); a question of several parts
     # is redrawn after each part, so no single text stands for it
@@ -334,10 +339,14 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
             sent.setdefault(a["batch"], []).append((part, title, shown, a))
             continue
         else:
+            rparts = ((reg.get("spec") or {}).get("parts") or []) if mirrored else []
+            if a.get("text") and 0 < n <= len(rparts):         # a mirror's multiple choice typed as numbers: the labels
+                shown = "«" + mirror.map_multi(rparts[n - 1], a["text"]) + "»"
             text = f"answer to {q} item {part} «{title}»: {shown}" + (READBACK if a.get("text") else "")
             role = "owner" if a["user_id"] in ctx.owner_ids(asker) else "person"
-        if connections.admitted(ctx.c, asker):
-            put_event(asker, text, sender=by, kind="answer", via=ctx.name, role=role, thread=thread)
+        if reaches:
+            put_event(asker, text, sender=by, kind="answer", via=ctx.name, role=role, thread=thread,
+                      extra=dict(mark, parts=[part]) if mark else None)
         log(f"[{ctx.name}] {q} item {part} → {asker}")
     for got in sent.values():
         a = got[0][3]
@@ -345,9 +354,10 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
         text = f"answers to {q}, sent together:\n" + "\n".join(f"item {part} «{title}»: {shown}"
                                                                  for part, title, shown, _ in got) + \
             (READBACK if any(x[3].get("text") for x in got) else "")
-        if connections.admitted(ctx.c, asker):
+        if reaches:
             put_event(asker, text, sender=by, kind="answer", via=ctx.name, thread=p.get("root_id") or p["id"],
-                      role="owner" if a["user_id"] in ctx.owner_ids(asker) else "person")
+                      role="owner" if a["user_id"] in ctx.owner_ids(asker) else "person",
+                      extra=dict(mark, parts=[x[0] for x in got]) if mark else None)
         log(f"[{ctx.name}] {q} items {','.join(x[0] for x in got)} → {asker}, one event")
     if first_decline and not gone:
         k = f"{p['id']}:declined:{first_decline['record']}"
@@ -356,7 +366,7 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
             _jsave(ap, sorted(answered)[-5000:])
             by = ctx.user(first_decline["user_id"])["username"]
             title = " ".join(questions.title(spec).split()) or q
-            if connections.admitted(ctx.c, asker):
+            if reaches:
                 put_event(asker, f"question {q} «{title}» declined by @{by} — there is no answer to wait for",
                           sender=by, kind="answer", via=ctx.name, declined=True, thread=p.get("root_id") or p["id"],
                           role="owner" if first_decline["user_id"] in ctx.owner_ids(asker) else "person")
@@ -367,7 +377,16 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
         _redraw(ctx, p, q, spec, who)
     if rec and rec.get("post") == p["id"] and rec.get("state", "open") == "open" and not gone \
             and askstore.ask_state(p, answered=len({part for part, _, _ in items})) == "answered":
-        askstore.ask_record(asker, {"q": q, "state": "answered"})
+        given: Dict[str, str] = {}
+        for part, a, _ in items:
+            n = int(part) if part.isdigit() else 0
+            given.setdefault(part, _shown(parts, n, a))
+        first = min((a for _, a, _ in items), key=lambda a: a.get("at") or 0, default={})
+        who = ctx.user(first["user_id"])["username"] if first.get("user_id") else ""
+        with askstore.locked(asker):          # the one-answer rule: an answer recorded meanwhile elsewhere stays
+            if not (askstore.asks(asker).get(q) or {}).get("where"):
+                askstore.ask_record(asker, {"q": q, "state": "answered", "where": "chat", "answer": given, "by": who,
+                                            "answered_at": _now_ms()})
 
 
 def complete(recs: List[dict]) -> List[dict]:
@@ -641,7 +660,8 @@ def waiting_rows(ctx: Ctx, snoozed: bool = False, now_ms: Optional[float] = None
     rows = []
     for who in askstore.ask_roles():
         for q, r in askstore.asks(who).items():
-            if r.get("state", "open") != "open" or r.get("via") != ctx.name or owner not in (r.get("to") or []):
+            if r.get("state", "open") != "open" or r.get("via") != ctx.name or owner not in (r.get("to") or []) \
+                    or not r.get("post"):          # a question without a card has nothing to show in chat
                 continue
             rows.append({"blocking": bool(r.get("blocking")), "at": r.get("at") or now, "who": who,
                          "title": r.get("title") or q, "link": ctx.link(r.get("post")), "q": q, "asker": who,

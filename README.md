@@ -15,6 +15,7 @@ Wiring a chat server end to end (edge, admin relay, bot lifecycle) is eight orde
 Waking a closed session of any harness — the adapter interface, the wake registry and a worked tmux example — [docs/adapters.md](docs/adapters.md).
 What the contract asks of a harness, and why — [docs/harnesses.md](docs/harnesses.md).
 How the bridge decides who may make a session act — the weight of words, the read-only peer turn, buttons before dangerous commands — [docs/authority.md](docs/authority.md).
+Questions to the owner — the terminal dialog mirrored as a card in chat, one registry for every question and one answer that closes it everywhere, `aimost ask` for a local panel — [docs/asks.md](docs/asks.md).
 Alarms a role can rely on — reminders kept by the bridge that wake the role through its inbox, set with `aimost remind` or `/agent remind` — [docs/reminders.md](docs/reminders.md).
 Service direct messages the bridge sends the owner on its own — one post per cause, edited on a repeat and deleted when the cause passes or its term ends (`AIMOST_NOTICE_TTL_H`, 24 h) — [docs/notices.md](docs/notices.md).
 
