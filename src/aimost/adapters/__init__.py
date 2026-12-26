@@ -118,9 +118,11 @@ def fire_and_forget(mod: ModuleType) -> bool:
 
 
 def sessions_of(mod: ModuleType, timeout: float) -> Optional[list]:
-    """The rows of the adapter's ``sessions()``, bounded: [] when it has none (a shape of its harness — no bot status,
-    no waiting reminder, no ``chat`` default); None when it did not answer (raised, hung, or not a list). A row that is
-    not a dict with a name is dropped; fields the bridge does not know ride along unread."""
+    """The current rows of the adapter's ``sessions()``, bounded: [] when it has none (a shape of its harness — no bot
+    status, no waiting reminder, no ``chat`` default); None when it did not answer (raised, hung, or not a list). A row
+    that is not a dict with a name is dropped, and so is a row carrying ``superseded_in`` — a live process whose
+    conversation was continued in another live session is not current (the adapter's own ``sessions()`` still lists
+    it, marked), so every consumer counts one session per role. Fields the bridge does not know ride along unread."""
     fn = getattr(mod, "sessions", None)
     if not callable(fn):
         return []
@@ -130,7 +132,8 @@ def sessions_of(mod: ModuleType, timeout: float) -> Optional[list]:
         return None
     if not isinstance(got, list):
         return None
-    return [r for r in got if isinstance(r, dict) and isinstance(r.get("name"), str) and r["name"]]
+    return [r for r in got if isinstance(r, dict) and isinstance(r.get("name"), str) and r["name"]
+            and not r.get("superseded_in")]
 
 
 def resolve(name: str) -> Optional[Dict[str, bool]]:

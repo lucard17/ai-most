@@ -970,6 +970,99 @@ class Find(AdapterTest):
         self.assertEqual(self.store.session_map()["r1"]["sid"], "S1")
 
 
+class ContinuedIn(AdapterTest):
+    """A live Claude Code session whose conversation was continued in another live one is marked ``superseded_in`` and
+    is not current; ``find`` follows the chain to the latest session for a resume (delivery: "A session continued in
+    another live one is superseded while the new one is live")."""
+
+    OLD, NEW = "SID-OLD", "SID-NEW"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.mod = adapters.load("claude")
+        self.session("worker", sid=self.OLD)
+        self.session("worker", sid=self.NEW)
+
+    def continued(self, old: str, new: str) -> None:
+        self.append(old, {"type": "continued-in", "sessionId": old, "continuedInSessionId": new})
+
+    def found_first(self, sid: str) -> None:
+        """Make ``sid`` the newest transcript titled ``worker``, so a lookup starts at it."""
+        newer, older = time.time() + 100, 1
+        for p in self.projects.glob("*.jsonl"):
+            t = newer if p.name == f"{sid}.jsonl" else older
+            os.utime(p, (t, t))
+
+    def test_a_live_row_continued_in_a_live_one_is_marked_and_not_current(self):
+        self.continued(self.OLD, self.NEW)
+        self.fake_claude([{"name": "worker", "status": "idle", "sessionId": self.OLD},
+                          {"name": "worker", "status": "busy", "sessionId": self.NEW}])
+        rows = {r["session_id"]: r for r in self.mod.sessions()}
+        self.assertEqual(rows[self.OLD].get("superseded_in"), self.NEW)
+        self.assertNotIn("superseded_in", rows[self.NEW])
+        self.assertEqual([str(r["sessionId"]) for r in dispatch.live(self.mod.agents(), "worker")], [self.NEW])
+        self.assertEqual(self.mod.live("worker"), "busy", "the current session, not the superseded idle one")
+
+    def test_a_target_that_is_not_live_leaves_the_old_row_alone(self):
+        self.continued(self.OLD, self.NEW)
+        self.fake_claude([{"name": "worker", "status": "idle", "sessionId": self.OLD}])
+        rows = self.mod.sessions()
+        self.assertEqual([r["session_id"] for r in rows], [self.OLD])
+        self.assertNotIn("superseded_in", rows[0])
+        self.assertEqual([str(r["sessionId"]) for r in dispatch.live(self.mod.agents(), "worker")], [self.OLD])
+        self.assertEqual(self.mod.live("worker"), "idle")
+
+    def test_find_follows_the_chain_to_the_latest_session_when_both_are_closed(self):
+        self.fake_claude([])
+        self.continued(self.OLD, self.NEW)
+        self.found_first(self.OLD)
+        self.assertEqual(self.mod.find("worker"), self.NEW)
+
+    def test_find_follows_a_longer_chain(self):
+        self.fake_claude([])
+        third = self.session("worker", sid="SID-3")
+        self.continued(self.OLD, self.NEW)
+        self.continued(self.NEW, third)
+        self.found_first(self.OLD)
+        self.assertEqual(self.mod.find("worker"), third)
+
+    def test_find_keeps_the_found_session_when_the_chain_is_broken(self):
+        self.fake_claude([])
+        self.continued(self.OLD, "SID-MISSING")
+        self.found_first(self.OLD)
+        self.assertEqual(self.mod.find("worker"), self.OLD)
+
+    def test_find_keeps_the_found_session_on_a_cycle(self):
+        self.fake_claude([])
+        self.continued(self.OLD, self.NEW)
+        self.continued(self.NEW, self.OLD)
+        self.found_first(self.OLD)
+        self.assertEqual(self.mod.find("worker"), self.OLD)
+
+    def test_only_the_last_record_in_the_tail_decides(self):
+        self.fake_claude([])
+        self.continued(self.OLD, "SID-GHOST")
+        self.continued(self.OLD, self.NEW)
+        self.found_first(self.OLD)
+        self.assertEqual(self.mod.find("worker"), self.NEW)
+
+    def test_a_record_outside_the_tail_is_not_read(self):
+        self.fake_claude([])
+        self.continued(self.OLD, self.NEW)
+        self.append(self.OLD, {"type": "user", "message": {"role": "user", "content": "x" * (100 * 1024)}})
+        self.found_first(self.OLD)
+        self.assertEqual(self.mod.find("worker"), self.OLD, "only the tail of the transcript is read")
+
+    def test_the_tail_is_read_again_after_the_transcript_grows(self):
+        self.fake_claude([{"name": "worker", "status": "idle", "sessionId": self.OLD},
+                          {"name": "worker", "status": "idle", "sessionId": self.NEW}])
+        rows = {r["session_id"]: r for r in self.mod.sessions()}
+        self.assertNotIn("superseded_in", rows[self.OLD])
+        self.continued(self.OLD, self.NEW)
+        rows = {r["session_id"]: r for r in self.mod.sessions()}
+        self.assertEqual(rows[self.OLD].get("superseded_in"), self.NEW)
+
+
 class Shadow(td.DispatchTest):
     """A ``claude.py`` in the adapters directory is the owner's replacement of the whole Claude Code support, liveness
     included (delivery: "an adapter file shadows the bundled claude adapter", "an unlisted role")."""

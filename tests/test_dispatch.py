@@ -2653,6 +2653,46 @@ class Ambiguous(DispatchTest):
         self.assertAlmostEqual(rows["SID-OLD"]["last_active_at"], time.time() - 7200, delta=5)
 
 
+class ContinuedIn(DispatchTest):
+    """A session continued in another live one is not a second live session: the current one is woken and no
+    ambiguous-session notice goes out; a closed role resumes the latest session of the chain (delivery: "A session
+    continued in another live one is superseded while the new one is live")."""
+
+    def setUp(self):
+        super().setUp()
+        self.new = self.session("steward", sid="SID-2")
+        self.append("SID-1", {"type": "continued-in", "sessionId": "SID-1", "continuedInSessionId": "SID-2"})
+        newer = time.time() + 100
+        os.utime(self.transcript("SID-1"), (newer, newer))
+        os.utime(self.transcript("SID-2"), (1, 1))
+
+    def skips(self):
+        return [r["data"]["reason"] for r in trace.read_all() if r["code"] == "wake-skipped"]
+
+    def test_a_live_superseded_session_is_not_ambiguous_and_the_current_one_is_woken(self):
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle", "kind": "interactive"},
+                         {"name": "steward", "sessionId": "SID-2", "status": "idle", "kind": "background"}])
+        self.once()
+        self.assertEqual(self.nrecs.recs, {}, "no ambiguous-session notice")
+        self.assertEqual(self.n("-p --model haiku"), 1, "the current idle session is nudged")
+        self.assertNotIn("ambiguous", self.skips())
+
+    def test_a_closed_role_resumes_the_latest_session_of_the_chain(self):
+        self.set_agents([])
+        self.once()
+        self.assertEqual(self.n("--resume SID-2"), 1)
+        self.assertEqual(self.n("--resume SID-1"), 0, "not the superseded old session")
+
+    def test_a_continuation_that_is_not_live_keeps_two_live_sessions_ambiguous(self):
+        self.session("steward", sid="SID-3")   # exists, not live; and the last record in the tail wins
+        self.append("SID-1", {"type": "continued-in", "sessionId": "SID-1", "continuedInSessionId": "SID-3"})
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"},
+                         {"name": "steward", "sessionId": "SID-2", "status": "idle"}])
+        self.once()
+        self.assertIn("ambiguous", self.skips())
+        self.assertEqual(self.calls(), "")
+
+
 class BgMem(DispatchTest):
     """(delivery) the cap of the harness daemon's unit is a setting the owner changes live: ``aimost wake bg-mem``."""
 

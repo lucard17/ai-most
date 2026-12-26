@@ -28,6 +28,7 @@ from typing import Callable, List, Optional, Tuple
 from . import paths
 
 TAIL_BYTES = 4 << 20   # how much of a transcript's end ``tail_lines`` reads
+CONTINUED_TAIL = 64 * 1024   # how much of a transcript's end the ``continued-in`` record is looked for in
 
 
 def root() -> Path:
@@ -167,6 +168,8 @@ def last_active(sid: str) -> Optional[int]:
 _indexes: dict = {}    # projects dir → {"files": {path: entry}, "saved": float} — one per Claude Code root
 _index_lock = threading.Lock()
 _STALE_TMP_S = 3600   # a temporary index file this old was left by a killed process
+_continued_cache: dict = {}   # transcript path → ((size, mtime_ns), the continued-in session id or "")
+_continued_lock = threading.Lock()
 
 
 def _project_bases() -> List[str]:
@@ -187,6 +190,8 @@ def forget() -> None:
     """Drop the index held in memory (the files stay): the next lookup starts from the files, as a new process does."""
     with _index_lock:
         _indexes.clear()
+    with _continued_lock:
+        _continued_cache.clear()
 
 
 def _entry_ok(v: object) -> bool:
@@ -277,15 +282,36 @@ def _update(k: str, st: os.stat_result, e: Optional[list]) -> Tuple[Optional[lis
     """One transcript's index entry brought up to date from its stat → (entry, a title or the file changed, the offset
     moved); the entry is the old one (None when there was none) when the appended bytes cannot be read."""
     old, changed = e, False
-    if e is None or st.st_size < e[2] or st.st_ino != e[4]:
+    reset = e is None or st.st_size < e[2] or st.st_ino != e[4]
+    if reset:
         e, changed = [0, 0.0, 0, None, st.st_ino], True
     if st.st_size > e[2]:
         try:
-            got, off = title_since(k, e[2])
+            got, off, cont = title_since(k, e[2])
         except Exception:   # one transcript that cannot be read must not fail every lookup of every role
             return old, False, False
+        _note_continued(k, st, cont, reset)
         return [st.st_size, st.st_mtime, off, got or e[3], st.st_ino], changed or bool(got and got != e[3]), off != e[2]
     return [st.st_size, st.st_mtime, e[2], e[3], st.st_ino], changed, False
+
+
+def _note_continued(path: str, st: os.stat_result, cont: Optional[Tuple[str, int]], reset: bool) -> None:
+    """Update the ``continued-in`` cache of a transcript the title index just read up to ``st.st_size``: ``cont`` is
+    the last ``(session id, start offset)`` record read from the new bytes (None when there was none), or the cached
+    record of this path when the file was not re-read. A record counts only while it starts within the last
+    ``CONTINUED_TAIL`` bytes of the transcript."""
+    key = (st.st_size, st.st_mtime_ns)
+    val, start = "", -1
+    with _continued_lock:
+        old = _continued_cache.get(path)
+    if cont is not None:
+        val, start = cont
+    elif not reset and old is not None:
+        val, start = old[1], old[2]
+    if not (start >= 0 and start >= st.st_size - CONTINUED_TAIL):
+        val, start = "", -1
+    with _continued_lock:
+        _continued_cache[path] = (key, val, start)
 
 
 def _maybe_save(base: str, st: dict, changed: bool, moved: bool) -> None:
@@ -484,25 +510,34 @@ def session_of(name: str) -> Optional[Tuple[Path, Optional[str]]]:
     return got
 
 
-def title_since(path: str, off: int) -> Tuple[Optional[str], int]:
-    """The last custom title in the transcript after byte ``off`` → (title or None, offset after the last whole line)."""
+def title_since(path: str, off: int) -> Tuple[Optional[str], int, Optional[Tuple[str, int]]]:
+    """The last custom title in the transcript after byte ``off`` → (title or None, offset after the last whole line,
+    the last ``continued-in`` record read as ``(session id, start offset)`` or None)."""
     title = None
+    cont: Optional[Tuple[str, int]] = None
     with open(path, "rb") as f:
         f.seek(off)
         for line in f:
             if not line.endswith(b"\n"):
                 break  # a line being written: read it next time
+            start = off
             off += len(line)
-            if b'"custom-title"' not in line:
-                continue
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(rec, dict) and rec.get("type") == "custom-title" and isinstance(rec.get("customTitle"), str) \
-                    and rec["customTitle"]:
-                title = rec["customTitle"]
-    return title, off
+            if b'"custom-title"' in line:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("type") == "custom-title" \
+                        and isinstance(rec.get("customTitle"), str) and rec["customTitle"]:
+                    title = rec["customTitle"]
+            if b'"continued-in"' in line:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("type") == "continued-in":
+                    cont = (str(rec.get("continuedInSessionId") or ""), start)
+    return title, off, cont
 
 
 def title(sid: str, transcript: Optional[str] = None) -> Optional[str]:
@@ -533,7 +568,7 @@ def title(sid: str, transcript: Optional[str] = None) -> Optional[str]:
         name, off = None, 0
     if size > off:
         try:
-            got, off = title_since(path, off)
+            got, off, _cont = title_since(path, off)
         except OSError:
             return name       # the transcript rotated mid-read: the guard decides on the cached name, the call passes
         name = got or name
@@ -604,6 +639,48 @@ def tail_records(path: str, lines: int) -> List[dict]:
         if isinstance(r, dict):
             out.append(r)
     return out
+
+
+def continued_in(path: Path) -> str:
+    """The session id the conversation was continued in: the last ``continued-in`` record at the tail of the
+    transcript (only the last ``CONTINUED_TAIL`` bytes are read — a transcript can be hundreds of megabytes); "" when
+    there is none. The answer is cached per path and read again when the file's size or modification time changes: a
+    live session's transcript grows and its record appears later."""
+    p = str(path)
+    try:
+        st = os.stat(p)
+    except OSError:
+        return ""
+    key = (st.st_size, st.st_mtime_ns)
+    with _continued_lock:
+        c = _continued_cache.get(p)
+    if c is not None and c[0] == key:
+        return c[1]
+    val, at = "", -1
+    start = max(0, st.st_size - CONTINUED_TAIL)
+    try:
+        with open(p, "rb") as f:
+            f.seek(start)
+            raw = f.read()
+    except OSError:
+        raw = b""
+    off = start
+    for chunk in raw.split(b"\n"):
+        line_start = off
+        off += len(chunk) + 1
+        if line_start == start and start > 0:
+            continue  # the first line is cut by the window
+        if b'"continued-in"' not in chunk:
+            continue
+        try:
+            rec = json.loads(chunk.decode("utf-8", "replace"))
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("type") == "continued-in":
+            val, at = str(rec.get("continuedInSessionId") or ""), line_start
+    with _continued_lock:
+        _continued_cache[p] = (key, val, at)
+    return val
 
 
 def first_cwd(p: Path, scan: int = 200, accept: Optional[Callable[[str], bool]] = None) -> Optional[str]:

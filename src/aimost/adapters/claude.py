@@ -94,11 +94,28 @@ def refuse(reason: str) -> Tuple[str, str, int]:
 
 
 def find(name: str) -> Optional[str]:
-    """The newest session whose latest title (the transcripts' custom title) is ``name``: the map's entry when it is
-    still the role's, else the lookup among all transcripts (``claude_store.session_of``)."""
+    """The newest session whose latest title (the transcripts' custom title) is ``name`` (``claude_store.session_of``),
+    followed along its ``continued-in`` records to the latest session of the chain — for ``--resume`` both sessions
+    may be closed and the latest conversation is the one to bring back; a cycle or a link whose transcript is gone
+    answers the session found first."""
     from .. import claude_store
     got = claude_store.session_of(name)
-    return got[0].stem if got else None
+    if not got:
+        return None
+    first = sid = got[0].stem
+    seen = {sid}
+    tp = got[0]
+    while True:
+        nxt = claude_store.continued_in(tp)
+        if not nxt:
+            return sid
+        if nxt in seen:
+            return first
+        ntp = claude_store.transcript_of(nxt)
+        if not ntp:
+            return first
+        seen.add(nxt)
+        sid, tp = nxt, ntp
 
 
 def session_dir(sid: str) -> str:
@@ -116,18 +133,46 @@ _snap: dict = {}
 _snap_lock = threading.Lock()
 
 
+def _sid(a: dict) -> str:
+    return str(a.get("sessionId") or a.get("id") or "")
+
+
+def _mark_superseded(rows: list) -> list:
+    """Live rows (``status`` not None) whose conversation was continued in another live session carry
+    ``superseded_in`` — that session's id. Only a live target counts: when the target is gone the old row stays
+    current. Rows are copied, so the cached snapshot keeps what the harness printed."""
+    from .. import claude_store
+    live = {_sid(a) for a in rows if isinstance(a, dict) and a.get("status") is not None}
+    live.discard("")
+    out = []
+    for a in rows:
+        if not isinstance(a, dict):
+            out.append(a)
+            continue
+        r = dict(a)
+        sid = _sid(r)
+        if r.get("status") is not None and sid and not r.get("superseded_in"):
+            tp = claude_store.transcript_of(sid)
+            nxt = claude_store.continued_in(tp) if tp else ""
+            if nxt and nxt in live:
+                r["superseded_in"] = nxt
+        out.append(r)
+    return out
+
+
 def agents() -> Optional[list]:
     """``claude agents --json`` as one snapshot: kept ``AIMOST_LIVE_TTL_S`` seconds (10), so the roles of a pass cost one
-    query and not one each. [] without Claude Code installed; None when the query did not answer (kept the same way)."""
+    query and not one each; live rows whose conversation was continued in another live session carry
+    ``superseded_in`` (that session's id). [] without Claude Code installed; None when the query did not answer (kept
+    the same way)."""
     from .. import claude_store, dispatch
     ttl = dispatch._env_f("AIMOST_LIVE_TTL_S", 10)
     with _snap_lock:
         key = dispatch.claude_bin()   # a snapshot is of one binary's answer
-        if _snap.get("key") == key and time.monotonic() - _snap["t"] < ttl:
-            return _snap["v"]
-        v = claude_store.agents_list(dispatch.claude_bin())
-        _snap.update(key=key, t=time.monotonic(), v=v)
-        return v
+        if not (_snap.get("key") == key and time.monotonic() - _snap["t"] < ttl):
+            _snap.update(key=key, t=time.monotonic(), v=claude_store.agents_list(dispatch.claude_bin()))
+        v = _snap["v"]
+    return None if v is None else _mark_superseded(v)
 
 
 _role_sessions: dict = {}   # session id → whether its transcript says it started as an agent role (written once, at its start)
@@ -149,8 +194,9 @@ def sessions() -> Optional[list]:
     """The live sessions as neutral rows — ``name``, ``status`` (idle | busy | waiting), ``waiting_for``, ``cwd``,
     ``background`` (nobody reads its terminal), ``role_session`` (started as an agent role) — from the same snapshot as
     ``live``; ``session_id`` rides along for the waiting reminder, ``started_at`` (the harness's ``startedAt``) and
-    ``last_active_at`` (the transcript's modification time), epoch seconds, when known. A finished background session (no status) is not
-    live and is not listed. None when the query did not answer."""
+    ``last_active_at`` (the transcript's modification time), epoch seconds, when known, and ``superseded_in`` (the
+    live session the conversation was continued in) for a superseded row, which stays listed. A finished background
+    session (no status) is not live and is not listed. None when the query did not answer."""
     from .. import claude_store
     lst = agents()
     if lst is None:
@@ -160,10 +206,12 @@ def sessions() -> Optional[list]:
         if not isinstance(a, dict) or not a.get("name") or a.get("status") not in ("idle", "busy", "waiting"):
             continue
         bg = a.get("kind") == "background"
-        sid = str(a.get("sessionId") or a.get("id") or "")
+        sid = _sid(a)
         row = {"name": a["name"], "status": a["status"], "waiting_for": str(a.get("waitingFor") or ""),
                "cwd": str(a.get("cwd") or ""), "background": bg,
                "role_session": bool(sid) and not bg and _is_role_session(sid), "session_id": sid}
+        if a.get("superseded_in"):
+            row["superseded_in"] = str(a["superseded_in"])
         st = a.get("startedAt")
         if isinstance(st, (int, float)) and not isinstance(st, bool) and st > 0:
             row["started_at"] = int(st / 1000) if st > 1e11 else int(st)   # the harness counts milliseconds
@@ -185,7 +233,7 @@ def live(name: str) -> Optional[str]:
     st = dispatch.status(lst, name)
     if st != "busy":
         return st
-    sid = str((dispatch.live(lst, name) or [{}])[0].get("sessionId") or "")
+    sid = _sid((dispatch.live(lst, name) or [{}])[0])
     tp = claude_store.transcript_of(sid)
     age = int(time.time()) - int(tp.stat().st_mtime) if tp else 0
     if tp:   # the conversation's own silence, not the file's: background agents keep the file changing
