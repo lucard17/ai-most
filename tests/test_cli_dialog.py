@@ -168,3 +168,33 @@ class Backfill(DialogCli):
         self.assertEqual(len(self.msgs()), 3)
         self.assertEqual({self.part(t)["opened_by"] for t in ts}, {"backfill"})
         self.assertEqual({self.part(t)["why"] for t in ts}, {None})
+
+
+class Review(DialogCli):
+    """Fixes after review: a peer's put is not backfilled, no database is no dialog, a failed backfill says so."""
+
+    def test_a_peers_put_is_not_backfilled(self):
+        from aimost import cli_inbox
+        t = self.person_thread()
+        rc, out, err = self._run(cli_inbox.main, ["put", "deployer", "look at this", "--via", "t", "--thread", t,
+                                                  "--role", "peer", "--from", "devops"])
+        self.assertEqual(rc, 0, err)
+        inbox.Inbox("deployer").put("an old peer put", sender="devops", kind="message", via="t", role="peer", thread=t)
+        rc, out, err = self.run_dialog("backfill")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("backfill: 0 message", out)
+        self.assertEqual(self.msgs(), [])
+
+    def test_show_without_a_database(self):
+        rc, out, err = self.run_dialog("show", "x" * 26)
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("no dialog", err)
+
+    def test_a_failed_backfill_says_so(self):
+        t = self.person_thread()
+        inbox.Inbox("deployer").put("an old chat post", sender="bob", kind="message", via="t", role="person", thread=t,
+                                    post=t)
+        self.break_database()
+        rc, out, err = self.run_dialog("backfill")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("not written", err)

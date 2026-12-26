@@ -111,3 +111,33 @@ class Record(DialogWorld, IsolatedTest):
         self.chat_event(t, post=t)
         self.assertFalse(dialogs.path().exists())
         self.assertIsNone(dialogs.has_dialog("deployer", "t", t))
+
+
+class Review(DialogWorld, IsolatedTest):
+    """Fixes after review: the channel's type comes from the server, the last activity never goes back."""
+
+    def setUp(self):
+        super().setUp()
+        self.dialog_world()
+
+    def test_the_channel_type_comes_from_the_server(self):
+        t = self.person_thread()
+        # a slash command in a channel thread: the link names its channel "dm" whatever it is
+        self.chat_event(t, post=self.chat.post(self.team_ch, self.bob, "/agent status", root=t), text="/agent status",
+                        kind="command", channel="dm")
+        (d,) = self.rows("SELECT * FROM dialogs")
+        self.assertIsNone(d["channel_type"], "an incoming event does not know the channel's type")
+        self.posted("--thread", t, "status: green")
+        (d,) = self.rows("SELECT * FROM dialogs")
+        self.assertEqual((d["channel"], d["channel_type"], d["channel_name"]), (self.team_ch, "O", "team"))
+
+    def test_the_last_activity_never_goes_back(self):
+        t = self.person_thread()
+        old = {"at": "2020-01-01T10:00:00+00:00", "from": "bob", "kind": "message", "text": "very old", "via": "t",
+               "thread": t, "post": "a" * 26}
+        new = dict(old, at="2026-12-26T10:00:00+00:00", text="newer", post="b" * 26, src="chat")
+        self.assertTrue(dialogs.record_in("deployer", new))
+        self.assertTrue(dialogs.record_in("deployer", old, opened_by="backfill"))
+        self.assertEqual(self.rows("SELECT last_at FROM dialogs")[0]["last_at"], new["at"], "an older event")
+        self.assertFalse(dialogs.record_in("deployer", dict(new, at="2021-01-01T00:00:00+00:00")))
+        self.assertEqual(self.rows("SELECT last_at FROM dialogs")[0]["last_at"], new["at"], "a duplicate")

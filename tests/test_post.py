@@ -1079,3 +1079,35 @@ class Why(DialogWorld, IsolatedTest):
         self.posted("--thread", t, "a reply into a thread nobody recorded")
         self.refused_post("--channel", "team", "--new-thread", "a new thread")
         self.assertFalse(dialogs.path().exists())
+
+
+class WhyReview(DialogWorld, IsolatedTest):
+    """Fixes after review of the reason rule and the recording of a question."""
+
+    def setUp(self):
+        super().setUp()
+        self.dialog_world(env="EDGE_ACCOUNT=edge\nEDGE_PUBLIC=edge:1\n")
+
+    def test_a_database_that_cannot_be_created_keeps_the_structural_rule(self):
+        t = self.person_thread()
+        blocker = self.tmp / "a-file"
+        blocker.write_text("")
+        os.environ["AIMOST_STATE_DIR"] = str(blocker / "state")      # no file, and none can be made
+        self.posted("--thread", t, "a reply into an existing thread passes")
+        self.refused_post("--channel", "team", "--new-thread", "a new thread still needs its reason")
+
+    def test_a_question_is_recorded_from_what_the_card_returned(self):
+        self.start_edge()
+        self.chat.calls.clear()
+        out = self.posted("--channel", "team", "--new-thread", "--why", "the deploy needs a yes", "--to", "ann",
+                          "--ask", "Deploy now?", "yes", "no")
+        self.assertEqual(self.chat.calls.count(("GET", f"/channels/{self.team_ch}")), 1, "the channel is read once")
+        self.assertEqual([m["post"] for m in self.msgs(out)], [out])
+
+    def test_nothing_raises_after_the_card_went_out(self):
+        self.start_edge()
+        with mock.patch.object(post.Poster, "record", side_effect=RuntimeError("boom")):
+            rc, out, err = self.run_post("--channel", "team", "--new-thread", "--why", "the deploy needs a yes", "--to",
+                                         "ann", "--ask", "Deploy now?", "yes", "no")
+        self.assertEqual(len(self.cards()), 1, "the card went out")
+        self.assertEqual(rc, 0, out + err)
