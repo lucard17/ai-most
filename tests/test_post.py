@@ -12,10 +12,11 @@ import unittest
 import uuid
 
 from attested import ChatWorld
+from dialogworld import DialogWorld
 from helpers import IsolatedTest
 from itenv import IT, requires_mattermost
 
-from aimost import askstore, attest, cli_post, mattermost as mm, paths, post, questions
+from aimost import askstore, attest, cli_post, dialogs, mattermost as mm, paths, post, questions
 
 def owner_call(method, path, body=None, token=None):
     return mm.api({"URL": IT["AIMOST_IT_URL"]}, method, path, body, token=token or IT["AIMOST_IT_TOKEN_OWNER"])
@@ -233,11 +234,11 @@ class Channels(World):
         self.ch = new_channel()
 
     def test_members_invite_and_bot_not_in_channel(self):
-        err = self.refused(7, "--channel", self.ch["name"], "@colleague look")
+        err = self.refused(7, "--channel", self.ch["name"], "--why", "a test of the channel", "@colleague look")
         self.assertIn("@colleague", err)
-        pid = self.post_id(self.ok("--channel", self.ch["name"], "--invite", "@colleague look"))
+        pid = self.post_id(self.ok("--channel", self.ch["name"], "--invite", "--why", "a test of the channel", "@colleague look"))
         self.assertEqual(self.get(pid)["channel_id"], self.ch["id"])
-        err = self.refused(8, "--channel", self.ch["name"], "x", role="devops")
+        err = self.refused(8, "--channel", self.ch["name"], "--why", "a test of the channel", "x", role="devops")
         self.assertIn("@devops", err)
 
     def test_no_such_channel(self):
@@ -254,7 +255,7 @@ class Channels(World):
         self.assertEqual((pinned[pid]["message"], pinned[pid]["props"]["aimost_pin"]), ("rule two", "rules"))
 
     def test_edit_own_only(self):
-        pid = self.post_id(self.ok("--channel", self.ch["name"], "first"))
+        pid = self.post_id(self.ok("--channel", self.ch["name"], "--why", "a test of the channel", "first"))
         self.ok("--edit", pid, "second")
         self.assertEqual(self.get(pid)["message"], "second")
         self.refused(4, "--edit", pid, "A? B?")
@@ -362,11 +363,12 @@ class Asks(World):
 
     def test_channel_ask_needs_to_and_flags_after_ask(self):
         ch = new_channel(people=("owner", "colleague"))
-        self.refused(2, "--channel", ch["name"], "--ask", "Merge?", "yes", "no")
+        err = self.refused(2, "--channel", ch["name"], "--why", "a test of the channel", "--ask", "Merge?", "yes", "no")
+        self.assertIn("--to", err)
         spec = self.tmp / "q.json"
         spec.write_text(json.dumps({"context": "", "parts": [{"title": "Merge?", "options": ["yes", "no"]},
                                                              {"title": "Notify?", "options": ["yes", "no"]}]}))
-        out = self.ok("--channel", ch["name"], "--ask", str(spec), "--to", "owner,colleague")
+        out = self.ok("--channel", ch["name"], "--why", "a test of the channel", "--ask", str(spec), "--to", "owner,colleague")
         p = self.get(self.post_id(out))
         self.assertEqual(p["props"]["aimost_ask"]["to"], ["owner", "colleague"])
         self.assertTrue(p["props"]["aimost_ask"]["discuss"])
@@ -374,12 +376,12 @@ class Asks(World):
 
     def test_bot_addressee_and_non_member(self):
         ch = new_channel()
-        err = self.refused(6, "--channel", ch["name"], "--ask", "Q?", "yes", "no", "--to", "devops")
+        err = self.refused(6, "--channel", ch["name"], "--why", "a test of the channel", "--ask", "Q?", "yes", "no", "--to", "devops")
         self.assertIn("bot does not press", err)
         self.assertIn("mention @devops in the thread", err)
         self.assertIn("A card `--ask` is for people", err)
-        self.refused(7, "--channel", ch["name"], "--ask", "Q?", "yes", "no", "--to", "colleague")
-        self.ok("--channel", ch["name"], "--ask", "Q?", "yes", "no", "--to", "colleague", "--invite")
+        self.refused(7, "--channel", ch["name"], "--why", "a test of the channel", "--ask", "Q?", "yes", "no", "--to", "colleague")
+        self.ok("--channel", ch["name"], "--why", "a test of the channel", "--ask", "Q?", "yes", "no", "--to", "colleague", "--invite")
 
     def test_long_question_refused(self):
         self.refused(4, "--ask", "x" * 301, "yes", "no")
@@ -417,7 +419,7 @@ class Asks(World):
         self.assertIn(q2, listed)
         self.refused(2, "--cancel", "ask-00000000", "x")
         ch = new_channel(members=("deployer", "devops"), people=("owner", "colleague"))
-        theirs = self.post_id(self.ok("--channel", ch["name"], "--ask", "Q?", "yes", "no", "--to", "colleague"))
+        theirs = self.post_id(self.ok("--channel", ch["name"], "--why", "a test of the channel", "--ask", "Q?", "yes", "no", "--to", "colleague"))
         self.refused(3, "--cancel", theirs, "not mine", role="devops")
         self.refused(2, "--cancel", self.post_id(out2), "closed to devops", role="devops")
 
@@ -953,3 +955,159 @@ class CancelConfirm(ChatWorld, IsolatedTest):
         self.assertIn("could not be read back; the withdrawal holds", str(e.exception))
         self.api_hook = None
         self.assertEqual(self.guard_spend(cid, "deploy.sh prod"), "withdrawn")
+
+
+class Why(DialogWorld, IsolatedTest):
+    """(dialogs, "A post that opens a dialog in a channel names its reason") the rule is decided on the resolved target,
+    before anything is posted; offline, on the in-memory chat."""
+
+    def setUp(self):
+        super().setUp()
+        self.dialog_world(env="EDGE_ACCOUNT=edge\nEDGE_PUBLIC=edge:1\n")
+
+    def test_a_new_thread_needs_a_reason(self):
+        err = self.refused_post("--channel", "team", "--new-thread", "text")
+        self.assertIn("--why", err)
+        self.assertIn("new thread", err)
+        self.refused_post("--channel", "team", "text")             # no --thread: a new thread as well
+        self.start_edge()
+        self.refused_post("--channel", "team", "--to", "ann", "--ask", "Deploy now?", "yes", "no")
+        pid = self.posted("--channel", "team", "--new-thread", "--why", "the owner asked for a deploy window", "text")
+        part = self.part(pid)
+        self.assertEqual((part["why"], part["opened_by"], part["state"]), ("the owner asked for a deploy window", "post",
+                                                                            "open"))
+        self.assertNotIn("deploy window", self.chat.posts[pid]["message"], "the reason is not added to the post")
+        (d,) = self.rows("SELECT * FROM dialogs WHERE thread = ?", pid)
+        self.assertEqual((d["channel"], d["channel_type"], d["channel_name"], d["title"]), (self.team_ch, "O", "team",
+                                                                                              "text"))
+
+    def test_a_foreign_thread_needs_a_reason_once(self):
+        t = self.person_thread()
+        err = self.refused_post("--thread", t, "looking")
+        self.assertIn("--why", err)
+        self.posted("--thread", t, "--why", "asked by the owner to check the deploy", "looking")
+        part = self.part(t)
+        self.assertEqual((part["why"], part["opened_by"]), ("asked by the owner to check the deploy", "post"))
+        self.posted("--thread", t, "still looking")
+        self.posted("--thread", t, "--why", "another reason", "done")
+        self.assertEqual(self.part(t)["why"], "asked by the owner to check the deploy", "the first reason stays")
+        self.assertEqual([m["dir"] for m in self.msgs(t)], ["out", "out", "out"])
+
+    def test_direct_messages_need_no_reason(self):
+        pid = self.posted("the deploy window is at 9:00")
+        self.assertEqual(self.chat.posts[pid]["channel_id"], self.dm)
+        self.assertEqual((self.part(pid)["opened_by"], self.part(pid)["why"]), ("reply", None))
+        self.posted("--channel", "dm:bob", "--new-thread", "hello bob")
+        self.posted("--channel", "grp", "--new-thread", "hello both")
+        t = self.chat.post(self.grp, self.bob, "a group thread")
+        self.posted("--thread", t, "a reply in a group thread")
+        pid = self.posted("--why", "a reason nobody needed", "with a reason")
+        self.assertEqual(self.part(pid)["why"], "a reason nobody needed", "kept: the dialog had none")
+
+    def test_a_reply_needs_no_reason(self):
+        t = self.person_thread()
+        r = self.chat.post(self.team_ch, self.bob, "a reply in it", root=t)
+        self.chat_event(t, post=r, text="a reply in it")
+        pid = self.posted("--thread", t, "on it")
+        self.assertEqual(self.chat.posts[pid]["root_id"], t)
+        self.assertEqual([m["dir"] for m in self.msgs(t)], ["in", "out"], "one dialog, in and out")
+        self.assertTrue(dialogs.has_dialog("deployer", "t", r), "found by any recorded post id")
+        self.assertEqual(self.part(t)["opened_by"], "event")
+
+    def test_the_turns_thread_needs_no_reason(self):
+        self.break_database()
+        t = self.person_thread()
+        self.chat_event(t, post=t)                       # the database could not record it
+        self.turn(t)
+        pid = self.posted("on it")
+        self.assertEqual(self.chat.posts[pid]["root_id"], t, "into the turn's thread")
+        dialogs.path().rmdir()                           # a working database that knows nothing of the thread
+        self.turn(t, ended=1)
+        self.refused_post("--thread", t, "the turn is over")
+        self.turn(t)
+        self.posted("--thread", t, "explicitly into the turn's thread")
+
+    def test_pin_edit_cancel_conclude_need_no_reason(self):
+        self.posted("--channel", "team", "--pin", "status", "all green")
+        old = self.chat.post(self.team_ch, self.bot, "old words", props={"agent": "deployer"})
+        rc, out, err = self.run_post("--edit", old, "new words")
+        self.assertEqual(rc, 0, out + err)
+        self.start_edge()
+        rc, out, err = self.run_post("--channel", "team", "--new-thread", "--why", "the deploy needs a yes", "--to", "ann",
+                                     "--ask", "Deploy now?", "yes", "no")
+        self.assertEqual(rc, 0, out + err)
+        q = out.split("question ", 1)[1].split()[0]
+        card = out.split("post ", 1)[1].split(")")[0]
+        self.assertEqual(self.part(card)["why"], "the deploy needs a yes")
+        self.assertEqual([m["kind"] for m in self.msgs(card)], ["question"])
+        rc, out, err = self.run_post("--cancel", q, "moot")
+        self.assertEqual(rc, 0, out + err)
+        t = self.person_thread()
+        dm_root = self.chat.post(self.dm, self.bot, "discussion")
+        askstore.discussions_path("t").parent.mkdir(parents=True, exist_ok=True)
+        askstore.discussions_path("t").write_text(json.dumps({dm_root: {
+            "asker": "deployer", "channel": self.team_ch, "thread": t, "user": "ann", "dm_channel": self.dm}}))
+        rc, out, err = self.run_post("--conclude", dm_root, "we deploy at nine")
+        self.assertEqual(rc, 0, out + err)
+        (m,) = self.msgs(t)
+        self.assertEqual(m["dir"], "out", "the conclusion is recorded in the source thread")
+        self.assertIn("we deploy at nine", m["text"])
+        self.assertEqual(self.msgs(self.posted("x"))[0]["kind"], "post")
+        self.assertFalse([m for m in self.msgs() if "all green" in (m["text"] or "")], "a pin is not recorded")
+
+    def test_the_relay_is_decided_on_its_target(self):
+        env = self.tmp / "config" / "connections" / "t.env"
+        env.write_text(env.read_text().replace("SESSIONS=deployer,rogue", "SESSIONS=deployer,rogue,solo") + "RELAY=relay\n")
+        relay = self.chat.user("relay", bot=True, owner=self.ann)
+        (self.tmp / "config" / "bots" / "t" / "relay").write_text("tok-relay")
+        self.tok["tok-relay"] = relay
+        os.environ["AIMOST_ROLE"] = "solo"
+        pid = self.posted("--new-thread", "a report from solo")
+        post_ = self.chat.posts[pid]
+        self.assertEqual(self.chat.channels[post_["channel_id"]]["type"], "D", "the relay resolved the owner's DM")
+        self.assertEqual(self.part(pid, role="solo")["opened_by"], "reply")
+
+    def test_a_multi_line_or_long_reason_is_refused(self):
+        for why in ("two\nlines", "x" * 301, "  "):
+            err = self.refused_post("--channel", "team", "--new-thread", "--why", why, "text")
+            self.assertIn("--why", err)
+        self.posted("--channel", "team", "--new-thread", "--why", "x" * 300, "text")
+
+    def test_structural_rule_without_the_database(self):
+        os.environ["AIMOST_DIALOGS"] = "0"
+        t = self.person_thread()
+        self.posted("--thread", t, "a reply into a thread nobody recorded")
+        self.refused_post("--channel", "team", "--new-thread", "a new thread")
+        self.assertFalse(dialogs.path().exists())
+
+
+class WhyReview(DialogWorld, IsolatedTest):
+    """Fixes after review of the reason rule and the recording of a question."""
+
+    def setUp(self):
+        super().setUp()
+        self.dialog_world(env="EDGE_ACCOUNT=edge\nEDGE_PUBLIC=edge:1\n")
+
+    def test_a_database_that_cannot_be_created_keeps_the_structural_rule(self):
+        t = self.person_thread()
+        blocker = self.tmp / "a-file"
+        blocker.write_text("")
+        os.environ["AIMOST_STATE_DIR"] = str(blocker / "state")      # no file, and none can be made
+        self.posted("--thread", t, "a reply into an existing thread passes")
+        self.refused_post("--channel", "team", "--new-thread", "a new thread still needs its reason")
+
+    def test_a_question_is_recorded_from_what_the_card_returned(self):
+        self.start_edge()
+        self.chat.calls.clear()
+        out = self.posted("--channel", "team", "--new-thread", "--why", "the deploy needs a yes", "--to", "ann",
+                          "--ask", "Deploy now?", "yes", "no")
+        self.assertEqual(self.chat.calls.count(("GET", f"/channels/{self.team_ch}")), 1, "the channel is read once")
+        self.assertEqual([m["post"] for m in self.msgs(out)], [out])
+
+    def test_nothing_raises_after_the_card_went_out(self):
+        self.start_edge()
+        with mock.patch.object(post.Poster, "record", side_effect=RuntimeError("boom")):
+            rc, out, err = self.run_post("--channel", "team", "--new-thread", "--why", "the deploy needs a yes", "--to",
+                                         "ann", "--ask", "Deploy now?", "yes", "no")
+        self.assertEqual(len(self.cards()), 1, "the card went out")
+        self.assertEqual(rc, 0, out + err)

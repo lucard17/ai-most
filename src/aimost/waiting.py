@@ -89,6 +89,9 @@ def age(ms: float, now_ms: float) -> str:
 
 # ── per-connection context ─────────────────────────────────────────────────────────────────────────────────────────────
 def put_event(to_role: str, text: str, **kw) -> None:
+    """An event of the bridge's chat paths (answers, questions about a card, confirmation presses): marked
+    ``src: chat``, so the dialog database records it."""
+    kw["extra"] = dict(kw.get("extra") or {}, src="chat")
     try:
         inbox.Inbox(to_role).put(text, **kw)
     except Exception as e:

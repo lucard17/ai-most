@@ -29,7 +29,7 @@ ENV_KEYS = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "AIMOST_
             "AIMOST_SESSION_MAP_DIR", "AIMOST_SESSION_MAP_SLACK_S", "AIMOST_ACTIVITY_SYNC", "APPDATA",
             "AIMOST_MCODE_BIN", "AIMOST_MCODE_TMUX_SESSION", "AIMOST_MCODE_ACP_PERMISSION",
             "AIMOST_MCODE_ACP_PERM_TIMEOUT_S", "AIMOST_MCODE_ACP_POLL_S", "AIMOST_CLAUDE_CONFIG_DIRS",
-            "AIMOST_OPENCODE_BIN", "AIMOST_OPENCODE_STATE_DIR", "AIMOST_OPENCODE_HOME")
+            "AIMOST_OPENCODE_BIN", "AIMOST_OPENCODE_STATE_DIR", "AIMOST_OPENCODE_HOME", "AIMOST_DIALOGS")
 
 
 class IsolatedTest(unittest.TestCase):
@@ -55,6 +55,11 @@ class IsolatedTest(unittest.TestCase):
         from aimost import attest, trace
         attest.forget()        # what the server said about the edge account lives in the process: not across tests
         trace.reset()          # the log's once-an-hour failure memo and the loaded secrets are per test
+        try:
+            from aimost import dialogs
+            dialogs.reset()    # the dialog database's once-an-hour failure memo, too
+        except ImportError:
+            pass
 
     def tearDown(self) -> None:
         for k, v in self._saved.items():

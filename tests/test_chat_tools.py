@@ -22,7 +22,7 @@ class React(World):
         self.assertEqual([(x["emoji_name"], x["user_id"]) for x in got], [("eyes", IT["AIMOST_IT_BOT_ID_DEPLOYER"])])
         # a bot token for a role the connection does not admit
         (paths.config_dir() / "bots" / "it" / "review").write_text(IT["AIMOST_IT_BOT_REVIEW"])
-        public = self.post_id(self.ok("--channel", "agents", "in a channel the review bot is in"))
+        public = self.post_id(self.ok("--channel", "agents", "--why", "a test of the channel", "in a channel the review bot is in"))
         for args in (("nope", "deployer", pid, "eyes"), ("it", "stranger", pid, "eyes"),
                      ("it", "review", public, "eyes"), ("it", "deployer", "x" * 26, "eyes")):
             r = self.aimost("react", *args)

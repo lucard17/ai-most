@@ -84,6 +84,8 @@ Hooks stay silent on machines where the bridge is not set up, so a team may enab
 
 A message that did not arrive or did not wake its session: `aimost trace <post-id>` or `aimost trace <role> --since 2h` prints what the bridge decided and why, ending with one sentence (`docs/trace.md`).
 
+What a role talked about and why: the bridge records every chat thread a role takes part in — the reason it opened it, who was there, the messages in and out, open or closed — and `aimost dialog ls|show|search|log` reads it; a post that starts a channel thread, or is the role's first in one, names its reason with `--why` (`docs/dialogs.md`).
+
 **Codex** (the CLI and the Codex view of the ChatGPT desktop app) reads the same inboxes: `aimost setup --codex` writes the bridge's hooks into `$CODEX_HOME/hooks.json` next to your own, then trust them in Codex (`/hooks` in the CLI, Settings → Hooks → Trust all in the app) — Codex skips an untrusted hook silently — and run the session with `AIMOST_ROLE=<role>` (`docs/codex.md`, step by step).
 To wake a closed Codex session, register the bundled `codex` adapter: `aimost wake add <role> --adapter codex --args -C --args <dir>`, where `<dir>` is the directory the session runs in.
 The adapter resumes the session that role's hook has named to the bridge, so run the session once with `AIMOST_ROLE=<role>` first; it never resumes a stranger's session (`docs/adapters.md`, the registry and the bundled adapters).

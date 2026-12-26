@@ -271,6 +271,7 @@ class Link:
             if not open_:
                 kw["held"] = True
                 self.trace_held(to, kw, nxt)
+        kw["extra"] = dict(kw.get("extra") or {}, src="chat")     # a chat event: the dialog database records it
         try:
             inbox.Inbox(to).put(text, via=self.name, **kw)
         except inbox.InboxError as err:
