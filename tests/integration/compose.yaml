@@ -20,7 +20,7 @@ services:
     depends_on: {db: {condition: service_healthy}}
     ports: ["127.0.0.1:${AIMOST_IT_PORT:-8067}:8065"]
     tmpfs: ["/mattermost/data:uid=2000,gid=2000", "/mattermost/logs:uid=2000,gid=2000",
-            "/mattermost/plugins:uid=2000,gid=2000", "/mattermost/client/plugins:uid=2000,gid=2000"]
+            "/mattermost/plugins:uid=2000,gid=2000,exec", "/mattermost/client/plugins:uid=2000,gid=2000"]
     environment:
       MM_SQLSETTINGS_DRIVERNAME: postgres
       MM_SQLSETTINGS_DATASOURCE: postgres://mmuser:mmuser-it@db:5432/mattermost?sslmode=disable&connect_timeout=10
@@ -38,7 +38,10 @@ services:
       MM_EMAILSETTINGS_REQUIREEMAILVERIFICATION: "false"
       MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS: "false"
       MM_SERVICESETTINGS_ENABLEEMAILINVITATIONS: "false"
-      MM_PLUGINSETTINGS_ENABLE: "false"
+      MM_PLUGINSETTINGS_ENABLE: "true"                    # the panel plugin (tests/test_panel_it.py) is uploaded
+      MM_PLUGINSETTINGS_ENABLEUPLOADS: "true"
+      MM_PLUGINSETTINGS_AUTOMATICPREPACKAGEDPLUGINS: "false"   # no other plugin starts
+      MM_PLUGINSETTINGS_ENABLEMARKETPLACE: "false"
     healthcheck:
       test: ["CMD", "/mattermost/bin/mmctl", "--local", "system", "status"]   # the image has no shell or curl
       interval: 3s
