@@ -25,7 +25,7 @@ A multiple-choice question lists its options in its text and takes its answer as
 
 The poster:
 - a role with its own *bot* posts the mirror with it, through the role's own connection;
-- a role without one gets its mirror from the relay *bot* of the connection that `ASK_MIRROR_VIA` names, signed with the role's name; the role need not be admitted to that connection;
+- a role without one gets its mirror from the relay *bot* of the connection that `ASK_MIRROR_VIA` names — a key read from the default connection, the default connection itself when unset — signed with the role's name; the role need not be admitted to that connection;
 - a role no connection can reach gets the registry record only (`mirror: no-connection`).
 
 The role's chat thread is the thread of its latest inbox event that came from chat, through the posting connection, younger than `AIMOST_MIRROR_THREAD_H` hours.
@@ -78,7 +78,8 @@ An answer outside chat first reads the *card* and counts the presses the *edge* 
 
 A dialog that ends without an answer — the *owner* interrupts it, another hook denies it, or its session dies — leaves an orphan.
 The session's next own hook (a new prompt, the end of the turn, a failed dialog, the next tool call of the main agent) cancels it with "the terminal question was closed without an answer"; a subagent's hook never does.
-The *dispatcher pass* cancels the orphans of a session that is gone.
+The *dispatcher pass* closes a dialog whose session is gone, whose result stands in the session's transcript (an interrupt leaves one there while the session stays idle), or that is older than `AIMOST_MIRROR_DIALOG_MAX_H` hours.
+A dialog counts as open until one of these happens, even when chat or a panel answered its question meanwhile: until then nothing is typed into the session's pane.
 
 ## `aimost ask` for panels
 
@@ -99,6 +100,9 @@ The command takes `--where panel` only and no answerer's login: `by` is the *own
 `cancel` closes the *card* as `aimost post --cancel` does; for a question without a *card* it only writes the record.
 
 In a role session's shell, `aimost ask new` and `aimost ask answer` are refused, a subagent's too: the hooks and the panel call them, not the session.
+The ask guard refuses them by the command's text on Claude Code, and the command itself refuses them wherever an agent harness marks its shell (`CLAUDECODE`, the `mcode` tools' variables, Codex's `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` or `CODEX_THREAD_ID`).
+Both guard against steered text, not against a process of the same operating-system user.
+`aimost ask new` without `--tool` writes a local question (`asked: local`), even when it posts a *card*: only a dialog's question is ever closed as an orphan.
 `aimost ask ls`, `aimost ask show` and `aimost ask cancel` pass.
 A confirmation (`aimost confirm`) has no mirror and no answer outside its *card*.
 
@@ -111,3 +115,4 @@ A confirmation (`aimost confirm`) has no mirror and no answer outside its *card*
 | `ASK_MIRROR_VIA` | A key of the default connection | the default connection | The connection whose relay posts the mirrors of roles without a *bot*. |
 | `AIMOST_MIRROR_TIMEOUT_S` | The environment | 5 | Seconds the hook gives the *card* request. |
 | `AIMOST_MIRROR_THREAD_H` | The environment | 24 | How old the role's chat thread may be and still take the mirror. |
+| `AIMOST_MIRROR_DIALOG_MAX_H` | The environment | 12 | After this many hours an open dialog with no trace of its end is closed as an orphan. |
