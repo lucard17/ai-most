@@ -659,7 +659,8 @@ def agents_list(binary: str, timeout: float = 20) -> Optional[list]:
         left = deadline - time.monotonic()
         if left <= 0:
             return None
-        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(r))
+        from .adapters.claude import clean_env   # late: the adapter imports this module
+        env = dict(clean_env(), CLAUDE_CONFIG_DIR=str(r))
         try:
             res = subprocess.run([binary, "agents", "--json"], capture_output=True, text=True, timeout=left, env=env)
         except FileNotFoundError:
