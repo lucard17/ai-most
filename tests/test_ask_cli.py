@@ -8,13 +8,23 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+from unittest import mock
 
 from test_mirror import DIALOG, MirrorWorld
 
 from aimost import askstore, cli_ask, inbox, mirror, paths
 
 
+HARNESS_ENV = ("CLAUDECODE", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID")
+
+
 class AskCli(MirrorWorld):
+    def setUp(self):
+        super().setUp()
+        saved = {k: os.environ.pop(k) for k in list(os.environ) if k in HARNESS_ENV or k.startswith("__MAVIS_MCODE_TOOLS_")}
+        self.addCleanup(os.environ.update, saved)
+
     def run_ask(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -127,6 +137,34 @@ class Command(AskCli):
         self.js("answer", q, "--option", "2", "--where", "panel")
         d = self.js("answer", q, "--option", "1", "--where", "panel", code=1)
         self.assertEqual((d["result"], d["where"], d["answer"]), ("already", "panel", {"1": "later"}))
+
+
+class NoTool(AskCli):
+    def test_new_without_a_tool_is_local_and_never_an_orphan(self):
+        d = self.js("new", "--role", self.ROLE, "Deploy now?", "yes", "later")
+        self.assertTrue(d["post"], "a card is still posted")
+        rec = askstore.asks(self.ROLE)[d["q"]]
+        self.assertEqual(rec["asked"], "local")
+        self.assertEqual(mirror.sweep(self.ROLE), [])
+        self.assertEqual(askstore.asks(self.ROLE)[d["q"]]["state"], "open")
+
+
+class InsideASession(AskCli):
+    """``new`` and ``answer`` refuse inside an agent harness session's shell, whatever the hooks saw."""
+
+    def test_refused_inside_a_harness_session(self):
+        q = self.local()
+        for env in ({"CLAUDECODE": "1"}, {"__MAVIS_MCODE_TOOLS_X": "1"}, {"CODEX_SANDBOX": "seatbelt"}):
+            with mock.patch.dict(os.environ, env):
+                for args in (("answer", q, "--option", "1", "--where", "panel"),
+                             ("new", "--role", self.ROLE, "--local", "Q?", "a", "b")):
+                    rc, out, err = self.run_ask(*args)
+                    self.assertEqual(rc, 2, (env, args, out))
+                    self.assertIn("session", err)
+                self.assertEqual(self.run_ask("ls")[0], 0, "reading passes")
+                self.assertEqual(self.run_ask("show", q)[0], 0)
+        self.assertEqual(askstore.asks(self.ROLE)[q]["state"], "open")
+        self.assertEqual(len(askstore.asks(self.ROLE)), 1, "nothing new written")
 
 
 class Contract(AskCli):

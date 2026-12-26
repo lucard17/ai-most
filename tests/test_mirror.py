@@ -370,6 +370,16 @@ class Answer(MirrorWorld):
         self.assertEqual((e["kind"], e["mirror"], e["parts"]), ("answer", "tu1", ["2"]))
         self.assertIn("a1, a3", e["text"], "numbers mapped back to the labels")
 
+    def test_a_dialog_whose_answer_cannot_be_read(self):
+        self.dialog()
+        inp = dict(session_id="s1", hook_event_name="PostToolUse", tool_name="AskUserQuestion", tool_use_id="tu1",
+                   tool_input=DIALOG, tool_response="the owner said: restart it after lunch")
+        hooks.run("ask-mirror", json.dumps(inp), harness="claude")
+        rec = self.rec()
+        self.assertEqual((rec["state"], rec["where"], rec["told"]), ("answered", "terminal", []))
+        self.assertIn("answered in the terminal: the owner said: restart it after lunch", self.card()["message"])
+        self.assertNotIn(mirror.ORPHAN, self.card()["message"])
+
     def test_a_second_answer_gets_the_first(self):
         self.dialog()
         self.answered({"Restart the worker?": "tonight"})
@@ -406,14 +416,31 @@ class NoNudge(SessionTest):
     def nudged(self):
         return self.calls.read_text().split() if self.calls.exists() else []
 
-    def test_no_nudge_into_an_open_dialog(self):
+    def open_record(self, **answered):
         askstore.ask_record("ops", {"q": "ask-1", "asked": "terminal", "state": "open", "post": None, "tool": "tu1",
+                                    "at": int(time.time() * 1000),
                                     "spec": {"parts": [{"title": "Restart", "options": ["now", "tonight"]}]}})
+        if answered:
+            askstore.ask_record("ops", dict({"q": "ask-1", "state": "answered", "answer": {"1": "now"}}, **answered))
+
+    def test_no_nudge_into_an_open_dialog(self):
+        self.open_record()
         dispatch.pass_once()
         self.assertEqual(self.nudged(), [], "nothing is typed while the dialog is open")
-        askstore.ask_record("ops", {"q": "ask-1", "state": "answered", "where": "terminal", "answer": {"1": "now"}})
+        mirror.dialog_returned("ops", "tu1")       # its answer event is the dialog hook's to tell: dropped unread
+        self.box.put("next task", sender="ann", kind="message", role="owner", via="t")
         dispatch.pass_once()
         self.assertEqual(self.nudged(), ["ops"], "after the dialog the usual nudge")
+
+    def test_chat_answered_while_the_dialog_is_still_open(self):
+        self.open_record(where="chat")
+        dispatch.pass_once()
+        self.assertEqual(self.nudged(), [], "the question is answered, the dialog is not closed")
+
+    def test_panel_answered_while_the_dialog_is_still_open(self):
+        self.open_record(where="panel")
+        dispatch.pass_once()
+        self.assertEqual(self.nudged(), [])
 
 
 class Dismissed(MirrorWorld):
@@ -447,6 +474,37 @@ class Dismissed(MirrorWorld):
         dispatch._mirrors({})
         self.assertEqual((self.rec()["state"], self.rec()["why"]), ("cancelled", mirror.ORPHAN))
         self.assertTrue(self.card()["message"].startswith("⏹ Question cancelled"))
+
+    def test_an_interrupted_dialog_is_found_in_the_transcript(self):
+        tp = self.tmp / "s1.jsonl"
+        tp.write_text(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "tu1", "name": "AskUserQuestion"}]}}) + "\n")
+        self.dialog(transcript_path=str(tp))
+        mirror.pass_once(lambda role: "idle")
+        self.assertEqual(self.rec()["state"], "open", "the dialog still waits")
+        with open(tp, "a") as f:     # Esc: the harness writes the interrupt as the tool's result
+            f.write(json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "tu1", "is_error": True,
+                 "content": "The user doesn't want to proceed with this tool use."}]}}) + "\n")
+        mirror.pass_once(lambda role: "idle")
+        self.assertEqual((self.rec()["state"], self.rec()["why"]), ("cancelled", mirror.ORPHAN))
+        self.assertFalse(mirror.any_open(), "no open dialog is left")
+
+    def test_a_dialog_older_than_the_limit_is_an_orphan(self):
+        self.dialog()
+        os.environ["AIMOST_MIRROR_DIALOG_MAX_H"] = "0"
+        self.addCleanup(os.environ.pop, "AIMOST_MIRROR_DIALOG_MAX_H", None)
+        mirror.pass_once(lambda role: "idle")
+        self.assertEqual((self.rec()["state"], self.rec()["why"]), ("cancelled", mirror.ORPHAN))
+
+    def test_the_marker_lives_as_long_as_the_dialog(self):
+        self.dialog()
+        card = self.card()
+        self.press_button(card, next(n for n in self.buttons(card) if n.endswith("now")))
+        self.seen(card["id"])
+        self.assertTrue(mirror.any_open(), "chat answered, the dialog is still open")
+        self.answered({"Restart the worker?": "tonight"})
+        self.assertFalse(mirror.any_open(), "the dialog returned: no marker is left")
 
     def test_a_live_session_keeps_its_dialog(self):
         self.dialog()
