@@ -48,7 +48,9 @@ The panel shows a claim in the properties, not an attested press: the properties
 
 The server half keeps the open *cards* in the plugin's key-value store: one document `open` — post id → {channel, root, created at, kind, agent, addressee ids}.
 It is updated by the hooks `MessageHasBeenPosted`, `MessageHasBeenUpdated` and `MessageHasBeenDeleted` (a *card* that turns closed is removed), with compare-and-set and a retry, so two hooks at once lose nothing.
-At activation, and when a setting changes, the plugin rebuilds the document: it searches each team for the posts of the *edge account* of the last `BackfillDays` days (default 14), one day at a time, and indexes those that are open *cards*.
+At activation, and when a setting changes, the plugin rebuilds the document: it searches the posts of the *edge account* of the last `BackfillDays` days (default 14) across all teams and direct messages, one day at a time, and indexes those that are open *cards*.
+The search names no team: a team's search finds only the posts of the team's members, and the *edge account* need not be one.
+A day that fills a search page is searched again without the press records, which are most of the *edge*'s posts on a busy day.
 The document holds tens of entries on a working server, a few thousand at most; nothing else is stored.
 
 ### D6. The panel's route
