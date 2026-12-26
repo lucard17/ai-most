@@ -506,6 +506,28 @@ class Dismissed(MirrorWorld):
         self.answered({"Restart the worker?": "tonight"})
         self.assertFalse(mirror.any_open(), "the dialog returned: no marker is left")
 
+    def test_an_old_dialog_stays_closed_when_the_list_moves_on(self):
+        self.dialog()
+        self.answered({"Restart the worker?": "tonight"})
+        for n in range(60):                       # more returned dialogs than the fast list keeps
+            mirror.dialog_returned(self.ROLE, f"other-{n}")
+        self.assertNotIn("tu1", mirror._returned(self.ROLE))
+        self.assertEqual(mirror.open_dialogs(self.ROLE), [])
+
+    def test_an_unchanged_transcript_is_not_read_again(self):
+        tp = self.tmp / "s1.jsonl"
+        tp.write_text(json.dumps({"type": "assistant"}) + "\n")
+        self.dialog(transcript_path=str(tp))
+        from aimost import claude_store
+        with mock.patch.object(claude_store, "tail_lines", wraps=claude_store.tail_lines) as tl:
+            mirror.pass_once(lambda role: "idle")
+            mirror.pass_once(lambda role: "idle")
+            self.assertEqual(tl.call_count, 1, "unchanged size and mtime: not read again")
+            with open(tp, "a") as f:
+                f.write(json.dumps({"type": "user"}) + "\n")
+            mirror.pass_once(lambda role: "idle")
+            self.assertEqual(tl.call_count, 2)
+
     def test_a_live_session_keeps_its_dialog(self):
         self.dialog()
         self.shadow_claude("def live(name):\n    return 'busy'\n")

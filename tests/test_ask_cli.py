@@ -149,6 +149,16 @@ class NoTool(AskCli):
         self.assertEqual(askstore.asks(self.ROLE)[d["q"]]["state"], "open")
 
 
+class Unreachable(AskCli):
+    def test_a_card_for_a_role_no_connection_admits_is_refused(self):
+        rc, out, err = self.run_ask("new", "--role", "drone", "Deploy now?", "yes", "later")
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("--local", err)
+        self.assertEqual(askstore.asks("drone"), {}, "nothing written")
+        self.assertEqual(self.cards(), [])
+        self.assertEqual(self.run_ask("new", "--role", "drone", "--local", "Deploy now?", "yes", "later")[0], 0)
+
+
 class InsideASession(AskCli):
     """``new`` and ``answer`` refuse inside an agent harness session's shell, whatever the hooks saw."""
 
