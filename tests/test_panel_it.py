@@ -22,6 +22,8 @@ from aimost import mattermost as mm
 BUNDLE = Path(__file__).resolve().parent.parent / "mattermost-plugin" / "dist" / "ai-most.tar.gz"
 PLUGIN = "ai-most"
 WAIT_S = 15.0
+SPEC = {"do": "restart api", "why": "a test", "steps": ["api restarts"], "keeps": "the data",
+        "rollback": "nothing to undo", "mrs": [], "merges": [], "commands": []}
 
 
 def _unavailable(why: str):
@@ -176,6 +178,21 @@ class Panel(unittest.TestCase):
             self.fail("the entry never showed the send button of the redrawn card")
         self.press(card, "send", self.owner)
         self.until(self.owner, lambda ids: card not in ids, "sent answers close the question")
+
+    def test_a_confirmation_is_listed_for_its_addressee(self):
+        """A confirmation's addressees live in its buttons' context, which the server strips from what a post hook gets:
+        the card drawn through the real edge is listed for owner, not for colleague, and leaves on ❌."""
+        cid = uuid.uuid4().hex[:8]
+        body = {"kind": "confirm", "id": cid, "spec": dict(SPEC, do="restart api " + cid), "cards": [], "to": ["owner"],
+                "mention": [], "ask_button": False}
+        card = cardreq.ask(lambda m, p, b=None: self.call(m, p, b), self.conn, self.edge_id, self.bot_id, self.channel,
+                           body, props={"agent": "deployer"})["id"]
+        got = self.until(self.owner, lambda ids: card in ids, "the confirmation is listed for owner")
+        (e,) = [x for x in got if x["post_id"] == card]
+        self.assertEqual(e["kind"], "confirm")
+        self.assertNotIn(card, self.ids(self.colleague))
+        self.press(card, "no", self.owner)
+        self.until(self.owner, lambda ids: card not in ids, "an answered confirmation leaves the panel")
 
     def test_a_bot_post_is_not_a_card(self):
         fake = self.call("POST", "/posts", {"channel_id": self.dm, "message": "❓ restart?", "props": {

@@ -302,3 +302,84 @@ func hasEvent(a *fakeAPI, uid string) bool {
 	}
 	return false
 }
+
+// stripped: the post as a post hook may see it — Mattermost strips the buttons' integrations from the shared post
+// object before the hook runs; the server keeps them.
+func stripped(post *model.Post) *model.Post {
+	c := clone(post)
+	atts := []any{}
+	for _, att := range c.Attachments() {
+		acts := []any{}
+		for _, a := range att.Actions {
+			acts = append(acts, map[string]any{"id": a.Id, "name": a.Name, "style": a.Style})
+		}
+		atts = append(atts, map[string]any{"title": att.Title, "text": att.Text, "actions": acts})
+	}
+	c.AddProp("attachments", atts)
+	return c
+}
+
+// a confirmation whose hook copy lost the button contexts is still addressed by the post the server keeps.
+func TestConfirmationFromStrippedHookPost(t *testing.T) {
+	p, a := world(t)
+	card := confirmation(agentsID, []string{"owner"})
+	a.posts[card.Id] = card
+	p.MessageHasBeenPosted(&plugin.Context{}, stripped(card))
+	if got := waiting(t, p, ownerID); len(got) != 1 {
+		t.Fatalf("owner's list after a stripped hook post: %d, want 1", len(got))
+	}
+	if !hasEvent(a, ownerID) {
+		t.Errorf("owner was not told")
+	}
+}
+
+// a card redrawn with other addressees is shown by the card as it is now, not by the list the index kept.
+func TestAddresseesReadFromTheCardNow(t *testing.T) {
+	p, a := world(t)
+	card := question(agentsID, botID, "deployer", []string{"owner"}, []string{"yes"})
+	posted(p, a, card)
+	now := clone(card)
+	now.AddProp("aimost_ask", map[string]any{"to": []any{"colleague"}, "parts": []any{map[string]any{"title": "x"}}})
+	a.posts[card.Id] = now // the hook for the redraw has not come yet
+	if got := waiting(t, p, ownerID); len(got) != 0 {
+		t.Errorf("owner still sees a card now addressed to colleague: %+v", got)
+	}
+}
+
+// a closed card the list meets (its hook came out of order) leaves the index.
+func TestListDropsClosedCards(t *testing.T) {
+	p, a := world(t)
+	card := question(dmID, botID, "deployer", []string{"owner"}, []string{"yes"})
+	posted(p, a, card)
+	closed := clone(card)
+	closed.AddProp("aimost_cancelled", map[string]any{"why": "x"})
+	a.posts[card.Id] = closed
+	if got := waiting(t, p, ownerID); len(got) != 0 {
+		t.Fatalf("listed a closed card")
+	}
+	if p.indexed(card.Id) {
+		t.Errorf("the closed card stays in the index")
+	}
+}
+
+// a settings save that changes nothing the index depends on does not rebuild it; a new edge account does.
+func TestConfigChangeRebuildsOnlyOnChange(t *testing.T) {
+	p, a := world(t)
+	if p.configChanged() {
+		t.Fatalf("a fresh load reports a change on the next call")
+	}
+	if err := p.OnConfigurationChange(); err != nil {
+		t.Fatal(err)
+	}
+	if p.configChanged() {
+		t.Errorf("the same settings count as a change")
+	}
+	a.addUser("edge2idxxxxxxxxxxxxxxxxxxx", "edge2", false)
+	a.config["EdgeAccount"] = "edge2"
+	if err := p.loadConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if !p.configChanged() {
+		t.Errorf("a new edge account is not a change")
+	}
+}
