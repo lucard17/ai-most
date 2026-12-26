@@ -383,3 +383,41 @@ func TestConfigChangeRebuildsOnlyOnChange(t *testing.T) {
 		t.Errorf("a new edge account is not a change")
 	}
 }
+
+// a server error on reading a card is not its deletion: the card stays in the index for the next read.
+func TestTransientReadKeepsTheCard(t *testing.T) {
+	p, a := world(t)
+	card := question(dmID, botID, "deployer", []string{"owner"}, []string{"yes"})
+	posted(p, a, card)
+	a.readFails = true
+	p.MessageHasBeenUpdated(&plugin.Context{}, card, card)
+	waiting(t, p, ownerID)
+	p.backfill()
+	if !p.indexed(card.Id) {
+		t.Fatalf("a read error dropped an open card from the index")
+	}
+	a.readFails = false
+	if got := waiting(t, p, ownerID); len(got) != 1 {
+		t.Errorf("after the error passed: %d listed, want 1", len(got))
+	}
+}
+
+// the edge keeps logins as they were given: "@Owner" addresses owner.
+func TestAddresseeLoginCaseAndAt(t *testing.T) {
+	p, a := world(t)
+	posted(p, a, question(dmID, botID, "deployer", []string{"@Owner"}, []string{"yes"}))
+	if got := waiting(t, p, ownerID); len(got) != 1 {
+		t.Errorf("a card for @Owner: %d listed for owner, want 1", len(got))
+	}
+}
+
+// a question of several parts drawn by the edge is marked choosing: a press there is a choice, not an answer.
+func TestChoosingFlag(t *testing.T) {
+	p, a := world(t)
+	posted(p, a, question(dmID, botID, "deployer", []string{"owner"}, []string{"a"}, []string{"b"}))
+	posted(p, a, question(agentsID, botID, "deployer", []string{"owner"}, []string{"a"}))
+	got := waiting(t, p, ownerID)
+	if len(got) != 2 || !got[0].Choosing || got[1].Choosing {
+		t.Errorf("choosing flags = %v, %v", len(got) > 0 && got[0].Choosing, len(got) > 1 && got[1].Choosing)
+	}
+}

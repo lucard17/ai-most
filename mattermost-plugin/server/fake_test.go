@@ -32,7 +32,8 @@ type fakeAPI struct {
 	searches    []*model.SearchParams
 	searchTeams []string
 	config      map[string]any
-	casFails    int // the next CAS calls that lose to a writer in between
+	casFails    int  // the next CAS calls that lose to a writer in between
+	readFails   bool // GetPost answers a server error, not "not found"
 }
 
 type sentEvent struct{ event, user string }
@@ -107,6 +108,9 @@ func (a *fakeAPI) GetTeams() ([]*model.Team, *model.AppError) {
 }
 
 func (a *fakeAPI) GetPost(id string) (*model.Post, *model.AppError) {
+	if a.readFails {
+		return nil, model.NewAppError("GetPost", "database unavailable", nil, "", http.StatusInternalServerError)
+	}
 	if p, ok := a.posts[id]; ok {
 		return p, nil
 	}
