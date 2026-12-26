@@ -169,8 +169,8 @@ class Registrar:
 
         def named(*args):
             r = g(*args)
-            if isinstance(r, confirm.NoGrant) and not r.source:
-                r.source = name
+            if isinstance(r, confirm.NoGrant):
+                r.source = name   # always the registry's name: a plugin cannot sign as another
             return r
         named.__name__ = g.__name__
         self._pending.append(lambda: confirm.GRANTS.append(named))

@@ -806,10 +806,10 @@ def confirm_guard(inp: dict) -> Result:
     for fn in confirm.GRANTS:
         try:
             r = fn(name, cmd, inp)
+            if r:
+                return PASS
         except Exception:
             continue
-        if r:
-            return PASS
         if isinstance(r, confirm.NoGrant):
             nogrant.append(r)
     m = confirm.PREFIX_RE.search(cmd)

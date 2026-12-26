@@ -3,7 +3,7 @@
 ### Requirement: A plugin that does not grant a command can say why
 A plugin's grant SHALL be able to answer `confirm.NoGrant(<why>)`, which is false and lets nothing through, and a plugin SHALL be able to register `reg.grant_refusal(fn)`, which answers a reason or None and is asked only when no grant let the command through.
 The plugin registry SHALL name the plugin on each reason.
-The confirmation guard's refusal of a dangerous command SHALL end with one line `plugin <name>: <why>` per reason, at most 300 characters each; without a reason the refusal SHALL read as before.
+The confirmation guard's refusal of a dangerous command SHALL end with one printable line `plugin <name>: <why>` per reason, at most 300 characters each with control characters removed, signed by the registry with the plugin's own name; without a reason the refusal SHALL read as before.
 A reason MUST NOT let a command through, and an error in a refusal function SHALL be skipped.
 
 #### Scenario: the step check refuses with a reason

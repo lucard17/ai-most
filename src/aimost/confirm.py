@@ -93,12 +93,20 @@ MERGE_CMD = re.compile(r"\bglab\s+mr\s+merge\b|\bgh\s+pr\s+merge\b", re.I)
 GRANTS: List[Callable[[str, str, dict], Optional[str]]] = []
 
 
+def one_line(text: object, limit: int = 300) -> str:
+    """A plugin's reason as one printable line: control and format characters (escapes, bidi marks) removed, white
+    space folded, at most ``limit`` characters."""
+    import unicodedata
+    t = "".join(c if not unicodedata.category(c).startswith("C") else " " for c in str(text or ""))
+    return " ".join(t.split())[:limit]
+
+
 class NoGrant:
     """A grant's answer "I do not let it through, and here is why": false, so a check ``if fn(...)`` never passes it;
     the confirmation guard prints ``plugin <source>: <why>`` in its refusal. ``source`` is set by the plugin registry."""
 
     def __init__(self, why: str, source: str = ""):
-        self.why, self.source = " ".join(str(why or "").split())[:300], source
+        self.why, self.source = one_line(why), source
 
     def __bool__(self) -> bool:
         return False
@@ -115,17 +123,17 @@ GRANT_REFUSALS: List[Callable[[str, str, dict], Optional[str]]] = []
 def refusal_lines(role: str, cmd: str, inp: dict, got: List[NoGrant]) -> str:
     """The plugins' reasons for not granting: ``NoGrant`` answers of the grants and the ``GRANT_REFUSALS``, one line each
     (``plugin <name>: <why>``, at most 300 characters); "" when none gave one."""
-    lines = [f"plugin {g.source or 'grant'}: {g.why}" for g in got if g.why]
+    lines = [one_line(f"plugin {g.source or 'grant'}: {g.why}") for g in got if g.why]
     for fn in GRANT_REFUSALS:
         try:
             why = fn(role, cmd, inp)
+            if isinstance(why, NoGrant):
+                why = why.why
+            why = one_line(why)
         except Exception:
             continue
-        if isinstance(why, NoGrant):
-            why = why.why
-        why = " ".join(str(why or "").split())[:300]
         if why:
-            lines.append(f"plugin {getattr(fn, 'aimost_source', '') or 'grant'}: {why}")
+            lines.append(one_line(f"plugin {getattr(fn, 'aimost_source', '') or 'grant'}: {why}"))
     return "".join("\n" + x for x in dict.fromkeys(lines))
 
 
