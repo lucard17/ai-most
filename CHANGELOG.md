@@ -3,6 +3,12 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.33 — 2026-12-26
+
+- A session continued in another live process is no longer a second session of its role (#311): Claude Code can continue a session in a new background process and leave a `continued-in` record in the old transcript. The claude adapter now marks the old live row `superseded_in` when its record points to a live session of the same name; the dispatcher's liveness, status and the two-sessions check skip marked rows, so the current session is woken instead of both being refused. `find()` follows the chain to the role's last session for a resume, stopping at a session of another name; a cycle marks nothing. The nudge addresses the current session by its messaging socket (`uds:<socket>`, a live entry of the session registry), falling back to the name. See `openspec/changes/continued-in-routing`, `docs/adapters.md`.
+- A `claude` the bridge starts never inherits `CLAUDE_CODE_DISABLE_AGENT_VIEW` (#312): a role's tab may run with it so that its session cannot move into the background, and a launch, the courier, the model messenger, the agents list or the version query started from that tab would have `claude agents` and `--bg` refused. The bundled claude adapter names the variable in its `DROP_ENV`, and `clean_env` covers the agents list and the version query. See `openspec/changes/agent-view-env`.
+- Bridge only; no edge change.
+
 ## 0.2.32 — 2026-12-25
 
 - A route rule's channel is looked for among the channels the role's bot is in, in any team it joined (#307): `check_routes` validated `top <channel> -> <role>` and `mention @<login> <channel> -> <role>` against the connection's `TEAM` only, so a rule naming a channel of another team was turned off with a 404 and never fired. A server error keeps the rule on as before; a channel the role's bot is not in turns it off. See `docs/backlog.md` for the `top * -> <role>` idea.

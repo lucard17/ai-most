@@ -1,6 +1,6 @@
 """ai-most: a bridge between agent sessions (Claude Code, Codex) and a Mattermost server."""
 
-__version__ = "0.2.32"
+__version__ = "0.2.33"
 
 from . import winexec as _winexec
 
