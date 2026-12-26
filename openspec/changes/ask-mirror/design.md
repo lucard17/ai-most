@@ -37,7 +37,7 @@ A new PostToolUse hook on the question dialog reads the dialog's answers from th
 When the result is `already`, the hook returns context to the session: `answered first in <where>: <answer> — act on that answer, not on the dialog's`.
 
 **Orphans.** A mirror can outlive its dialog: the *owner* interrupts it (no PostToolUse and no Stop), another hook denies the dialog after the mirror was posted, or the session dies.
-The session's next hook of any kind — UserPromptSubmit, PreToolUse, PostToolUseFailure, Stop — cancels its open terminal questions whose dialog is not the one now running, with "the terminal question was closed without an answer".
+The session's next own hook — UserPromptSubmit, Stop, PostToolUseFailure, or a PreToolUse of the main agent, never a hook with `agent_id` — cancels its open terminal questions whose dialog is not the one now running, with "the terminal question was closed without an answer".
 The *[dispatcher pass](../../../docs/glossary.md#dispatcher-pass)* cancels open terminal questions whose session is gone (the *adapter* reports no live session for the role), with the same reason.
 
 ### D3. Where the mirror goes
@@ -89,7 +89,9 @@ The session is blocked in the dialog, so the event waits: the dispatcher does no
 A local panel may type the answer into the dialog (its own project); without one the dialog stays open until the *owner* answers it in the terminal, as the *card*'s context line says.
 
 When the dialog then returns, its PostToolUse gets `already` and tells the session the chat answer (D2).
-The inbox hook drops an `answer` event whose `mirror` names a dialog that has already returned: the context of that PostToolUse carried it, and the session must not act twice.
+The inbox hook drops an `answer` event whose `mirror` names a dialog that has already returned, and only for the parts that dialog's PostToolUse context already gave: the session must not act twice.
+That context also names the parts still waiting on the *card*; a later press on one of them comes as a usual `answer` event.
+The inbox hook knows the dialog returned from its own PostToolUse input (`tool_use_id`), not from the registry, because the two PostToolUse hooks run in parallel.
 
 ### D6. The command
 

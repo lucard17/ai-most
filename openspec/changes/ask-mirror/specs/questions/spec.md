@@ -82,11 +82,11 @@ An attested answer of any part SHALL make chat the *owner* of the whole question
 **Terminal.** Only the hook after the dialog SHALL record an answer as `where: terminal`, never the command; it closes the *card* with the *edge*'s cancel request, reason `answered in the terminal: <answer>`, and puts no `answer` event, as the session already holds it.
 When the hook gets `already`, it SHALL tell the session the first answer: `answered first in <where>: <answer> — act on that answer, not on the dialog's`.
 
-**Orphans.** A mirror whose dialog ended without an answer — interrupted, denied by another hook, or its session gone — SHALL be cancelled with "the terminal question was closed without an answer": by the session's next hook of any kind, and by the *[dispatcher pass](../../../../../docs/glossary.md#dispatcher-pass)* for a session that no longer lives.
+**Orphans.** A mirror whose dialog ended without an answer — interrupted, denied by another hook, or its session gone — SHALL be cancelled with "the terminal question was closed without an answer": by the session's next own hook (a hook with `agent_id` never cancels), and by the *[dispatcher pass](../../../../../docs/glossary.md#dispatcher-pass)* for a session that no longer lives.
 
 **Chat.** A press on a *mirror card* SHALL be recorded as any *card*'s answer and reach the role as an `answer` event that names the dialog (`mirror: <tool-use id>`).
 While the dialog is open, the dispatcher SHALL NOT type a wake or a *[nudge](../../../../../docs/glossary.md#nudge)* into that session's pane; the dialog stays open until it is answered in the terminal or a panel types the answer into it.
-The inbox hook SHALL drop such an event once its dialog has returned, since that dialog's hook told the session the answer.
+Once its dialog has returned, the inbox hook SHALL drop such an event only for the parts that dialog's hook already told the session; that hook SHALL also name the parts still waiting on the *card*, and a later press on one of them comes as a usual `answer` event.
 A relay mirror's answer SHALL reach the role whose registry holds that ask id as a terminal question, whether or not the relay's connection admits the role.
 
 **Panel.** An answer with `where: panel` SHALL be accepted only for a question without a *card*, and put an `answer` event with the *owner*'s weight into the role's inbox.
@@ -106,9 +106,14 @@ Test: `tests/test_mirror.py` (Answer) — NEW
 - **THEN** the terminal answer reads the *card*, records `where: chat` with the press, and returns `already`
 Test: `tests/test_mirror.py` (Answer) — NEW
 
+#### Scenario: a subagent works while the dialog is open
+- **WHEN** a background subagent of the session runs a tool while the main dialog is open
+- **THEN** its hooks leave the *mirror card* open
+Test: `tests/test_mirror.py` (Dismissed) — NEW
+
 #### Scenario: one part pressed on a two-part card
 - **WHEN** the *owner* presses part 1 of a two-part *mirror card*, and then answers both parts in the terminal
-- **THEN** the terminal answer gets `already` with `where: chat` and part 1's answer; part 2 still waits on the *card*
+- **THEN** the terminal answer gets `already` with `where: chat` and part 1's answer, and the session is told part 2 still waits on the *card*; a later press on part 2 reaches the session as a usual `answer` event
 Test: `tests/test_mirror.py` (Answer) — NEW
 
 #### Scenario: the dialog is dismissed

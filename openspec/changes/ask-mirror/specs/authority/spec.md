@@ -22,7 +22,7 @@ A *bot*'s post, edit or file is never evidence of the *owner*.
 - the answer given in the terminal question dialog, recorded only by the *bridge*'s hook after that dialog;
 - an answer given with `aimost ask answer --where panel` to a question that has no *card*.
 
-No other local answer counts: a panel answer to a question with a *card*, and any `aimost ask` call from a role session's shell tool, are refused.
+No other local answer counts: a panel answer to a question with a *card*, and `aimost ask new` or `aimost ask answer` from a role session's shell tool, are refused.
 
 #### Scenario: a bot patches its own confirmation
 - **WHEN** a session edits its confirmation post so that the recorded press names the *owner*'s user id
