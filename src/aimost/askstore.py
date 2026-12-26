@@ -6,6 +6,16 @@ here. Fields: ``q`` (ask id), ``post``, ``via``, ``thread``, ``at`` (ms), ``titl
 ``blocking``, ``state`` (open | cancelled | answered | declined | gone), ``cancelled_at``, ``why``, ``sink`` (answer-sink key),
 ``ref`` (the question's id on the sink's side), ``hash`` (the text of the edge's card as it was drawn).
 
+Every question the session asks the owner is here (questions spec, "Every question is in the registry"): ``asked`` —
+``chat`` (``aimost post --ask``), ``terminal`` (the terminal dialog, mirrored) or ``local`` (``aimost ask new --local``);
+``spec`` — the question as asked (``parts`` with ``title``, ``text``, ``options``, ``rec``, ``multi``); ``session`` and
+``tool`` — the session id and the dialog's tool-use id of a terminal question; ``mirror`` — the mirror's place or why there
+is none; ``channel`` — where a mirror was asked for when its card did not come back in time. ``post`` is null for a
+question without a card. The accepted answer: ``where`` (chat | terminal | panel), ``answer`` ({part: text}), ``by``,
+``answered_at``; ``told`` — the parts the dialog's hook told the session, ``closed`` — the card was closed after an answer
+outside chat. A record that has ``where`` keeps its state and its answer whatever is folded in after it: the answer
+accepted first stays the answer (``locked`` orders two places that answer at once).
+
 ``post`` is the id of the question's card: a post of the edge account that names the asking bot as its ``requester``
 (``attest.card_of``) — the bot posts a card request, the edge draws the card.
 
@@ -19,11 +29,14 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
 
-from . import paths
+from . import oslock, paths
 from .names import P
+
+ANSWER_FIELDS = ("state", "where", "answer", "by", "answered_at")   # fixed once a record has ``where``
 
 
 def asks_dir() -> Path:
@@ -49,10 +62,25 @@ def asks(role: str) -> Dict[str, dict]:
                 except ValueError:
                     continue
                 if r.get("q"):
-                    out.setdefault(r["q"], {}).update(r)
+                    cur = out.setdefault(r["q"], {})
+                    if cur.get("where"):         # answered first: reconciliation never reopens or changes it
+                        r = {k: v for k, v in r.items() if k not in ANSWER_FIELDS}
+                    cur.update(r)
     except OSError:
         pass
     return out
+
+
+@contextmanager
+def locked(role: str) -> Iterator[None]:
+    """The role's registry held for one answer or close: two places that answer at once are ordered."""
+    d = paths.private_dir(asks_dir())
+    with open(d / f"{role}.lock", "a") as lk:
+        oslock.flock(lk, oslock.LOCK_EX)
+        try:
+            yield
+        finally:
+            oslock.flock(lk, oslock.LOCK_UN)
 
 
 def open_asks(role: str) -> List[dict]:

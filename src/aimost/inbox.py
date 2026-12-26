@@ -253,8 +253,16 @@ class Inbox:
         c, n = self.cursor(), len(self._lines())
         deferred, rest = self._held_lines(), self._events(c, n)
         if not self.hours_open():
-            return [(i, e) for i, e in rest if not e.get("held")]
-        return self._deferred_events(deferred) + rest
+            return self._untold([(i, e) for i, e in rest if not e.get("held")])
+        return self._untold(self._deferred_events(deferred) + rest)
+
+    def _untold(self, events: List[Tuple[int, Event]]) -> List[Tuple[int, Event]]:
+        """Without the ``answer`` events of a mirror card whose dialog has returned and already told the session those
+        parts (questions spec: the session must not act twice). Read past, never handed."""
+        if not any(e.get("mirror") for _, e in events):
+            return events
+        from . import mirror
+        return [(i, e) for i, e in events if not mirror.told_already(self.name, e)]
 
     def count(self) -> int:
         """Unread the role could be woken for now — outside the hours this excludes held events."""
@@ -272,6 +280,8 @@ class Inbox:
             rest = self._events(c, n)
             events = (self._deferred_events(deferred) + rest) if self.hours_open() \
                 else [(i, e) for i, e in rest if not e.get("held")]
+            last = events[-1][0] if events else None
+            events = self._untold(events)
             if before_peer:
                 k = next((j for j, (_, e) in enumerate(events) if is_peer(e)), -1)
                 if k >= 0:
@@ -279,7 +289,10 @@ class Inbox:
                 if not events:
                     return []
             if ack:
-                new_c = max(c, events[-1][0]) if events else c
+                ends = [events[-1][0]] if events else []
+                if last is not None and not before_peer:
+                    ends.append(last)          # a dropped event at the end is read past too
+                new_c = max([c] + ends)
                 done = {i for i, _ in events}
                 passed = {i for i, e in rest if e.get("held") and c < i <= new_c} - done
                 self._set_held_lines(sorted((set(deferred) - done) | passed))

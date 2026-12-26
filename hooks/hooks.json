@@ -1,5 +1,5 @@
 {
-  "description": "ai-most: inbox delivery mid-turn and at the end of the turn; guards for chat-started turns; /session-mode answered in the terminal. Silent where the bridge is not set up.",
+  "description": "ai-most: inbox delivery mid-turn and at the end of the turn; guards for chat-started turns; terminal questions mirrored in chat; /session-mode answered in the terminal. Silent where the bridge is not set up.",
   "hooks": {
     "SessionStart": [
       {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook units"}]}
@@ -9,7 +9,11 @@
     ],
     "PostToolUse": [
       {"matcher": "*", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook inbox"}]},
-      {"matcher": "Bash", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook gitlab"}]}
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook gitlab"}]},
+      {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook ask-mirror --harness claude"}]}
+    ],
+    "PostToolUseFailure": [
+      {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook ask-mirror --harness claude"}]}
     ],
     "Stop": [
       {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook inbox"}]}

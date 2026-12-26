@@ -57,7 +57,8 @@ def reminder(role: str, transcript: str, now: Optional[float] = None) -> Optiona
     for q, r in askstore.asks(role).items():
         via = r.get("via") or ""
         owner = (conns.get(via) or {}).get("OWNER")
-        if r.get("state", "open") != "open" or not owner or owner not in (r.get("to") or []):
+        if r.get("state", "open") != "open" or not owner or owner not in (r.get("to") or []) \
+                or r.get("asked") == "terminal":    # the dialog's own hooks close a terminal question
             continue
         if via not in snoozed:
             snoozed[via] = askstore.snoozes(via)

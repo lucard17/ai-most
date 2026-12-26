@@ -4,7 +4,11 @@
                    the turn label (who started the turn) and unread events as context of a wake's or a peer's turn; a
                    turn the owner started gets its events at its Stop, and on Codex an event handed after a tool call
                    is handed once more at that turn's Stop
-    ask-guard      PreToolUse AskUserQuestion — a session with a bot asks the owner in chat, not in the terminal
+    ask-guard      PreToolUse AskUserQuestion — a session with a bot asks the owner in chat, not in the terminal; a
+                   dialog it lets through is written into the question registry and mirrored in chat (``mirror``);
+                   PreToolUse Bash — no second card to the owner where the terminal asks, no ``aimost ask new|answer``
+    ask-mirror     PostToolUse AskUserQuestion — the dialog's answer recorded as the terminal's, or the session told the
+                   answer chat gave first; PostToolUseFailure — the dialog's mirror closed without an answer
     confirm-guard  PreToolUse Bash — a dangerous command in a chat-started turn needs the owner's button
     session-mode   UserPromptSubmit — ``/session-mode [cli|chat|auto]`` answered in the terminal, the prompt refused
     quote-guard    PreToolUse Bash — no back-tick command substitution in the text of a post or a merge request
@@ -336,6 +340,11 @@ def inbox_hook(inp: dict) -> Result:
     name = role_of(sid, inp)
     if not name:
         return PASS
+    if ev in ("Stop", "PostToolUse", "UserPromptSubmit"):
+        if ev == "PostToolUse" and inp.get("tool_name") in tool_names(inp, "QUESTION_TOOLS"):
+            from . import mirror   # this dialog returned: its answer events that its own hook tells are not handed
+            mirror.dialog_returned(name, str(inp.get("tool_use_id") or ""))
+        _sweep(inp, name, str(inp.get("tool_use_id") or "") if ev == "PostToolUse" else "")
     if ev == "Stop":   # the turn's tokens, before the inbox decides anything: an empty inbox still spent them
         try:
             rec = getattr(facts(inp), "record_usage", None)
@@ -457,9 +466,9 @@ def _trace_peer_deferred(box: "inbox.Inbox", name: str, pp: Tuple[int, List[str]
 
 
 # ── ask guard ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-def _cards_to(cmd: str) -> List[Optional[List[str]]]:
-    """The addressees of each ``aimost post … --ask`` in a shell command: a list of logins from ``--to``, None — no
-    ``--to`` (the owner). A heredoc body and quoted text are data, not commands."""
+def _aimost_calls(cmd: str) -> List[List[str]]:
+    """The words of each ``aimost …`` command in a shell command, from ``aimost`` on. A heredoc body and quoted text are
+    data, not commands."""
     text = cut_heredocs(cmd)[0].replace("\\\n", " ").replace("\n", " ; ").replace("$(", " ; ").replace("`", " ; ")
     try:
         lx = shlex.shlex(text, posix=True, punctuation_chars=";&|()")
@@ -478,18 +487,111 @@ def _cards_to(cmd: str) -> List[Optional[List[str]]]:
                 w = w[1:]
                 while w and w[0].startswith("-") or (w and re.match(r"^\d+[smh]?$", w[0])):
                     w = w[1:]
-            if len(w) >= 2 and os.path.basename(w[0]) == "aimost" and w[1] == "post" and "--ask" in w:
-                to = None   # the last --to wins, as in the post command itself
-                for i, x in enumerate(w):
-                    if x == "--to" and i + 1 < len(w):
-                        to = [y.strip().lstrip("@") for y in w[i + 1].split(",") if y.strip()]
-                    elif x.startswith("--to="):
-                        to = [y.strip().lstrip("@") for y in x[5:].split(",") if y.strip()]
-                found.append(to)
+            if len(w) >= 2 and os.path.basename(w[0]) == "aimost":
+                found.append(w)
             seg = []
         else:
             seg.append(t)
     return found
+
+
+def _cards_to(cmd: str) -> List[Optional[List[str]]]:
+    """The addressees of each ``aimost post … --ask`` in a shell command: a list of logins from ``--to``, None — no
+    ``--to`` (the owner)."""
+    found = []
+    for w in _aimost_calls(cmd):
+        if w[1] == "post" and "--ask" in w:
+            to = None   # the last --to wins, as in the post command itself
+            for i, x in enumerate(w):
+                if x == "--to" and i + 1 < len(w):
+                    to = [y.strip().lstrip("@") for y in w[i + 1].split(",") if y.strip()]
+                elif x.startswith("--to="):
+                    to = [y.strip().lstrip("@") for y in x[5:].split(",") if y.strip()]
+            found.append(to)
+    return found
+
+
+ASK_SELF = ("new", "answer")
+
+
+def ask_command_guard(inp: dict) -> Optional[Result]:
+    """A session does not answer its own question (authority spec): ``aimost ask new`` and ``aimost ask answer`` in a role
+    session's shell tool are refused — a subagent's too; ``ls``, ``show`` and ``cancel`` pass. None — not such a call."""
+    cmd = str((inp.get("tool_input") or {}).get("command") or "")
+    if "ask" not in cmd or "aimost" not in cmd:
+        return None
+    subs = [w[2] for w in _aimost_calls(cmd) if w[1] == "ask" and len(w) > 2 and w[2] in ASK_SELF]
+    if not subs:
+        return None
+    name = role_of(inp.get("session_id") or "", inp)
+    if not name:
+        return None
+    return deny(inp, f"🗨 aimost ask-guard: `aimost ask {subs[0]}` is refused in the shell of session «{name}» — the "
+                     "bridge's hooks and a local panel call it, not the session: a session does not ask or answer its "
+                     "own question through it. To ask the owner, use the terminal question dialog (AskUserQuestion) — "
+                     "the bridge records it and posts its mirror in chat. These pass: `aimost ask ls`, `aimost ask "
+                     "show <q>`, `aimost ask cancel <q> \"<why>\"`.")
+
+
+def _sweep(inp: dict, name: str, running: str = "") -> None:
+    """The session's own hook (never a subagent's): mirror cards of terminal questions whose dialog is gone are closed."""
+    if inp.get("agent_id"):
+        return
+    try:
+        from . import mirror
+        if mirror.any_open():
+            mirror.sweep(name, running)
+    except Exception:
+        pass
+
+
+def _mirror(inp: dict, name: str) -> None:
+    """The dialog the ask guard let through: into the registry, and its mirror card into chat. Never stops the dialog."""
+    try:
+        from . import mirror
+        if inp.get("tool_name") not in tool_names(inp, "QUESTION_TOOLS"):
+            return       # a harness whose adapter names no question dialog has nothing to mirror
+        spec = mirror.dialog_spec(inp.get("tool_input") or {})
+        if spec["parts"]:
+            mirror.new(name, spec, session=str(inp.get("session_id") or ""), tool=str(inp.get("tool_use_id") or ""))
+    except Exception:
+        pass
+
+
+def ask_mirror(inp: dict) -> Result:
+    """PostToolUse of the question dialog: its answer is recorded as the terminal's (``mirror.answer``); answered first
+    elsewhere — the session is told that answer. PostToolUseFailure: the dialog ended without an answer — its mirror
+    closed. A subagent's dialog was never mirrored."""
+    if not paths.inbox_dir().is_dir() or inp.get("agent_id"):
+        return PASS
+    name = role_of(inp.get("session_id") or "", inp)
+    if not name:
+        return PASS
+    from . import askstore, mirror
+    tool = str(inp.get("tool_use_id") or "")
+    if inp.get("hook_event_name") == "PostToolUseFailure":
+        _sweep(inp, name)
+        return PASS
+    mirror.dialog_returned(name, tool)
+    sid = str(inp.get("session_id") or "")
+    recs = list(askstore.asks(name).values())
+    rec = next((r for r in recs if tool and r.get("tool") == tool), None) or \
+        (None if tool else next((r for r in reversed(recs) if r.get("asked") == "terminal" and r.get("session") == sid
+                                 and r.get("state", "open") == "open"), None))
+    if not rec:
+        return PASS
+    ti = inp.get("tool_input") or {}
+    got = mirror.answers_of(rec.get("spec") or {}, ti, inp.get("tool_response"))
+    if not got:
+        return PASS
+    try:
+        res = mirror.answer(name, rec["q"], got, "terminal", tool=tool)
+    except Exception:
+        return PASS
+    if res.get("result") != "already":
+        return PASS
+    return _json({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                         "additionalContext": "🗨 aimost: " + mirror.already_text(res, rec)}})
 
 
 def card_guard(inp: dict, name: str) -> Result:
@@ -516,9 +618,11 @@ def card_guard(inp: dict, name: str) -> Result:
             return PASS
         why = "mode auto, and the owner typed into this session after their latest word in chat"
     return deny(inp, f"🗨 aimost ask-guard: session «{name}» asks the owner in the terminal — {why} — so a question card "
-                     "to the owner is not posted to chat. Ask with the terminal question dialog (AskUserQuestion) and "
-                     "end the turn. Questions to chat — `/session-config mode chat`. A question to other people "
-                     "(`--to` without the owner) goes as before.")
+                     "to the owner is not posted to chat: it would be a second card for the same question and split "
+                     "its answers. Ask with the terminal question dialog (AskUserQuestion) and end the turn; the bridge "
+                     "posts the question's mirror in chat itself, and the first answer — in the terminal or on the "
+                     "card — closes it everywhere. Questions to chat — `/session-config mode chat`. A question to other "
+                     "people (`--to` without the owner) goes as before.")
 
 
 def ask_guard(inp: dict) -> Result:
@@ -527,27 +631,41 @@ def ask_guard(inp: dict) -> Result:
     waking, and a global mode never decides where a question goes) — the terminal when the owner typed (this turn, or
     recently) after their latest chat word, else chat in that word's thread. On the shell tool — the mirror: no card
     to the owner where the terminal is the place (``card_guard``)."""
-    if not paths.inbox_dir().is_dir() or inp.get("agent_id"):
+    if not paths.inbox_dir().is_dir():
         return PASS
     if inp.get("tool_name") not in (None, "AskUserQuestion"):
-        if "--ask" not in str((inp.get("tool_input") or {}).get("command") or ""):
+        own_q = ask_command_guard(inp)          # before the subagent pass: a subagent may not answer either
+        if own_q is not None:
+            return own_q
+    if inp.get("agent_id"):
+        return PASS
+    if inp.get("tool_name") not in (None, "AskUserQuestion"):
+        cmd = str((inp.get("tool_input") or {}).get("command") or "")
+        if "--ask" not in cmd and not _open_mirrors():
             return PASS   # the common case, before any role lookup
         name = role_of(inp.get("session_id") or "", inp)
-        return card_guard(inp, name) if name else PASS
+        if not name:
+            return PASS
+        _sweep(inp, name, str(inp.get("tool_use_id") or ""))
+        return card_guard(inp, name) if "--ask" in cmd else PASS
     name = role_of(inp.get("session_id") or "", inp)
     if not name:
         return PASS
+    _sweep(inp, name, str(inp.get("tool_use_id") or ""))
     own = inbox.mode_value(name)[0]
     if own == "cli":
+        _mirror(inp, name)
         return PASS  # CLI mode: the terminal is the way to ask
     conn = connections.own_connection(name)
     if not conn or not connections.bot(conn, name):
+        _mirror(inp, name)
         return PASS
     via, who, thread, why = conn["NAME"], conn.get("OWNER", ""), "", ""
     if own != "chat":
         place, v, thread, typed, at = inbox.ask_place(name, str(inp.get("transcript_path") or ""),
                                                        "codex" if is_codex(inp) else "claude")
         if place == "terminal":
+            _mirror(inp, name)
             return PASS
         via = v or via
         hm = lambda t: time.strftime("%H:%M", time.localtime(t)) if t else "—"  # noqa: E731
@@ -565,6 +683,14 @@ def ask_guard(inp: dict) -> Result:
         "and the card shows that line next to its button. In a .json spec an option is "
         "{\"label\": \"1\", \"text\": \"<what and why>\"}.\nNo thread — `--channel "
         "<role channel> --new-thread`, or the DM (no --channel/--thread). Several questions — `--ask <spec.json>`." + why))
+
+
+def _open_mirrors() -> bool:
+    try:
+        from . import mirror
+        return mirror.any_open()
+    except Exception:
+        return False
 
 
 # ── confirm guard ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1605,6 +1731,10 @@ def session_mode(inp: dict) -> Result:
         return PASS
     m = SESSION_MODE_RE.match(str(inp.get("prompt") or ""))
     if not m:
+        if _open_mirrors():      # the owner typed a new prompt: a dialog left without an answer is closed in chat too
+            name = role_of(inp.get("session_id") or "", inp)
+            if name:
+                _sweep(inp, name)
         return PASS
 
     def say(text: str) -> Result:
@@ -1655,7 +1785,7 @@ def units_hook(inp: dict) -> Result:
 
 HOOKS: Dict[str, Callable[[dict], Result]] = {
     "inbox": inbox_hook, "ask-guard": ask_guard, "confirm-guard": confirm_guard, "peer-guard": peer_guard,
-    "quote-guard": quote_guard, "units": units_hook, "session-mode": session_mode}
+    "quote-guard": quote_guard, "units": units_hook, "session-mode": session_mode, "ask-mirror": ask_mirror}
 
 
 def run(name: str, raw: str, harness: Optional[str] = None) -> Result:

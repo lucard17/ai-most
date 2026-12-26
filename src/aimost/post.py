@@ -41,6 +41,7 @@ class PostError(Exception):
     def __init__(self, message: str, code: int = 2):
         super().__init__(message)
         self.code = code
+        self.edge_down = False          # the edge gave no card (``cardreq.EdgeDown``)
 
 
 def role_name() -> Optional[str]:
@@ -120,10 +121,27 @@ class Poster:
         if not self.token:
             raise PostError(f"{role} has no bot in connection {conn['NAME']} (and no relay) — nothing posted", 3)
         self._me: Optional[dict] = None
+        self.deadline: Optional[float] = None
+
+    @classmethod
+    def with_token(cls, role: str, conn: dict, token: str, relay: Optional[str] = None,
+                   warn: Callable[[str], None] = None) -> "Poster":
+        """A handle with a token the caller chose — the mirror of a terminal question (``mirror``): the role's own bot,
+        or the relay of ``ASK_MIRROR_VIA`` for a role that connection does not admit (questions spec)."""
+        self = cls.__new__(cls)
+        self.role, self.conn, self.token, self.relay = role, conn, token, relay
+        self.warn = warn or (lambda m: print(f"aimost post: {m}", file=sys.stderr))
+        self._me, self.deadline = None, None
+        return self
 
     # ── basics ─────────────────────────────────────────────────────────────────────────────────────────────────────
     def api(self, method: str, path: str, body: object = None):
-        return mattermost.api(self.conn, method, path, body, token=self.token)
+        if self.deadline is None:
+            return mattermost.api(self.conn, method, path, body, token=self.token)
+        left = self.deadline - time.monotonic()      # a hook's bounded call: every request shares one budget
+        if left <= 0:
+            raise TimeoutError("the time for the card is spent")
+        return mattermost.api(self.conn, method, path, body, token=self.token, timeout=left)
 
     @property
     def me(self) -> dict:
@@ -354,6 +372,15 @@ class Poster:
         if ttl is not None and not ttl > 0:
             raise PostError(f"--ttl {ttl!r}: hours, a number above zero")
         where = self.resolve(channel, thread, new_thread)
+        return self.ask_at(spec, where, to=to, channel=channel, invite=invite, ttl=ttl, blocking=blocking, sink=sink,
+                           ref=ref)
+
+    def ask_at(self, spec: dict, where: Dict[str, object], *, to: str = "", channel: str = "dm", invite: bool = False,
+               ttl: Optional[float] = None, blocking: bool = False, sink: str = "", ref: str = "", q: str = "",
+               record: Optional[dict] = None) -> List[str]:
+        """``ask`` at a place already resolved (``{channel_id, thread, auto_thread}``). ``q`` — the ask id when the caller
+        wrote the record first; ``record`` — fields the registry keeps beside the card's (a mirror's ``asked``,
+        ``mirror``…). The registry keeps the question as asked (``asked: chat`` and ``spec`` by default)."""
         cid = where["channel_id"]
         ctype = self.api("GET", f"/channels/{cid}").get("type")
         if not to and ctype != "D":
@@ -380,7 +407,8 @@ class Poster:
                     part["actions"] = questions.sink_actions(got, n)
         if self.sig:
             spec["context"] = self.sign(spec.get("context") or "")   # in the spec: the edge redraws the post from it
-        qid = questions.new_id()
+        asked = asked_spec(spec)
+        qid = q or questions.new_id()
         edge = self.edge_id()
         # the meanings also folded into each part's text: an edge older than them still shows them (``questions.wire``)
         payload = {"kind": "ask", "q": qid, "spec": questions.wire(spec), "to": spec["to"], "mention": spec.get("mention") or [],
@@ -389,14 +417,16 @@ class Poster:
             p = self._as_member(lambda: self.channel_name(cid), lambda: cardreq.ask(
                 self.api, self.conn, edge, self.me["id"], cid, payload, where["thread"], props=self._props()))
         except cardreq.EdgeDown as e:
-            raise PostError(str(e), 3)
+            err = PostError(str(e), 3)
+            err.edge_down = not e.refused
+            raise err
         root = p.get("root_id") or p["id"]
-        askstore.ask_record(self.role, {"q": qid, "post": p["id"], "via": self.conn["NAME"], "thread": root,
-                                        "at": int(time.time() * 1000), "title": questions.title(spec), "ttl": ttl,
-                                        "to": spec["to"], "blocking": blocking, "state": "open",
-                                        "hash": attest.text_hash(p.get("message") or ""),
-                                        **({"sink": sink} if sink else {}),
-                                        **({"ref": ref} if ref else {})})
+        rec = {"q": qid, "post": p["id"], "via": self.conn["NAME"], "thread": root, "at": int(time.time() * 1000),
+               "title": questions.title(spec), "ttl": ttl, "to": spec["to"], "blocking": blocking, "state": "open",
+               "hash": attest.text_hash(p.get("message") or ""), "asked": "chat", "spec": asked,
+               **({"sink": sink} if sink else {}), **({"ref": ref} if ref else {})}
+        rec.update(record or {})
+        askstore.ask_record(self.role, rec)
         if where["auto_thread"] and where["thread"]:
             self.warn(f"into the turn's thread {where['thread']} (a new post — --new-thread)")
         return [f"posted ({self.conn['NAME']}, post {p['id']}) {permalink(self.conn, p['id'])}",
@@ -587,7 +617,7 @@ def open_asks(role: str) -> List[str]:
     for q, r in askstore.asks(role).items():
         if r.get("state", "open") != "open":
             continue
-        c = conns.get(r.get("via") or "")
+        c = conns.get(r.get("via") or "") if r.get("post") else None   # a question without a card: nothing to check
         tok = (connections.bot(c, role) or connections.relay(c, role)) if c else None
         note = ""
         if c and tok:
@@ -608,6 +638,14 @@ def open_asks(role: str) -> List[str]:
     out.append(f"open questions: {len(out)}" +
                (' — cancel what is stale: aimost post --cancel <ask-id> "<why>"' if out else ""))
     return out
+
+
+def asked_spec(spec: dict) -> dict:
+    """The question as the registry keeps it (``spec``): per part its title, text, options, meanings, the recommended
+    option and ``multi`` — what a panel needs to draw it without the card."""
+    keep = ("title", "text", "options", "explain", "rec", "multi")
+    return {"context": spec.get("context") or "",
+            "parts": [{k: p[k] for k in keep if p.get(k) not in (None, "", [])} for p in spec.get("parts") or []]}
 
 
 def _takes_conn(fn) -> bool:
