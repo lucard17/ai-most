@@ -1,0 +1,43 @@
+{
+  "id": "ai-most",
+  "name": "ai-most: Waiting for you",
+  "description": "The open ai-most cards addressed to you, in one right-hand panel with a counter in the channel header; answered with the cards' own buttons. Optional: the bridge and the edge work the same without it.",
+  "homepage_url": "https://github.com/lucard17/ai-most",
+  "support_url": "https://github.com/lucard17/ai-most/issues",
+  "version": "0.1.0",
+  "min_server_version": "10.0.0",
+  "server": {
+    "executables": {
+      "linux-amd64": "server/dist/plugin-linux-amd64",
+      "linux-arm64": "server/dist/plugin-linux-arm64"
+    }
+  },
+  "webapp": {
+    "bundle_path": "webapp/main.js"
+  },
+  "settings_schema": {
+    "header": "The panel lists the cards of the ai-most edge. Set the edge account and the props prefix the edge uses.",
+    "settings": [
+      {
+        "key": "EdgeAccount",
+        "display_name": "Edge account",
+        "type": "text",
+        "help_text": "The login of the account the ai-most edge posts as (EDGE_ACCOUNT in the bridge's connection). Only this account's posts are taken as cards."
+      },
+      {
+        "key": "PropsPrefix",
+        "display_name": "Props prefix",
+        "type": "text",
+        "default": "aimost",
+        "help_text": "The prefix of the post properties the edge writes: its AIMOST_PROPS_PREFIX, which the edge's GET /version names."
+      },
+      {
+        "key": "BackfillDays",
+        "display_name": "Look-back days",
+        "type": "number",
+        "default": 14,
+        "help_text": "At activation and on a settings change, the open cards of this many past days are found by search; newer cards come through the post hooks."
+      }
+    ]
+  }
+}
