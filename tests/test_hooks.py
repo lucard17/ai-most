@@ -1019,6 +1019,60 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertFalse(self.denied(self.guard("glab mr merge 7")))
         self.assertTrue(self.denied(self.guard("glab mr merge 8")))
 
+    def test_a_grants_refusal_reason_is_printed(self):
+        """A plugin that does not grant says why (NoGrant or a grant_refusal); the refusal prints it, nothing passes."""
+        self.owner_message()
+        confirm.GRANTS.append(lambda role, cmd, inp: confirm.NoGrant("the command has `\\` — quote the remote part", "playbooks"))
+        self.addCleanup(confirm.GRANTS.pop)
+        confirm.GRANT_REFUSALS.append(lambda role, cmd, inp: "step 3 of run r1 is not this command")
+        self.addCleanup(confirm.GRANT_REFUSALS.pop)
+        confirm.GRANT_REFUSALS.append(lambda role, cmd, inp: 1 / 0)
+        self.addCleanup(confirm.GRANT_REFUSALS.pop)
+        r = self.guard(self.DEPLOY)
+        self.assertTrue(self.denied(r), "a refusal reason never lets a command through")
+        self.assertIn("plugin playbooks: the command has", r.stdout)
+        self.assertIn("plugin grant: step 3 of run r1 is not this command", r.stdout)
+        inbox.set_mode(self.ROLE, "cli")
+        r = self.guard(self.DEPLOY)
+        self.assertIn("CLI mode", r.stdout)
+        self.assertIn("plugin playbooks:", r.stdout)
+
+    def test_a_reason_is_one_clean_line_signed_by_the_registry(self):
+        from aimost import plugins
+        self.assertEqual(confirm.one_line("a\x1b[31m\u202eb\nc\x00d"), "a [31m b c d")
+        self.assertEqual(len(confirm.refusal_lines("r", "c", {}, [confirm.NoGrant("x" * 400, "p")]).strip()), 300)
+        reg = plugins.Registrar(plugins.Plugin("playbooks", "local", False))
+        reg.grant(lambda role, cmd, inp: confirm.NoGrant("why", "aimost"))
+        reg._pending[0]()
+        self.addCleanup(confirm.GRANTS.pop)
+        with mock.patch.object(plugins, "enabled", return_value=True):
+            self.assertEqual(confirm.GRANTS[-1]("r", "c", {}).source, "playbooks")
+
+    def test_no_reason_keeps_the_old_text(self):
+        self.owner_message()
+        before = self.guard(self.DEPLOY).stdout
+        confirm.GRANTS.append(lambda role, cmd, inp: None)
+        self.addCleanup(confirm.GRANTS.pop)
+        self.assertEqual(self.guard(self.DEPLOY).stdout, before)
+        self.assertNotIn("plugin ", before)
+
+    def test_the_registry_names_the_plugin_of_a_refusal(self):
+        from aimost import plugins
+        reg = plugins.Registrar(plugins.Plugin("playbooks", "local", False))
+        reg.grant(lambda role, cmd, inp: confirm.NoGrant("not a step"))
+        reg.grant_refusal(lambda role, cmd, inp: "no run")
+        n, k = len(confirm.GRANTS), len(confirm.GRANT_REFUSALS)
+        for f in reg._pending:
+            f()
+        self.addCleanup(lambda: (confirm.GRANTS.pop(), confirm.GRANT_REFUSALS.pop()))
+        self.assertEqual((len(confirm.GRANTS), len(confirm.GRANT_REFUSALS)), (n + 1, k + 1))
+        with mock.patch.object(plugins, "enabled", return_value=True):
+            got = confirm.GRANTS[-1]("r", "c", {})
+            self.assertFalse(got)
+            self.assertEqual((got.source, got.why), ("playbooks", "not a step"))
+            self.assertEqual(confirm.refusal_lines("r", "c", {}, [got]).splitlines()[1:],
+                             ["plugin playbooks: not a step", "plugin playbooks: no run"])
+
     def test_stop_without_events_clears_the_mark(self):
         self.owner_message()
         self.hook("inbox", hook_event_name="Stop")
