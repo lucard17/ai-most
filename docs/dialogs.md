@@ -59,7 +59,8 @@ aimost dialog close <thread> [--conn C] [--note "<text>"]
 
 `ls` lists the role's dialogs, the latest activity first, open ones by default.
 `show` prints one dialog with its reason, state, close note, members and messages, from the database only; the live thread is `aimost thread`.
-`search` finds the messages of the role's own dialogs that hold every word, newest first (full-text search where the local SQLite has it, a plain substring match elsewhere).
+`search` finds the messages of the role's own dialogs that hold every word, newest first.
+Where the local SQLite has full-text search (FTS5) a word matches whole words only (`deploy` does not find `deployment`); elsewhere the fallback matches substrings (`deploy` finds `deployment`).
 A thread is the root post's id or any recorded message's post id; an id two connections share needs `--conn`.
 
 `close` closes the dialog for this role only and keeps the note.
@@ -88,5 +89,6 @@ aimost dialog backfill
 ```
 
 Walks the role's inbox file and writes its chat events with a thread and a connection as incoming messages, with `opened_by` `backfill` and no reason; from the *owner*'s shell `--all-roles` walks every role's file.
-Running it again adds nothing.
+A peer's `aimost inbox put` is not chat and is skipped, also when it came before the *bridge* marked its events.
+Running it again adds nothing; when a write fails, the command says so and exits non-zero.
 Outgoing posts of the past are not in the inbox and are not backfilled.

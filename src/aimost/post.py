@@ -128,6 +128,7 @@ class Poster:
         self.keep_dialogs = False               # `aimost post`: the reason rule and the dialog database (spec: dialogs)
         self.why = ""
         self._where_ch: dict = {}
+        self._card: Optional[dict] = None       # the question card ``ask_at`` posted last
 
     @classmethod
     def with_token(cls, role: str, conn: dict, token: str, relay: Optional[str] = None,
@@ -138,7 +139,7 @@ class Poster:
         self.role, self.conn, self.token, self.relay = role, conn, token, relay
         self.warn = warn or (lambda m: print(f"aimost post: {m}", file=sys.stderr))
         self._me, self.deadline = None, None
-        self.keep_dialogs, self.why, self._where_ch = False, "", {}
+        self.keep_dialogs, self.why, self._where_ch, self._card = False, "", {}, None
         return self
 
     # ── basics ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -417,15 +418,14 @@ class Poster:
             raise PostError(f"--ttl {ttl!r}: hours, a number above zero")
         where = self.resolve(channel, thread, new_thread)
         self.reason_rule(where)
+        self._card = None
         out = self.ask_at(spec, where, to=to, channel=channel, invite=invite, ttl=ttl, blocking=blocking, sink=sink,
                           ref=ref)
-        if self.keep_dialogs:
-            pid = out[0].split("post ", 1)[1].split(")", 1)[0]
-            try:
-                card = self.api("GET", f"/posts/{pid}")
+        if self.keep_dialogs and self._card:
+            try:                            # the card went out: recording it must not turn that into a failure
+                self.record(self._card, questions.preview(spec), kind="question")
             except Exception:
-                card = {"id": pid, "channel_id": where["channel_id"], "root_id": where["thread"]}
-            self.record(card, questions.preview(spec), kind="question")
+                pass
         return out
 
     def ask_at(self, spec: dict, where: Dict[str, object], *, to: str = "", channel: str = "dm", invite: bool = False,
@@ -435,7 +435,8 @@ class Poster:
         wrote the record first; ``record`` — fields the registry keeps beside the card's (a mirror's ``asked``,
         ``mirror``…). The registry keeps the question as asked (``asked: chat`` and ``spec`` by default)."""
         cid = where["channel_id"]
-        ctype = self.api("GET", f"/channels/{cid}").get("type")
+        ctype = self._where_ch["channel_type"] if self._where_ch.get("channel") == cid else \
+            self.api("GET", f"/channels/{cid}").get("type")        # the reason rule read it already
         if not to and ctype != "D":
             raise PostError("--ask in a channel: to whom? `--to <login>[,<login>…]` — buttons are accepted only from them "
                             f"(the owner — `--to {self.conn.get('OWNER', '<owner>')}`). Without --to — only in a DM.")
@@ -474,6 +475,7 @@ class Poster:
             err.edge_down = not e.refused
             raise err
         root = p.get("root_id") or p["id"]
+        self._card = {"id": p["id"], "channel_id": cid, "root_id": root if root != p["id"] else ""}
         rec = {"q": qid, "post": p["id"], "via": self.conn["NAME"], "thread": root, "at": int(time.time() * 1000),
                "title": questions.title(spec), "ttl": ttl, "to": spec["to"], "blocking": blocking, "state": "open",
                "hash": attest.text_hash(p.get("message") or ""), "asked": "chat", "spec": asked,

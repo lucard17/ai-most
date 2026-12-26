@@ -151,8 +151,11 @@ def main(argv: List[str]) -> int:
         if a.cmd == "backfill":
             if not dialogs.enabled():
                 return _err("the dialog database is off (AIMOST_DIALOGS=0)")
+            before = dialogs.failures
             n = backfill(roles)
             print(f"backfill: {n} message(s) added to {dialogs.path()}")
+            if dialogs.failures > before:
+                return _err(f"{dialogs.failures - before} event(s) not written — see the error above", 1)
             return 0
         if a.cmd == "close":
             db = dialogs.reader()
@@ -166,6 +169,8 @@ def main(argv: List[str]) -> int:
                 print(f"closed for {d['role']}: {d['conn']} {d['thread']}" + (f" — {a.note}" if a.note else ""))
             return 0
         db = dialogs.reader()
+        if db is None and a.cmd == "show":
+            _thread(None, roles, a.thread, a.conn)          # no database yet: no dialog, as for an unknown thread
         if db is None:
             return 0                     # no database yet: nothing recorded
         try:

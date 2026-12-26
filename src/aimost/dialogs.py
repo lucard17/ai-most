@@ -35,6 +35,7 @@ KINDS = ("message", "question", "answer", "reaction", "command")
 OPENED_BY = ("post", "reply", "event", "backfill")
 
 _failed_at = 0.0
+failures = 0                                # writes that failed in this process (``backfill`` reports them)
 
 _TABLES = """
 CREATE TABLE IF NOT EXISTS dialogs(id INTEGER PRIMARY KEY AUTOINCREMENT, conn TEXT NOT NULL, thread TEXT NOT NULL,
@@ -77,8 +78,8 @@ def path() -> Path:
 
 def reset() -> None:
     """Forget the failure memo (tests)."""
-    global _failed_at
-    _failed_at = 0.0
+    global _failed_at, failures
+    _failed_at, failures = 0.0, 0
 
 
 def now_iso() -> str:
@@ -87,7 +88,8 @@ def now_iso() -> str:
 
 def _fail(e: BaseException) -> None:
     """The first failure of an hour, once, on the process's error stream."""
-    global _failed_at
+    global _failed_at, failures
+    failures += 1
     try:
         now = time.time()
         if _failed_at and now - _failed_at < FAIL_EVERY_S:
@@ -162,16 +164,21 @@ def _has_fts(db: sqlite3.Connection) -> bool:
 
 
 # ── writing ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-def _dialog(db: sqlite3.Connection, conn: str, thread: str, at: str, channel: str = "", channel_type: str = "",
-            channel_name: str = "", title: str = "") -> int:
-    db.execute("INSERT OR IGNORE INTO dialogs(conn, thread, channel, channel_type, channel_name, title, created_at, last_at)"
-               " VALUES (?,?,?,?,?,?,?,?)", (conn, thread, channel or None, channel_type or None, channel_name or None,
-                                             title or None, at, at))
-    row = db.execute("SELECT id FROM dialogs WHERE conn=? AND thread=?", (conn, thread)).fetchone()
-    db.execute("UPDATE dialogs SET channel=COALESCE(channel, ?), channel_type=COALESCE(channel_type, ?), "
-               "channel_name=COALESCE(channel_name, ?), title=COALESCE(title, ?), last_at=? WHERE id=?",
-               (channel or None, channel_type or None, channel_name or None, title or None, at, row["id"]))
-    return row["id"]
+def _dialog(db: sqlite3.Connection, conn: str, thread: str, at: str) -> int:
+    db.execute("INSERT OR IGNORE INTO dialogs(conn, thread, created_at, last_at) VALUES (?,?,?,?)",
+               (conn, thread, at, at))
+    return db.execute("SELECT id FROM dialogs WHERE conn=? AND thread=?", (conn, thread)).fetchone()["id"]
+
+
+def _touch(db: sqlite3.Connection, did: int, at: str, channel: str = "", channel_type: str = "", channel_name: str = "",
+           title: str = "", server: bool = False) -> None:
+    """After a message was added: the last activity never goes back; the channel the chat server named (``server``)
+    replaces what an incoming event guessed, an incoming event only fills what is empty."""
+    keep = "COALESCE(?, {0})" if server else "COALESCE({0}, ?)"
+    db.execute("UPDATE dialogs SET last_at=MAX(last_at, ?), title=COALESCE(title, ?), "
+               f"channel={keep.format('channel')}, channel_type={keep.format('channel_type')}, "
+               f"channel_name={keep.format('channel_name')} WHERE id=?",
+               (at, title or None, channel or None, channel_type or None, channel_name or None, did))
 
 
 def _member(db: sqlite3.Connection, did: int, who: str, kind: str, role: str, at: str) -> None:
@@ -200,8 +207,8 @@ def record_in(role: str, e: dict, opened_by: str = "event") -> bool:
             return False
         if opened_by != "backfill" and e.get("src") != "chat":
             return False
-        if opened_by == "backfill" and e.get("src") not in (None, "chat"):
-            return False
+        if opened_by == "backfill" and (e.get("src") not in (None, "chat") or (not e.get("src") and e.get("role") == "peer")):
+            return False                    # a peer's `aimost inbox put` (marked, or from before the mark) is not chat
         at = str(e.get("at") or now_iso())
         conn, thread, post = str(e["via"]), str(e["thread"]), str(e.get("post") or "")
         chan = str(e.get("channel") or "")
@@ -210,13 +217,15 @@ def record_in(role: str, e: dict, opened_by: str = "event") -> bool:
         try:
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                did = _dialog(db, conn, thread, at, channel_type="D" if chan == "dm" else "",
-                              channel_name=chan if chan and chan != "dm" else "",
-                              title=title_of(e.get("text")) if post and post == thread else "")
+                did = _dialog(db, conn, thread, at)
                 added = _message(db, did, role, "in", in_key(e), post, str(e.get("from") or ""), str(e["kind"]), at,
                                  text)
                 if not added:
                     return False
+                # an event names a channel, not its type ("dm" for a command even in a channel): the type comes only
+                # from the chat server, with an outgoing post
+                _touch(db, did, at, channel_name=chan if chan != "dm" else "",
+                       title=title_of(e.get("text")) if post and post == thread else "")
                 _member(db, did, str(e.get("from") or ""), str(e.get("role") or "person"), "", at)
                 rd = db.execute("SELECT state FROM role_dialogs WHERE dialog_id=? AND role=?", (did, role)).fetchone()
                 if rd is None:
@@ -226,7 +235,8 @@ def record_in(role: str, e: dict, opened_by: str = "event") -> bool:
                     db.execute("UPDATE role_dialogs SET last_in_at=MAX(COALESCE(last_in_at, ''), ?) "
                                "WHERE dialog_id=? AND role=?", (at, did, role))
                 else:                       # a new message opens a closed dialog again; its note stays
-                    db.execute("UPDATE role_dialogs SET state='open', last_in_at=? WHERE dialog_id=? AND role=?",
+                    db.execute("UPDATE role_dialogs SET state='open', last_in_at=MAX(COALESCE(last_in_at, ''), ?) "
+                               "WHERE dialog_id=? AND role=?",
                                (at, did, role))
                 return True
         finally:
@@ -248,10 +258,11 @@ def record_out(role: str, conn: str, thread: str, post: str, text: str, *, why: 
         try:
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                did = _dialog(db, conn, thread, at, channel, channel_type, channel_name,
-                              title_of(text) if post == thread else "")
+                did = _dialog(db, conn, thread, at)
                 if not _message(db, did, role, "out", post, post, who or role, kind, at, clean(text)):
                     return False
+                _touch(db, did, at, channel, channel_type, channel_name, title_of(text) if post == thread else "",
+                       server=True)
                 _member(db, did, who or role, "role", role, at)
                 rd = db.execute("SELECT why FROM role_dialogs WHERE dialog_id=? AND role=?", (did, role)).fetchone()
                 why = clean(why, WHY_MAX) if why else ""
@@ -301,9 +312,7 @@ def has_dialog(role: str, conn: str, ident: str) -> Optional[bool]:
     if not enabled():
         return None
     try:
-        if not path().exists():
-            return False
-        db = _open(False)
+        db = _open(not path().exists())     # a missing file is made now: if it cannot be, the database is unreadable
         try:
             for d in _find(db, ident, conn):
                 if db.execute("SELECT 1 FROM role_dialogs WHERE dialog_id=? AND role=?", (d["id"], role)).fetchone():
