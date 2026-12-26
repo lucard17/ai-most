@@ -54,3 +54,4 @@ An idea becomes a change only through its own proposal; rejected ideas are not k
 - 2026-12-26 — guard `aimost inbox put <role> --role owner` the way `aimost ask answer` is guarded (refused inside an agent session's shell and by the ask guard): today a steered session can put an event with the owner's weight.
 - 2026-12-26 — a mirror card closed after a terminal answer reads "answered in the terminal" even when chat answered a moment before the close: the edge does not refuse closing a pressed card, and the bridge keeps the chat answer in the registry while the card shows the terminal's.
 - 2026-12-08 — the "Waiting for you" panel puts blocking questions first: `--blocking` lives only in the bridge's ask record today, so the card would have to carry it (an edge change).
+- 2026-12-26 — the "Waiting for you" panel: a card whose addressee is not a member of its channel shows in nobody's panel, though the asking role's co-owner or confirmer could press it.

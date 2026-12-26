@@ -26,7 +26,7 @@ A *[mirror card](../../../docs/glossary.md#mirror-card)* of a question asked in 
 - A question: the logins in `<prefix>_ask.to` (a *mirror card*: the *[owner](../../../docs/glossary.md#owner)*).
 - A confirmation: the `to` in the context of the *card*'s own buttons — the list the *edge* checks when the button is pressed.
 
-The logins resolve to user ids when the *card* is indexed.
+The logins resolve to user ids when the *card* is indexed; the list reads the addressees again from the *card* as it is now, so a *card* redrawn with other addressees is not shown by the old ones.
 A *card* is shown to an addressee only while they are a member of the *card*'s channel, checked when the list is read.
 
 The *edge* takes a press on a question from more people than its addressees: also from the asking role's *owner*, *[co-owners](../../../docs/glossary.md#co-owner)* and *[confirmers](../../../docs/glossary.md#confirmer)*, which it reads from the asking *bot*'s heartbeat.
@@ -48,7 +48,8 @@ The panel shows a claim in the properties, not an attested press: the properties
 
 The server half keeps the open *cards* in the plugin's key-value store: one document `open` — post id → {channel, root, created at, kind, agent, addressee ids}.
 It is updated by the hooks `MessageHasBeenPosted`, `MessageHasBeenUpdated` and `MessageHasBeenDeleted` (a *card* that turns closed is removed), with compare-and-set and a retry, so two hooks at once lose nothing.
-At activation, and when a setting changes, the plugin rebuilds the document: it searches the posts of the *edge account* of the last `BackfillDays` days (default 14) across all teams and direct messages, one day at a time, and indexes those that are open *cards*.
+A hook reads the post again from the server before it decides: the copy a hook gets may have its buttons' integrations stripped, and a confirmation's addressees live there.
+At activation, and when `EdgeAccount`, `PropsPrefix` or `BackfillDays` changes (not on every save of the server's settings), the plugin rebuilds the document: it searches the posts of the *edge account* of the last `BackfillDays` days (default 14) across all teams and direct messages, one day at a time, and indexes those that are open *cards*.
 The search names no team: a team's search finds only the posts of the team's members, and the *edge account* need not be one.
 A day that fills a search page is searched again without the press records, which are most of the *edge*'s posts on a busy day.
 The document holds tens of entries on a working server, a few thousand at most; nothing else is stored.
@@ -58,7 +59,7 @@ The document holds tens of entries on a working server, a few thousand at most; 
 `GET /plugins/ai-most/api/waiting` answers the caller named by Mattermost's `Mattermost-User-Id` header, and nobody else: the open *cards* addressed to them in channels they belong to, the oldest first.
 Each entry: post id, channel id and display name (a direct message — the other person's login), team name (empty for a direct message), root id, created at, kind, the agent label, the post's text, and its attachments as the *card* draws them — the title and text of each, and its buttons with the id, name and style of each, read from the post at answer time.
 A *card*'s question lives in its attachments, so the text alone would not show it.
-No route writes anything.
+No route writes a post; the list removes from the index a *card* it finds closed or deleted, since a hook may have come out of order.
 
 ### D7. Live counter
 
@@ -71,7 +72,8 @@ The web half calls `POST /api/v4/posts/{card}/actions/{action id}` with the pers
 The chat server calls the *edge* with the person's real user id, the *edge* checks and records the press as for any click; a button that opens a dialog ("✍️ own answer", "❓") opens it through the server's dialog event, the same way.
 For the *[bridge](../../../docs/glossary.md#bridge)* it is a press in chat: the answer is recorded with `where: chat`, and a press on a *mirror card* reaches the session as one in the thread does.
 It is not the `--where panel` answer of `aimost ask answer`, which serves a question without a *card*.
-The *edge*'s reply lands where Mattermost puts it — an ephemeral line in the *card*'s channel; the panel shows "pressed" on the entry until the next reload removes or redraws it.
+The *edge*'s reply lands where Mattermost puts it — an ephemeral line in the *card*'s channel; the panel shows "sent" on the entry until the next reload removes or redraws it.
+The panel cannot see that line: when the *card* is still listed after the reload, the entry says so and offers the link to the *card* prominently, so a refusal is read where it was written.
 The plugin's server half is not in this path and has no token of its own.
 
 ### D9. The web half
@@ -89,4 +91,5 @@ The plugin holds no secret: the *card*'s signatures stay in the button contexts 
 ## Risks
 
 - Mattermost's search may skip posts (a channel archived, a search index off), and one search answers at most a page of posts: then an old *card* is missing from the panel until it changes; new *cards* come through the hooks.
+- A day the *edge* filled a search page is searched again without the word "recorded" (the press records): a *card* whose text has that word is missed on such a day until it changes.
 - A server whose *edge* runs a different properties' prefix than the setting shows an empty panel — `PropsPrefix` must match the *edge*'s `AIMOST_PROPS_PREFIX` (`GET /version` of the *edge* names it).

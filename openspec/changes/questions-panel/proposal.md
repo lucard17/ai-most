@@ -20,6 +20,8 @@ A *[mirror card](../../../docs/glossary.md#mirror-card)* of a question asked in 
 - The plugin only reads: it never writes a post, never presses, never changes a *card*.
   The *bridge* and the *edge* work the same with the plugin installed or not, and the pinned "Waiting for you" post stays for servers without it.
 
+- The Mattermost mobile app does not load a plugin's web part: the panel and the counter work in the desktop app and in a browser, a phone's browser included, not in the mobile app, where the pinned "Waiting for you" post stays the way to the open questions.
+
 ## Out of scope
 
 - "Who read a post" — a separate plugin in its own repository, not part of ai-most.

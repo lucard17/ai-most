@@ -65,6 +65,12 @@ A wrong prefix or *edge account* shows an empty panel, and the plugin's log name
 The *bridge* and the *edge* work the same with the plugin installed, disabled or absent.
 The pinned "Waiting for you" post of a connection keeps working beside it.
 
+The Mattermost mobile app does not load a plugin's web part: the panel and the counter work in the desktop app and in a browser, a phone's browser included, not in the mobile app.
+On a phone the pinned "Waiting for you" post stays the way to the open questions.
+
+After a press the entry reads "sent".
+The *edge* answers a refused press with a line only the presser sees in the *card*'s channel; when the *card* is still listed after the reload, the entry says so and offers "→ to the *card*" to read it there.
+
 ## Tests
 
 `mattermost-plugin/server` has Go tests over *card* fixtures (`go test ./...`, run by `build.sh`).
