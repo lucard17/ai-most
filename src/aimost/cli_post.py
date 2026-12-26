@@ -1,7 +1,7 @@
 """``aimost post`` — post as the role's bot (specs: text, questions).
 
   aimost post [--via <conn>] [--channel <name>|dm|dm:<login>] [--thread <root_id>|--new-thread] [--file <path>]…
-             [--attach] [--invite] [--plain] [--kind status|mr|report|discussion]
+             [--attach] [--invite] [--plain] [--kind status|mr|report|discussion] [--why "<reason>"]
              [--expire <30m|36h|1d>] ["<text>"|-]
       --kind names the post's kind (props ``<prefix>_post_kind``; none is discussion): the channel's rule for that kind
       (`/post expire rule`) decides when the edge's pass deletes it; --expire is the post's own term (props
@@ -28,6 +28,12 @@
   aimost post [--via …] --conclude <DM thread root> "<outcome>"
   aimost post --open-asks
 
+Reason (--why "<one line, at most 300 characters>"): a post into an open or private channel names why when it starts a
+thread, or when the role has no dialog in the thread it goes into (no one wrote to it there and it never posted there);
+without it the command exits 2 and posts nothing. Not needed in a direct or group message, in the running turn's thread,
+for --edit, --cancel, --conclude and --pin. The reason is kept in the dialog database (`aimost dialog`), not added to the
+post: `aimost post --channel team --new-thread --why "the owner asked for a deploy window" "…"`.
+
 Text: ``-`` reads it from standard input (``aimost post … - <<'EOF'``); a ``.md`` file without text is sent as the post's text (long — in parts into the thread), as an attachment only
 with ``--attach``. Another file without text is refused (code 2): it would go as an attachment with an empty post —
 name a single document ``.md``, pass the text via ``-``, or add ``--attach`` for an attachment with no text on purpose.
@@ -52,10 +58,10 @@ import sys
 import urllib.error
 from typing import List
 
-from . import plugins, post, questions
+from . import dialogs, plugins, post, questions
 
 VALUED = ("--via", "--channel", "--thread", "--file", "--edit", "--to", "--pin", "--cancel", "--ttl", "--conclude", "--sink",
-          "--ref", "--expire", "--kind")
+          "--ref", "--expire", "--kind", "--why")
 KINDS = ("status", "mr", "report", "discussion")
 
 
@@ -145,6 +151,10 @@ def main(argv: List[str]) -> int:
             return die("--sink / --ref — only with --ask")
         if "ref" in opts and "sink" not in opts:
             return die("--ref <id> — only with --sink <key>: the id belongs to the sink's side")
+        why = opts.get("why")
+        if why is not None and (not why.strip() or "\n" in why or "\r" in why or len(why) > dialogs.WHY_MAX):
+            return die(f"--why: one line of at most {dialogs.WHY_MAX} characters — why this thread is opened "
+                       "or why you write into it")
         ttl = None
         if "ttl" in opts:
             if not is_ask:
@@ -192,6 +202,7 @@ def main(argv: List[str]) -> int:
                 from . import confirm
                 via = (confirm.pending_record(role, opts["cancel"]) or {}).get("via")
             p = post.Poster(role, via)
+            p.keep_dialogs, p.why = True, (why or "").strip()
             where = dict(channel=opts.get("channel", "dm"), thread=opts.get("thread", ""),
                          new_thread="new-thread" in flags)
             if "cancel" in opts:

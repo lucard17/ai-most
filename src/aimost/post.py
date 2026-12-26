@@ -11,6 +11,8 @@ Where a post goes:
 - no ``thread`` during a chat-started turn (activity state of the role) — into that turn's thread, unless ``new_thread``.
 
 Every outgoing text goes through ``textcheck.run`` first; a refusal is ``PostError`` with the check's exit code.
+For ``aimost post`` (``keep_dialogs``) the reason rule is decided on the resolved target before anything is posted, and
+the post that went out is written into the dialog database (spec: dialogs).
 Exit codes: 2 usage, 3 not admitted / no bot / someone else's post, 4–7 text checks, 8 the bot is not in the channel,
 20–39 plugin text checks.
 """
@@ -28,7 +30,8 @@ import urllib.error
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import askstore, attest, cardreq, confirm, connections, edgecards, inbox, mattermost, paths, plugins, questions, textcheck
+from . import askstore, attest, cardreq, confirm, connections, dialogs, edgecards, inbox, mattermost, paths, plugins, \
+    questions, textcheck
 from .names import P
 
 
@@ -122,6 +125,9 @@ class Poster:
             raise PostError(f"{role} has no bot in connection {conn['NAME']} (and no relay) — nothing posted", 3)
         self._me: Optional[dict] = None
         self.deadline: Optional[float] = None
+        self.keep_dialogs = False               # `aimost post`: the reason rule and the dialog database (spec: dialogs)
+        self.why = ""
+        self._where_ch: dict = {}
 
     @classmethod
     def with_token(cls, role: str, conn: dict, token: str, relay: Optional[str] = None,
@@ -132,6 +138,7 @@ class Poster:
         self.role, self.conn, self.token, self.relay = role, conn, token, relay
         self.warn = warn or (lambda m: print(f"aimost post: {m}", file=sys.stderr))
         self._me, self.deadline = None, None
+        self.keep_dialogs, self.why, self._where_ch = False, "", {}
         return self
 
     # ── basics ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -254,6 +261,39 @@ class Poster:
     def _props(self) -> dict:
         return {"agent": self.role, **({"relay": self.relay} if self.relay else {})}
 
+    # ── the dialog database (spec: dialogs) ────────────────────────────────────────────────────────────────────────
+    def reason_rule(self, where: Dict[str, object]) -> None:
+        """Decided on the resolved target, before anything is posted: a post into an open or private channel needs
+        ``--why`` when it starts a thread or goes into a thread the role has no dialog in — never in the running turn's
+        thread. With the database off or unreadable only the new thread needs it. Raises ``PostError`` (2)."""
+        if not self.keep_dialogs:
+            return
+        cid = str(where["channel_id"])
+        ch = self._as_member(lambda: cid, lambda: self.api("GET", f"/channels/{cid}")) or {}
+        self._where_ch = {"channel": cid, "channel_type": ch.get("type") or "", "channel_name": ch.get("name") or ""}
+        if ch.get("type") not in ("O", "P") or self.why:
+            return
+        thread = str(where.get("thread") or "")
+        name = ch.get("name") or cid
+        if not thread:
+            raise PostError(f"a new thread in channel {name} needs its reason: --why \"<one line: why this thread is "
+                            "opened>\" (the reason is kept with the dialog, not added to the post) — nothing posted")
+        turn = turn_state(self.role) or {}
+        if not turn.get("ended") and turn.get("via") == self.conn["NAME"] and turn.get("root") == thread:
+            return
+        if dialogs.has_dialog(self.role, self.conn["NAME"], thread) is False:
+            raise PostError(f"session {self.role} has no dialog in thread {thread} of channel {name}: a first post there "
+                            "needs its reason — --why \"<one line: why you write into this thread>\" — nothing posted")
+
+    def record(self, posted: dict, text: str, kind: str = "post") -> None:
+        """The post that went out, into the dialog database: its first post id and full text. Never raises."""
+        if not self.keep_dialogs or not posted.get("id"):
+            return
+        ch = self._where_ch if self._where_ch.get("channel") == posted.get("channel_id") else \
+            {"channel": posted.get("channel_id") or ""}
+        dialogs.record_out(self.role, self.conn["NAME"], posted.get("root_id") or posted["id"], posted["id"], text,
+                           why=self.why, kind=kind, **ch)
+
     def _own(self, post: dict) -> bool:
         return post.get("user_id") == self.me["id"] and (not self.relay or (post.get("props") or {}).get("agent") == self.role)
 
@@ -298,6 +338,8 @@ class Poster:
         if pin and thread:
             raise PostError("--pin — a top-level post with text, no --thread and no buttons")
         where = self.resolve(channel, "" if pin else thread, new_thread or bool(pin))
+        if not pin:
+            self.reason_rule(where)
         cid = where["channel_id"]
         md_text = not text and document(files)
         chunks = [text]
@@ -335,6 +377,8 @@ class Poster:
             self.api("POST", "/posts", {"channel_id": cid, "root_id": root, "props": props,
                                         "message": self.sign(ch) + f"\n\n_(part {i} of {len(chunks)})_"})
             self._phone_copy(cid, root, ch)
+        self.record(dict(p, root_id=post.get("root_id") or ""), "\n\n".join(c for c in chunks if c) or
+                    "\n".join(os.path.basename(f) for f in files))
         out = [f"posted ({self.conn['NAME']}, post {p['id']}" + (f", {len(chunks)} parts" if len(chunks) > 1 else "") + ") "
                + permalink(self.conn, p["id"])]
         if where["auto_thread"] and post.get("root_id"):
@@ -372,8 +416,17 @@ class Poster:
         if ttl is not None and not ttl > 0:
             raise PostError(f"--ttl {ttl!r}: hours, a number above zero")
         where = self.resolve(channel, thread, new_thread)
-        return self.ask_at(spec, where, to=to, channel=channel, invite=invite, ttl=ttl, blocking=blocking, sink=sink,
-                           ref=ref)
+        self.reason_rule(where)
+        out = self.ask_at(spec, where, to=to, channel=channel, invite=invite, ttl=ttl, blocking=blocking, sink=sink,
+                          ref=ref)
+        if self.keep_dialogs:
+            pid = out[0].split("post ", 1)[1].split(")", 1)[0]
+            try:
+                card = self.api("GET", f"/posts/{pid}")
+            except Exception:
+                card = {"id": pid, "channel_id": where["channel_id"], "root_id": where["thread"]}
+            self.record(card, questions.preview(spec), kind="question")
+        return out
 
     def ask_at(self, spec: dict, where: Dict[str, object], *, to: str = "", channel: str = "dm", invite: bool = False,
                ttl: Optional[float] = None, blocking: bool = False, sink: str = "", ref: str = "", q: str = "",
@@ -593,6 +646,8 @@ class Poster:
                              else "") + " — only your own post can be edited", 3)
         d = self.check(textcheck.Draft(text, plain=plain, channel_id=old.get("channel_id", ""), layout=True))
         self.api("PUT", f"/posts/{post_id}/patch", {"message": self.sign(d.message)})
+        if self.keep_dialogs:
+            dialogs.update_text(self.role, self.conn["NAME"], post_id, d.message)
         return [f"edited ({self.conn['NAME']}, post {post_id})"]
 
     def conclude(self, dm_root: str, text: str) -> List[str]:
@@ -606,6 +661,7 @@ class Poster:
                                           "message": f"💬 Outcome of the discussion with @{d['user']}: {text}"})
         self.api("POST", "/posts", {"channel_id": d["dm_channel"], "root_id": dm_root, "props": self._props(),
                                     "message": f"✅ outcome sent to the original thread — [post]({permalink(self.conn, src['id'])})"})
+        self.record(dict(src, root_id=src.get("root_id") or d["thread"]), src.get("message") or text)
         return [f"discussion outcome posted ({self.conn['NAME']}, post {src['id']})"]
 
 

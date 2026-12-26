@@ -18,8 +18,9 @@ session. Storage, all under ``paths.inbox_dir()`` (mode 0700, the trust boundary
 
 An event: ``{"at", "from", "kind", "text"}`` plus optional ``thread``, ``channel``, ``via`` (connection), ``role``
 (sender role: owner / peer / person), ``post`` (chat post id), ``held`` (put outside the hours by a non-owner — waits
-for the opening). A ``reminder`` event (reminders spec) also has ``reminder`` (its id), ``fire`` (the firing) and, set in a
-peer's turn, ``peers``; its ``role`` is its weight, with or without ``via``. Specs: delivery, authority, bot-hours, reminders.
+for the opening), ``src`` (``chat`` — put by the bridge's own chat paths; the dialog database records such events).
+A ``reminder`` event (reminders spec) also has ``reminder`` (its id), ``fire`` (the firing) and, set in a peer's turn,
+``peers``; its ``role`` is its weight, with or without ``via``. Specs: delivery, authority, bot-hours, reminders, dialogs.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
-from . import claude_store, connections, forward, hours, paths, trace
+from . import claude_store, connections, dialogs, forward, hours, paths, trace
 
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 THREAD_RE = re.compile(r"^[a-z0-9]{20,32}$")
@@ -211,6 +212,7 @@ class Inbox:
             line = self._line_count()
         os.chmod(self._f(".jsonl"), 0o600)
         self._trace_written(e, line)
+        dialogs.record_in(self.name, e)     # after the lock: a chat event with a thread (spec: dialogs); never raises
         return True
 
     def _taken_ids(self) -> List[str]:
