@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.36 — 2026-12-26
+
+- A plugin that does not grant a command can say why (#315): a grant may return `confirm.NoGrant("<why>")` (falsy, so older callers read it as no grant) or a plugin may register `reg.grant_refusal(fn)`. The confirm guard adds one line per reason to its refusal, `plugin <name>: <why>`, the name set by the registry, the reason one clean line of at most 300 characters; a refusal without reasons keeps its old text. See `openspec/changes/grant-refusal-reason`, `docs/authority.md`.
+- Bridge only; no edge change.
+
 ## 0.2.35 — 2026-12-26
 
 - The bridge keeps a dialog database of each role's chat threads (#316, #317): `<state>/dialogs.sqlite` (mode 0600) records, per connection and thread, why the role opened it, the members seen, the messages in and out, open or closed, and the last activity. The inbox records the chat events the link puts (marked `"src": "chat"`), `aimost post` and `--ask` record the outgoing post; a database failure never costs a delivery or a post, and `AIMOST_DIALOGS=0` turns it off. A new command `aimost dialog ls|show|search|log|close|backfill` (`--json`, JSON lines): `log --since-id N` is a cursor for a memory loader, `backfill` fills the past from the inbox files once, `--role`/`--all-roles` only from the owner's plain shell. See `docs/dialogs.md`, `openspec/changes/dialog-db`.
