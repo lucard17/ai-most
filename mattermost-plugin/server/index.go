@@ -92,34 +92,52 @@ func (p *Plugin) entryOf(post *model.Post, c card) entry {
 }
 
 // seen: a post was written, changed or deleted. Only the edge account's posts can be cards, so any other post costs
-// nothing. An open card is put into the index (its addressees are told — also when a listed card was redrawn); a card
-// that closed is removed (its addressees are told).
-func (p *Plugin) seen(post *model.Post) {
+// nothing. The post is read again from the server: the copy a hook gets may have its buttons' integrations stripped,
+// and a confirmation's addressees live there. An open card is put into the index (its addressees are told — also when
+// a listed card was redrawn); a card that closed is removed (its addressees are told).
+func (p *Plugin) seen(hooked *model.Post) {
 	r := p.rules()
-	if post == nil || r.edgeID == "" || post.UserId != r.edgeID {
+	if hooked == nil || r.edgeID == "" || hooked.UserId != r.edgeID {
 		return
+	}
+	post := hooked
+	if hooked.DeleteAt == 0 {
+		fresh, err := p.API.GetPost(hooked.Id)
+		if err != nil || fresh == nil {
+			fresh = hooked.Clone()
+			fresh.DeleteAt = model.GetMillis() // gone from the server: closed
+		}
+		post = fresh
 	}
 	c, open := r.openCard(post)
 	var tell []string
 	if open {
 		e := p.entryOf(post, c)
 		p.update(func(idx index) bool {
+			tell = e.To
+			if old, ok := idx[post.Id]; ok {
+				tell = append(append([]string{}, e.To...), old.To...) // whoever left the list is told too
+			}
 			idx[post.Id] = e
 			return true
 		})
-		tell = e.To
 	} else {
-		p.update(func(idx index) bool {
-			old, ok := idx[post.Id]
-			if !ok {
-				return false
-			}
-			tell = old.To
-			delete(idx, post.Id)
-			return true
-		})
+		p.drop(post.Id, &tell)
 	}
 	p.notify(tell)
+}
+
+// drop removes a card from the index; tell gets its addressees.
+func (p *Plugin) drop(postID string, tell *[]string) {
+	p.update(func(idx index) bool {
+		old, ok := idx[postID]
+		if !ok {
+			return false
+		}
+		*tell = append(*tell, old.To...)
+		delete(idx, postID)
+		return true
+	})
 }
 
 func (p *Plugin) notify(users []string) {

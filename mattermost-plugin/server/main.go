@@ -54,6 +54,9 @@ type Plugin struct {
 	edgeID string // the id EdgeAccount resolves to; "" — no card is recognised
 
 	kvMu sync.Mutex // one index writer per process; compare-and-set orders writers across processes
+
+	loaded  bool // the settings were read once
+	changed bool // the last read changed what the index depends on (edge account, prefix, look-back)
 }
 
 // loadConfig reads the settings and resolves the edge account. A prefix outside the edge's rule is refused.
@@ -85,9 +88,18 @@ func (p *Plugin) loadConfig() error {
 		p.API.LogWarn("ai-most: EdgeAccount is not set — no card is recognised")
 	}
 	p.mu.Lock()
-	p.cfg, p.edgeID = c, id
+	p.changed = p.loaded && (c != p.cfg || id != p.edgeID)
+	p.cfg, p.edgeID, p.loaded = c, id, true
 	p.mu.Unlock()
 	return nil
+}
+
+// configChanged: the last read of the settings changed what the index depends on. The first read is not a change:
+// the activation rebuilds the index anyway.
+func (p *Plugin) configChanged() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.changed
 }
 
 func (p *Plugin) rules() cardRules {
@@ -111,7 +123,8 @@ func (p *Plugin) OnActivate() error {
 	return nil
 }
 
-// OnConfigurationChange: another edge account or prefix makes other posts cards — the index is rebuilt.
+// OnConfigurationChange: another edge account, prefix or look-back makes other posts cards — the index is rebuilt;
+// any other save of the server's settings (every node gets it) leaves the index alone.
 func (p *Plugin) OnConfigurationChange() error {
 	if p.API == nil {
 		return nil
@@ -119,7 +132,9 @@ func (p *Plugin) OnConfigurationChange() error {
 	if err := p.loadConfig(); err != nil {
 		return err
 	}
-	go p.backfill()
+	if p.configChanged() {
+		go p.backfill()
+	}
 	return nil
 }
 

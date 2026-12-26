@@ -73,12 +73,18 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 // waitingFor: the caller's open cards. The index names the candidates; each is read from the server again, so a card
-// that closed a moment ago or a post that is no longer the edge's is not shown, and the membership is checked now.
+// that closed a moment ago is not shown (and leaves the index), the addressees are those the card names now, and the
+// membership is checked now.
 func (p *Plugin) waitingFor(uid string) []waitingEntry {
 	r := p.rules()
 	idx, _ := p.load()
+	login := ""
+	if u, err := p.API.GetUser(uid); err == nil && u != nil {
+		login = u.Username
+	}
 	member := map[string]bool{}
 	out := []waitingEntry{}
+	var closed []string
 	for id, e := range idx {
 		if !contains(e.To, uid) {
 			continue
@@ -94,10 +100,15 @@ func (p *Plugin) waitingFor(uid string) []waitingEntry {
 		}
 		post, err := p.API.GetPost(id)
 		if err != nil || post == nil {
+			closed = append(closed, id) // deleted: its hook was missed or came out of order
 			continue
 		}
 		c, ok := r.openCard(post)
 		if !ok {
+			closed = append(closed, id)
+			continue
+		}
+		if !contains(c.To, login) { // the card as it is now names the addressees
 			continue
 		}
 		we := waitingEntry{PostID: post.Id, ChannelID: post.ChannelId, RootID: post.RootId, CreateAt: post.CreateAt,
@@ -107,6 +118,10 @@ func (p *Plugin) waitingFor(uid string) []waitingEntry {
 		}
 		p.describeChannel(&we, uid)
 		out = append(out, we)
+	}
+	for _, id := range closed {
+		var tell []string
+		p.drop(id, &tell) // the index only; no post is written
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreateAt != out[j].CreateAt {
