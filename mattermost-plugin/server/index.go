@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -84,7 +85,7 @@ func (p *Plugin) indexed(postID string) bool {
 func (p *Plugin) entryOf(post *model.Post, c card) entry {
 	ids := []string{}
 	for _, login := range c.To {
-		if u, err := p.API.GetUserByUsername(login); err == nil && u != nil {
+		if u, err := p.API.GetUserByUsername(strings.ToLower(login)); err == nil && u != nil { // logins are lower case on the server
 			ids = append(ids, u.Id)
 		}
 	}
@@ -103,9 +104,13 @@ func (p *Plugin) seen(hooked *model.Post) {
 	post := hooked
 	if hooked.DeleteAt == 0 {
 		fresh, err := p.API.GetPost(hooked.Id)
-		if err != nil || fresh == nil {
+		switch {
+		case notFound(err):
 			fresh = hooked.Clone()
 			fresh.DeleteAt = model.GetMillis() // gone from the server: closed
+		case err != nil || fresh == nil:
+			p.API.LogWarn("ai-most: a post is not read — the index keeps it as it was", "post", hooked.Id)
+			return
 		}
 		post = fresh
 	}
@@ -210,6 +215,9 @@ func (p *Plugin) backfill() {
 				continue
 			}
 			post, err := p.API.GetPost(id)
+			if err != nil && !notFound(err) {
+				continue // a failed read is not a deletion: the entry stays
+			}
 			if err == nil && post != nil {
 				if _, ok := r.openCard(post); ok {
 					continue

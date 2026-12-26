@@ -1,6 +1,9 @@
 package main
 
 import (
+	"net/http"
+	"strings"
+
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
@@ -90,6 +93,36 @@ func (r cardRules) openCard(post *model.Post) (card, bool) {
 	}
 	return c, true
 }
+
+// choosing: a question of several parts whose buttons are all the edge's — a press is a choice until "Send answers"
+// (questions.choosing).
+func (r cardRules) choosing(post *model.Post) bool {
+	ask, _ := r.prop(post, "ask").(map[string]any)
+	parts, _ := ask["parts"].([]any)
+	if len(parts) < 2 || truthy(ask["sink"]) {
+		return false
+	}
+	for _, x := range parts {
+		if part, ok := x.(map[string]any); ok && truthy(part["actions"]) {
+			return false
+		}
+	}
+	return true
+}
+
+// addressed: the login is among the addressees — case-insensitive, a leading "@" ignored on both sides.
+func addressed(to []string, login string) bool {
+	login = trimAt(login)
+	for _, x := range to {
+		if login != "" && strings.EqualFold(trimAt(x), login) {
+			return true
+		}
+	}
+	return false
+}
+
+// notFound: the server says the post is gone (404); any other error is a failed read, not a deletion.
+func notFound(err *model.AppError) bool { return err != nil && err.StatusCode == http.StatusNotFound }
 
 // confirmTo: the addressees of a confirmation — the `to` its own buttons carry in their context, the list the edge
 // checks at the press.

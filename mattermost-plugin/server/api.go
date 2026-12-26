@@ -25,6 +25,7 @@ type waitingEntry struct {
 	Message     string       `json:"message"`      // the card's text
 	Attachments []attachment `json:"attachments"`  // the card's attachments: where a question's parts live
 	Answered    int          `json:"answered,omitempty"`
+	Choosing    bool         `json:"choosing,omitempty"` // several parts: a press is a choice until "Send answers"
 }
 
 // attachment: what the panel shows of one attachment — never the buttons' integration (URL and signed context).
@@ -99,20 +100,24 @@ func (p *Plugin) waitingFor(uid string) []waitingEntry {
 			continue
 		}
 		post, err := p.API.GetPost(id)
-		if err != nil || post == nil {
+		if notFound(err) {
 			closed = append(closed, id) // deleted: its hook was missed or came out of order
 			continue
+		}
+		if err != nil || post == nil {
+			continue // a failed read: not shown now, kept in the index
 		}
 		c, ok := r.openCard(post)
 		if !ok {
 			closed = append(closed, id)
 			continue
 		}
-		if !contains(c.To, login) { // the card as it is now names the addressees
+		if !addressed(c.To, login) { // the card as it is now names the addressees
 			continue
 		}
 		we := waitingEntry{PostID: post.Id, ChannelID: post.ChannelId, RootID: post.RootId, CreateAt: post.CreateAt,
-			Kind: c.Kind, Agent: c.Agent, Message: post.Message, Attachments: attachmentsOf(post)}
+			Kind: c.Kind, Agent: c.Agent, Message: post.Message, Attachments: attachmentsOf(post),
+			Choosing: c.Kind == "ask" && r.choosing(post)}
 		if answers, ok := r.prop(post, "answers").(map[string]any); ok {
 			we.Answered = len(answers)
 		}
