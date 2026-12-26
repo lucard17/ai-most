@@ -13,12 +13,13 @@ A session without a *[bot](../../../docs/glossary.md#bot)* has no *card* at all,
 - The mirror goes, by default, into the chat thread where the role works on its matter, and without one to the direct message of the *owner* with the role's own *bot*.
   Connection keys choose the place for all roles and per role: `ASK_MIRROR` (`auto`, `dm`, `thread`, `channel:<name>`, `off`) and `ASK_MIRROR_ROLES`.
 - A session without its own *bot* gets its mirror from the connection's relay *bot*, signed with the role's name, by the same rule of place; into a channel thread only where the relay is a member, else the *owner*'s direct message with a link to the thread; the connection is named by `ASK_MIRROR_VIA` (default: the default connection).
+  The role need not be admitted to that connection for its mirror: one shared relay mirrors every agent without a *bot*, by the *owner*'s decision.
   A session no connection can reach is written into the registry only.
 - One answer closes the question everywhere; the registry is the authority, and the first recorded answer wins:
   - an answer in the terminal closes the *mirror card* in chat ("answered in the terminal: …");
   - a press on the *mirror card* is recorded as today and comes to the session as an `answer` event; the dialog still open in the terminal is the local panel's to fill;
   - a late second answer is refused with the first one (where, who, what).
-- A new command `aimost ask` for hooks and a local panel: `new`, `ls`, `show`, `answer --where terminal|panel`, `cancel`; all print JSON with `--json`.
+- A new command `aimost ask` for hooks and a local panel: `new`, `ls`, `show`, `answer --where panel`, `cancel`; all print JSON with `--json`; a terminal answer is recorded only by the hook.
 - An answer from a local panel counts as the *owner*'s word only for a question without a *card*, the same weight as the *owner* typing in the terminal; a question with a *card* is answered only on the *card*.
 - The authority rule "a *card* to the *owner* is refused where the terminal is the place to ask" changes: such a question is asked in the terminal and its *card* in chat is the mirror the *bridge* posts itself.
   A session's own `aimost post --ask` to the *owner* there stays refused, because it would be a second *card* for the same question.
