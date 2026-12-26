@@ -96,8 +96,8 @@ def refuse(reason: str) -> Tuple[str, str, int]:
 def find(name: str) -> Optional[str]:
     """The newest session whose latest title (the transcripts' custom title) is ``name`` (``claude_store.session_of``),
     followed along its ``continued-in`` records to the latest session of the chain — for ``--resume`` both sessions
-    may be closed and the latest conversation is the one to bring back; a cycle or a link whose transcript is gone
-    answers the session found first."""
+    may be closed and the latest conversation is the one to bring back; a link whose transcript is gone, whose title is
+    not ``name``, or a cycle stops the walk and answers the last session of the role found so far."""
     from .. import claude_store
     got = claude_store.session_of(name)
     if not got:
@@ -112,8 +112,8 @@ def find(name: str) -> Optional[str]:
         if nxt in seen:
             return first
         ntp = claude_store.transcript_of(nxt)
-        if not ntp:
-            return first
+        if not ntp or claude_store.title(nxt) != name:
+            return sid
         seen.add(nxt)
         sid, tp = nxt, ntp
 
@@ -138,41 +138,59 @@ def _sid(a: dict) -> str:
 
 
 def _mark_superseded(rows: list) -> list:
-    """Live rows (``status`` not None) whose conversation was continued in another live session carry
-    ``superseded_in`` — that session's id. Only a live target counts: when the target is gone the old row stays
-    current. Rows are copied, so the cached snapshot keeps what the harness printed."""
+    """Live rows (``status`` not None) whose conversation was continued in another live session of the same name
+    carry ``superseded_in`` — that session's id. The chain of such links must end at a live row of the role; a cycle,
+    a target of another name or a target that is not live leaves the row current. Rows are copied, so the snapshot
+    keeps what the harness printed."""
     from .. import claude_store
-    live = {_sid(a) for a in rows if isinstance(a, dict) and a.get("status") is not None}
-    live.discard("")
+    live = {}
+    for a in rows:
+        if isinstance(a, dict) and a.get("status") is not None:
+            sid = _sid(a)
+            if sid:
+                live[sid] = a
+    nxt_of: dict = {}
+    for sid, a in live.items():
+        tp = claude_store.transcript_of(sid)
+        nxt = claude_store.continued_in(tp) if tp else ""
+        if nxt and nxt != sid and nxt in live and str(live[nxt].get("name") or "") == str(a.get("name") or ""):
+            nxt_of[sid] = nxt
+
+    def ends_at_current(start: str) -> bool:
+        seen, cur = set(), start
+        while cur in nxt_of:
+            if cur in seen:
+                return False   # a cycle: nothing is hidden and the ambiguous-session rule still sees both
+            seen.add(cur)
+            cur = nxt_of[cur]
+        return True
+
+    marked = {sid: nxt for sid, nxt in nxt_of.items() if ends_at_current(sid)}
     out = []
     for a in rows:
         if not isinstance(a, dict):
             out.append(a)
             continue
         r = dict(a)
-        sid = _sid(r)
-        if r.get("status") is not None and sid and not r.get("superseded_in"):
-            tp = claude_store.transcript_of(sid)
-            nxt = claude_store.continued_in(tp) if tp else ""
-            if nxt and nxt in live:
-                r["superseded_in"] = nxt
+        if _sid(r) in marked and not r.get("superseded_in"):
+            r["superseded_in"] = marked[_sid(r)]
         out.append(r)
     return out
 
 
 def agents() -> Optional[list]:
     """``claude agents --json`` as one snapshot: kept ``AIMOST_LIVE_TTL_S`` seconds (10), so the roles of a pass cost one
-    query and not one each; live rows whose conversation was continued in another live session carry
-    ``superseded_in`` (that session's id). [] without Claude Code installed; None when the query did not answer (kept
-    the same way)."""
+    query and not one each; live rows whose conversation was continued in another live session of the same name carry
+    ``superseded_in`` (that session's id), computed with the snapshot. [] without Claude Code installed; None when the
+    query did not answer (kept the same way)."""
     from .. import claude_store, dispatch
     ttl = dispatch._env_f("AIMOST_LIVE_TTL_S", 10)
     with _snap_lock:
         key = dispatch.claude_bin()   # a snapshot is of one binary's answer
         if not (_snap.get("key") == key and time.monotonic() - _snap["t"] < ttl):
-            _snap.update(key=key, t=time.monotonic(), v=claude_store.agents_list(dispatch.claude_bin()))
-        v = _snap["v"]
-    return None if v is None else _mark_superseded(v)
+            v = claude_store.agents_list(dispatch.claude_bin())
+            _snap.update(key=key, t=time.monotonic(), v=v, m=None if v is None else _mark_superseded(v))
+        return _snap["m"]
 
 
 _role_sessions: dict = {}   # session id → whether its transcript says it started as an agent role (written once, at its start)
@@ -330,6 +348,23 @@ def _record_version() -> None:
         dispatch._write_json(_courier_file(), {"version": cur, "verified": int(time.time())})
 
 
+def _nudge_target(name: str) -> str:
+    """Where a nudge is addressed: the peer socket of the one current live session of the role (``uds:<socket>``)
+    from the harness's session registry, so a same-named superseded process cannot receive it; the role's name when
+    there is no single current session with a known socket."""
+    try:
+        from .. import claude_store
+        rows = [a for a in agents() or [] if isinstance(a, dict) and a.get("name") == name
+                and a.get("status") is not None and not a.get("superseded_in")]
+        if len(rows) == 1:
+            sock = claude_store.messaging_socket(_sid(rows[0]))
+            if sock:
+                return "uds:" + sock
+    except Exception:
+        pass
+    return name
+
+
 def _courier_nudge(name: str, text: str):
     """One message through the courier: ``ok``; ``("target", tool result)`` when the target refused (a missing
     session — the courier did its whole turn); or ``("fault", note)`` (the courier is at fault: no verdict, a protocol
@@ -339,7 +374,7 @@ def _courier_nudge(name: str, text: str):
     _version_change()
     try:
         wakecourier.start()
-        argv = wakecourier.launch_argv(dispatch.claude_bin(), wid, name, text)
+        argv = wakecourier.launch_argv(dispatch.claude_bin(), wid, _nudge_target(name), text)
         env = wakecourier.launch_env(os.environ)
         env.update(_session_env(name))
         rc = dispatch.wake_run(name, argv, cwd=_wake_dir(), timeout=dispatch.wake_timeout(), env=env)
@@ -371,8 +406,10 @@ def _model_nudge(name: str, text: str):
     ``$AIMOST_WAKE_ARGS`` and the role's ``--settings`` so it runs where the role runs."""
     from .. import dispatch
     model = os.environ.get("AIMOST_WAKE_MODEL", "haiku")
-    prompt = (f"Load tools via ToolSearch 'select:SendMessage,ListAgents'. Send exactly one SendMessage to the local "
-              f"session named '{name}' with text: '{text}'. Reply only 'done' or the error.")
+    target = _nudge_target(name)
+    where = f"at address '{target}'" if target != name else f"to the local session named '{name}'"
+    prompt = (f"Load tools via ToolSearch 'select:SendMessage,ListAgents'. Send exactly one SendMessage {where} "
+              f"with text: '{text}'. Reply only 'done' or the error.")
     argv = [dispatch.claude_bin(), "-p"] + shlex.split(os.environ.get("AIMOST_WAKE_ARGS", "")) + \
         ["--model", model, "--permission-mode", "bypassPermissions"]
     settings = dispatch._role_settings(name)

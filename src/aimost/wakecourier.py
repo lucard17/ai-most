@@ -104,8 +104,10 @@ def _flat(s: str) -> str:
 def _valid(w: dict) -> Optional[str]:
     """Why a wake line must not become a tool use — or None."""
     to, text = w["to"], w["text"]
-    if not NAME_RE.fullmatch(to) or to.startswith("."):   # fullmatch: `$` would let a final newline through
-        return "the target is not a session name"
+    address = to.startswith("uds:") and len(to) > 4 and to[4] == "/" and len(to) <= 300 \
+        and not any(c in to for c in "\r\n\t ")
+    if not address and (not NAME_RE.fullmatch(to) or to.startswith(".")):   # fullmatch: `$` would let a final newline through
+        return "the target is not a session name or uds address"
     if not text.startswith(turn_origin.WAKE_PREFIX) or "\n" in text or "\r" in text or len(text) >= MAX_TEXT:
         return "the message is not one wake line"
     return None

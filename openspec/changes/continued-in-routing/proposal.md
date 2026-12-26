@@ -9,17 +9,18 @@ The old process holds a stale conversation, so an event sent there is lost for t
 
 ## What changes
 
-- The bundled `claude` *[adapter](../../../docs/glossary.md#adapter)* marks a live row `superseded_in` with the session id that continued it when the tail of its transcript (the last 64 KiB) holds a `continued-in` record naming another live session.
-- The marked row stays in `sessions()` with its mark; when the target session is not live nothing is marked and the old row stays current.
+- The bundled `claude` *[adapter](../../../docs/glossary.md#adapter)* marks a live row `superseded_in` with the session id that continued it when the tail of its transcript (the last 64 KiB) holds a `continued-in` record naming another live session of the same name whose chain ends at a live session of the role.
+- The marked row stays in `sessions()` with its mark; a target that is not live, of another name, or a cycle marks nothing and the old row stays current.
 - `live()`, `dispatch.live` and `dispatch.status`, and the rows the dispatcher gets through `sessions_of`, count only current live sessions: one current session is woken as usual, a superseded row does not make a role ambiguous, and two current sessions still do.
-- `find(name)` follows the `continued-in` chain to the latest session whether or not any session is live, so a closed role resumes the latest conversation; a cycle or a link whose transcript is gone answers the session found first.
+- `find(name)` follows the `continued-in` chain to the latest session whether or not any session is live, so a closed role resumes the latest conversation; a link whose transcript is gone or whose title is not the role's name, or a cycle, stops at the last session of the role found so far.
+- A nudge addresses the one current live session by its peer socket from the session registry (`uds:<socket>`), falling back to the role's name when no single current session has a socket, so a same-named superseded process cannot receive the wake.
 - The tail answer is cached by transcript path, size and modification time, so a record appended to a live transcript is seen.
 - Documents: `docs/adapters.md` (the interface row `sessions()`, and the `claude` rows for stores read, `find`, `live` and `sessions()`).
 
 ## Impact
 
 - Affected specs: `delivery` — one requirement added; the requirement "A role with two live sessions is not woken, and its *owner* is told at once which is which" modified.
-- Affected code: `src/aimost/claude_store.py` (`continued_in`); `src/aimost/adapters/claude.py` (`_mark_superseded`, `agents`, `sessions`, `find`, `live`); `src/aimost/dispatch.py` (`live`); `src/aimost/adapters/__init__.py` (`sessions_of`).
+- Affected code: `src/aimost/claude_store.py` (`continued_in`, `messaging_socket`); `src/aimost/adapters/claude.py` (`_mark_superseded`, `agents`, `sessions`, `find`, `live`, `_nudge_target`, `nudge`); `src/aimost/wakecourier.py` (`_valid`); `src/aimost/dispatch.py` (`live`); `src/aimost/adapters/__init__.py` (`sessions_of`).
 - Affected tests: `tests/test_adapters.py` (ContinuedIn), `tests/test_dispatch.py` (ContinuedIn).
 - Deployment: a new *bridge* release; no server change, no migration.
 

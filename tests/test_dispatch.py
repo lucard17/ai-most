@@ -2683,6 +2683,14 @@ class ContinuedIn(DispatchTest):
         self.assertEqual(self.n("--resume SID-2"), 1)
         self.assertEqual(self.n("--resume SID-1"), 0, "not the superseded old session")
 
+    def test_a_cycle_of_continuations_marks_nothing_and_stays_ambiguous(self):
+        self.append("SID-2", {"type": "continued-in", "sessionId": "SID-2", "continuedInSessionId": "SID-1"})
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"},
+                         {"name": "steward", "sessionId": "SID-2", "status": "idle"}])
+        self.once()
+        self.assertIn("ambiguous", self.skips())
+        self.assertEqual(self.calls(), "")
+
     def test_a_continuation_that_is_not_live_keeps_two_live_sessions_ambiguous(self):
         self.session("steward", sid="SID-3")   # exists, not live; and the last record in the tail wins
         self.append("SID-1", {"type": "continued-in", "sessionId": "SID-1", "continuedInSessionId": "SID-3"})

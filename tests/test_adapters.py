@@ -1053,6 +1053,103 @@ class ContinuedIn(AdapterTest):
         self.found_first(self.OLD)
         self.assertEqual(self.mod.find("worker"), self.OLD, "only the tail of the transcript is read")
 
+    def registry_socket(self, sid: str, socket: str, name: str = "worker", pid: int = 4242) -> None:
+        d = self.tmp / "home" / ".claude" / "sessions"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{pid}.json").write_text(json.dumps(
+            {"pid": pid, "sessionId": sid, "name": name, "messagingSocketPath": socket}))
+
+    def test_the_nudge_targets_the_current_sessions_socket(self):
+        paths.private_dir(paths.inbox_dir())
+        self.fake_claude([{"name": "worker", "status": "idle", "sessionId": self.OLD},
+                          {"name": "worker", "status": "idle", "sessionId": self.NEW}])
+        self.continued(self.OLD, self.NEW)
+        sock = "/run/user/1000/cc-socks/4242.sock"
+        self.registry_socket(self.NEW, sock)
+        os.environ["AIMOST_WAKE_COURIER"] = "model"
+        self.addCleanup(os.environ.pop, "AIMOST_WAKE_COURIER", None)
+        self.assertEqual(self.mod.nudge("worker", "aimost dispatch → worker: 1 new in inbox — /inbox"), "ok")
+        self.assertIn(f"at address 'uds:{sock}'", self.calls())
+        self.assertNotIn("named 'worker'", self.calls(), "a same-named stale session is not the address")
+
+    def test_the_courier_addresses_the_current_sessions_socket(self):
+        from aimost import wakecourier
+        self.fake_claude([{"name": "worker", "status": "idle", "sessionId": self.OLD},
+                          {"name": "worker", "status": "idle", "sessionId": self.NEW}])
+        self.continued(self.OLD, self.NEW)
+        sock = "/run/user/1000/cc-socks/4243.sock"
+        self.registry_socket(self.NEW, sock)
+        os.environ.pop("AIMOST_WAKE_COURIER", None)
+        got = []
+        with mock.patch.object(wakecourier, "start"), mock.patch.object(wakecourier, "take", lambda wid: None), \
+                mock.patch.object(dispatch, "wake_run", lambda name, argv, **kw: got.append(argv) or 0):
+            self.mod.nudge("worker", "aimost dispatch → worker: 1 new in inbox — /inbox")
+        line = next(a for a in got[0] if a.startswith(wakecourier.LINE_TAG))
+        self.assertEqual(json.loads(line[len(wakecourier.LINE_TAG):])["to"], f"uds:{sock}")
+        self.assertIsNone(wakecourier._valid({"to": f"uds:{sock}", "text": line[len(wakecourier.LINE_TAG):] and
+                                              json.loads(line[len(wakecourier.LINE_TAG):])["text"]}))
+
+    def test_without_a_registry_socket_the_role_name_is_the_target(self):
+        paths.private_dir(paths.inbox_dir())
+        self.fake_claude([{"name": "worker", "status": "idle", "sessionId": self.OLD}])
+        os.environ["AIMOST_WAKE_COURIER"] = "model"
+        self.addCleanup(os.environ.pop, "AIMOST_WAKE_COURIER", None)
+        self.assertEqual(self.mod.nudge("worker", "aimost dispatch → worker: 1 new in inbox — /inbox"), "ok")
+        self.assertIn("named 'worker'", self.calls())
+
+    def test_a_target_of_another_name_is_not_marked(self):
+        other = self.session("other", sid="SID-OTHER")
+        self.continued(self.OLD, other)
+        self.fake_claude([{"name": "worker", "status": "idle", "sessionId": self.OLD},
+                          {"name": "other", "status": "idle", "sessionId": other}])
+        rows = {r["session_id"]: r for r in self.mod.sessions()}
+        self.assertNotIn("superseded_in", rows[self.OLD])
+        self.assertEqual(self.mod.live("worker"), "idle")
+
+    def test_a_cycle_marks_nothing(self):
+        self.continued(self.OLD, self.NEW)
+        self.continued(self.NEW, self.OLD)
+        self.fake_claude([{"name": "worker", "status": "idle", "sessionId": self.OLD},
+                          {"name": "worker", "status": "idle", "sessionId": self.NEW}])
+        rows = {r["session_id"]: r for r in self.mod.sessions()}
+        self.assertNotIn("superseded_in", rows[self.OLD])
+        self.assertNotIn("superseded_in", rows[self.NEW])
+
+    def test_find_stops_at_a_session_of_another_name(self):
+        self.fake_claude([])
+        other = self.session("other", sid="SID-OTHER")
+        self.continued(self.OLD, other)
+        self.found_first(self.OLD)
+        self.assertEqual(self.mod.find("worker"), self.OLD)
+
+    def test_find_stops_when_a_later_link_has_another_name(self):
+        self.fake_claude([])
+        third = self.session("other", sid="SID-3")
+        self.continued(self.OLD, self.NEW)
+        self.continued(self.NEW, third)
+        self.found_first(self.OLD)
+        self.assertEqual(self.mod.find("worker"), self.NEW)
+
+    def test_the_tail_survives_forget_and_an_append(self):
+        self.addCleanup(claude_store.forget)
+        self.fake_claude([{"name": "worker", "status": "idle", "sessionId": self.OLD},
+                          {"name": "worker", "status": "idle", "sessionId": self.NEW}])
+        self.continued(self.OLD, self.NEW)
+        self.assertIsNotNone(claude_store.newest_titled("worker"))   # the index is built and saved
+        claude_store.forget()
+        self.append(self.OLD, {"type": "user", "message": {"role": "user", "content": "later"}})
+        self.assertIsNotNone(claude_store.newest_titled("worker"))   # reads only the appended line
+        self.assertEqual(claude_store.continued_in(self.transcript(self.OLD)), self.NEW)
+        rows = {r["session_id"]: r for r in self.mod.sessions()}
+        self.assertEqual(rows[self.OLD].get("superseded_in"), self.NEW)
+
+    def test_a_continued_in_record_that_mentions_a_custom_title_is_still_read(self):
+        self.fake_claude([])
+        self.append(self.OLD, {"type": "continued-in", "sessionId": self.OLD,
+                               "continuedInSessionId": self.NEW, "custom-title": "note"})
+        self.found_first(self.OLD)
+        self.assertEqual(self.mod.find("worker"), self.NEW)
+
     def test_the_tail_is_read_again_after_the_transcript_grows(self):
         self.fake_claude([{"name": "worker", "status": "idle", "sessionId": self.OLD},
                           {"name": "worker", "status": "idle", "sessionId": self.NEW}])

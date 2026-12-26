@@ -301,12 +301,18 @@ def _note_continued(path: str, st: os.stat_result, cont: Optional[Tuple[str, int
     record of this path when the file was not re-read. A record counts only while it starts within the last
     ``CONTINUED_TAIL`` bytes of the transcript."""
     key = (st.st_size, st.st_mtime_ns)
-    val, start = "", -1
     with _continued_lock:
         old = _continued_cache.get(path)
+    if cont is None and not reset and old is None:
+        # the index saw only appended bytes after a restart (or forget()): it knows nothing of a record written
+        # earlier, so it must not cache "" — continued_in() reads the tail instead
+        with _continued_lock:
+            _continued_cache.pop(path, None)
+        return
+    val, start = "", -1
     if cont is not None:
         val, start = cont
-    elif not reset and old is not None:
+    elif old is not None:
         val, start = old[1], old[2]
     if not (start >= 0 and start >= st.st_size - CONTINUED_TAIL):
         val, start = "", -1
@@ -522,20 +528,17 @@ def title_since(path: str, off: int) -> Tuple[Optional[str], int, Optional[Tuple
                 break  # a line being written: read it next time
             start = off
             off += len(line)
-            if b'"custom-title"' in line:
+            if b'"custom-title"' in line or b'"continued-in"' in line:
                 try:
                     rec = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(rec, dict) and rec.get("type") == "custom-title" \
-                        and isinstance(rec.get("customTitle"), str) and rec["customTitle"]:
+                if not isinstance(rec, dict):
+                    continue
+                if rec.get("type") == "custom-title" and isinstance(rec.get("customTitle"), str) \
+                        and rec["customTitle"]:
                     title = rec["customTitle"]
-            if b'"continued-in"' in line:
-                try:
-                    rec = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(rec, dict) and rec.get("type") == "continued-in":
+                if rec.get("type") == "continued-in":
                     cont = (str(rec.get("continuedInSessionId") or ""), start)
     return title, off, cont
 
@@ -708,6 +711,28 @@ def transcript_cwd(p: Path) -> Optional[str]:
 
 
 # ── the registry of live sessions, the session list ────────────────────────────────────────────────────────────────────
+def messaging_socket(sid: str) -> Optional[str]:
+    """The peer-messaging socket of the live session ``sid`` from the harness's session registry
+    (``<config>/sessions/*.json``), or None when no record names that session or it has no socket."""
+    if not sid:
+        return None
+    for r in roots():
+        try:
+            files = sorted((r / "sessions").glob("*.json"))
+        except OSError:
+            continue
+        for f in files:
+            try:
+                s = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(s, dict) and s.get("sessionId") == sid:
+                p = s.get("messagingSocketPath")
+                if isinstance(p, str) and p:
+                    return p
+    return None
+
+
 def live_cwd(name: str) -> Optional[str]:
     """The start directory of a live session of that name, from the registries (``sessions/*.json``) of every
     configuration directory the bridge reads."""

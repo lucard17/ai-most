@@ -22,3 +22,17 @@
 
 - [x] Run the whole offline suite and the OpenSpec shape and prose gates after the documents.
 - Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests` — green; `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests -p "test_openspec_shape.py"` — green.
+
+## 5. Review follow-up on the draft pull request
+
+- [x] `claude_store._note_continued`: an index that read only appended bytes after a restart or `forget()` caches nothing when it knows no earlier record; `continued_in()` reads the tail instead.
+  Regression test `ContinuedIn.test_the_tail_survives_forget_and_an_append`.
+- [x] Nudge target: `claude` addresses the one current live session by its peer socket (`uds:<socket>` from `messagingSocketPath` in the session registry) and falls back to the role's name; `wakecourier._valid` accepts a `uds:` target.
+  Tests `ContinuedIn.test_the_nudge_targets_the_current_sessions_socket`, `test_the_courier_addresses_the_current_sessions_socket`, `test_without_a_registry_socket_the_role_name_is_the_target`.
+- [x] `_mark_superseded`: only a live target of the same name whose chain ends at a live session of the role is marked; a cycle marks nothing and stays ambiguous.
+  Tests `ContinuedIn.test_a_target_of_another_name_is_not_marked`, `test_a_cycle_marks_nothing`, dispatch `test_a_cycle_of_continuations_marks_nothing_and_stays_ambiguous`.
+- [x] `find`: stops when the target's latest title is not the role's name; `title_since` parses a line for both markers in one pass.
+  Tests `ContinuedIn.test_find_stops_at_a_session_of_another_name`, `test_find_stops_when_a_later_link_has_another_name`, `test_a_continued_in_record_that_mentions_a_custom_title_is_still_read`.
+- [x] The marked snapshot is cached with the `agents()` snapshot instead of recomputed on every call.
+- [x] Documents, design and delta updated for the target address, same-name and cycle rules, the title check and the restart cache.
+- Verify: `AIMOST_IT=0 python3 -m unittest discover -s tests -t tests` — green; `test_openspec_shape.py`, `test_glossary.py`, `test_prose_lines.py` — green.
