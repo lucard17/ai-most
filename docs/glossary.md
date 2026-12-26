@@ -52,6 +52,10 @@ Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.
 The bridge's own structured record of what it decided about each chat post — routed or not and why, the inbox event written, the wake sent or skipped and why, the read — one JSON line per decision, bounded in size, redacted, and read by `aimost trace` and `aimost web`.
 Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.md).
 
+### dialog database
+The bridge's SQLite record of a role's chat threads: why the role opened each one, who took part, the messages in and out, open or closed, the last activity; `aimost dialog` reads it, and a role's post that starts a channel thread or is its first in one needs a reason.
+Defined in: [`openspec/changes/dialog-db/specs/dialogs/spec.md`](../openspec/changes/dialog-db/specs/dialogs/spec.md).
+
 ### dispatcher pass
 One round of the dispatcher over the roles that have unread events: it asks each role's adapter for the session's liveness once, then nudges, resumes or leaves the role alone; a failure of one role or one harness in a pass does not abort the rest.
 Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.md).
