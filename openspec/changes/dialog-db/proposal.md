@@ -29,7 +29,8 @@ Memory layers built on top (for example a memory loader) need one place to read 
 - Affected code: new `src/aimost/dialogs.py` and `src/aimost/cli_dialog.py`; `src/aimost/inbox.py` (write on append), `src/aimost/link.py`, `src/aimost/waiting.py`, `src/aimost/confirm.py` (the `src` mark); `src/aimost/post.py` and `src/aimost/cli_post.py` (`--why`, the refusal, write after a post); `src/aimost/cli.py` (the command).
 - Affected tests: new `tests/test_dialogs.py`, `tests/test_cli_dialog.py`; `tests/test_post.py` (the reason refusal).
 - Documents: new `docs/dialogs.md`, the glossary entry, a line in `README.md`, `--why` in the post help.
-- Deployment: a new *bridge* release; no server change. The database is created empty on the first write; `aimost dialog backfill` fills the past once.
+- Deployment: a new *bridge* release; no server change.
+  The database is created empty on the first write; `aimost dialog backfill` fills the past once.
 
 ## Out of scope
 

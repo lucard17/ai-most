@@ -54,8 +54,7 @@ Without a needed reason `aimost post` and `aimost post --ask` SHALL exit 2, name
 - a reply in the thread of the running turn on the same connection, whatever the database holds;
 - `--edit`, `--cancel`, `--conclude` and `--pin`.
 
-**The reason.** It SHALL be one line of at most 300 characters; a line break or a longer text SHALL be refused with exit 2.
-It SHALL be stored as the role's reason of the dialog, with `opened_by` `post`; a reason on a post that does not need one SHALL be stored only when the dialog has none yet.
+**The reason.** It SHALL be one line of at most 300 characters; a line break or a longer text SHALL be refused with exit 2. It SHALL be stored as the role's reason of the dialog, with `opened_by` `post`; a reason on a post that does not need one SHALL be stored only when the dialog has none yet.
 It SHALL NOT be added to the post's text.
 
 **Database off or unreadable.** Only the first case SHALL hold then: a new thread in an open or private channel needs the reason, a post into an existing thread passes.
@@ -111,8 +110,7 @@ A thread id SHALL be the root post's or any recorded message's post id; an id tw
 
 **State.** A new incoming message for the role SHALL open a closed dialog again; an outgoing post SHALL keep it closed.
 
-**Whose dialogs.** The own role SHALL be `AIMOST_ROLE`, else the session's name; with none and no `--role` or `--all-roles` the command SHALL exit 2.
-`--role <role>` and `--all-roles` SHALL be refused with exit 2, printing nothing of another role, whenever an own role resolves or the process runs in an agent harness session's shell.
+**Whose dialogs.** The own role SHALL be `AIMOST_ROLE`, else the session's name; with none and no `--role` or `--all-roles` the command SHALL exit 2. `--role <role>` and `--all-roles` SHALL be refused with exit 2, printing nothing of another role, whenever an own role resolves or the process runs in an agent harness session's shell.
 
 #### Scenario: open dialogs of a role
 - **WHEN** a role has an open dialog with a person and a closed one, and runs `aimost dialog ls --json`

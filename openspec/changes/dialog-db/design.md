@@ -81,8 +81,7 @@ A direct message or a group message (type `D` or `G`) never needs a reason, new 
 A relay post is decided the same way, on the target the relay resolved.
 No reason is needed for `--edit`, `--cancel`, `--conclude` and `--pin`.
 
-The reason is one line of at most 300 characters; a reason with a line break or longer is refused with exit 2.
-A reason on a post that does not need one is stored only when the dialog has no reason yet.
+The reason is one line of at most 300 characters; a reason with a line break or longer is refused with exit 2. A reason on a post that does not need one is stored only when the dialog has no reason yet.
 Without a needed reason `aimost post` and `--ask` exit 2, name the rule and post nothing.
 When the database is off or cannot be read, only the first case holds: a new thread in an open or private channel needs the reason, a post into an existing thread passes.
 
@@ -91,12 +90,10 @@ The reason is stored in `role_dialogs.why`; it is not added to the post's text, 
 ### D6. Reading
 
 The own role is `AIMOST_ROLE`, else the session's name, the same as `aimost post`.
-`aimost dialog ls|show|search|log|close|backfill` act on the own role by default; with no own role and no `--role`/`--all-roles` they exit 2.
-`--role <role>` and `--all-roles` are for the *[owner](../../../docs/glossary.md#owner)*: they are refused (exit 2) whenever an own role resolves (`AIMOST_ROLE` or a session name) or the process runs in an agent harness session's shell (`cli_ask.in_session`).
+`aimost dialog ls|show|search|log|close|backfill` act on the own role by default; with no own role and no `--role`/`--all-roles` they exit 2. `--role <role>` and `--all-roles` are for the *[owner](../../../docs/glossary.md#owner)*: they are refused (exit 2) whenever an own role resolves (`AIMOST_ROLE` or a session name) or the process runs in an agent harness session's shell (`cli_ask.in_session`).
 The *owner* runs them from a plain shell with no role.
 
-`show` and `close` take a thread id: the root post's or any message's post id the database knows; `--conn C` chooses when two connections have the same thread, and an ambiguous id without it exits 2.
-`show` reads the database only, with no Mattermost call; for the live thread there is `aimost thread`.
+`show` and `close` take a thread id: the root post's or any message's post id the database knows; `--conn C` chooses when two connections have the same thread, and an ambiguous id without it exits 2. `show` reads the database only, with no Mattermost call; for the live thread there is `aimost thread`.
 
 Every `--json` output is JSON lines, one object per dialog or message.
 `log --since-id N --json` prints the messages with `id > N` in id order, with the dialog's connection, thread and role; the reader keeps N.
