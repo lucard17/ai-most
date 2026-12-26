@@ -281,8 +281,10 @@ def agents_list(timeout: float = 20) -> Optional[list]:
 
 
 def live(agents: list, name: str) -> List[dict]:
-    """Entries of the role that are alive: a finished background session stays listed without a status."""
-    return [a for a in agents if isinstance(a, dict) and a.get("name") == name and a.get("status") is not None]
+    """Entries of the role that are alive and current: a finished background session stays listed without a status; a
+    session whose conversation was continued in another live one (``superseded_in``) is not current."""
+    return [a for a in agents if isinstance(a, dict) and a.get("name") == name and a.get("status") is not None
+            and not a.get("superseded_in")]
 
 
 def cli_refusal(role: str, rows: Optional[list] = None) -> Optional[str]:
@@ -1299,9 +1301,10 @@ def ambiguous_text(name: str, mine: List[dict], n: int) -> str:
 
 
 def _ambiguous(box: inbox.Inbox, mod, aname: str, total: int) -> bool:
-    """More than one live session of the adapter named after the role: True — nothing is nudged or resumed, the decision
-    log says ``ambiguous``, and the owner gets one message from the role's bot per batch of new events. An adapter
-    without ``sessions()`` cannot tell (False); neither can one that does not answer."""
+    """More than one current live session of the adapter named after the role (a superseded row does not count, dropped
+    by ``sessions_of``): True — nothing is nudged or resumed, the decision log says ``ambiguous``, and the owner gets one
+    message from the role's bot per batch of new events. An adapter without ``sessions()`` cannot tell (False); neither
+    can one that does not answer."""
     name = box.name
     rows = adapters.sessions_of(mod, wake_timeout())
     mine = [r for r in rows or [] if r.get("name") == name]

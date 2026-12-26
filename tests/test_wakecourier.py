@@ -176,6 +176,18 @@ class Script(Wire):
                 self.assertEqual(t.verdict, "protocol", repr(to))
                 self.assertTrue(t.text.startswith("error: "), repr(to))
 
+    def test_a_uds_address_is_a_target_and_quotes_are_refused(self):
+        prefix = f"{PREFIX} x: 1 new in inbox — /inbox"
+        for to in ("uds:/run/user/1000/cc-socks/42.sock", "uds:/tmp/cc-socks/a.sock"):
+            t = wakecourier.decide(wake_body(fixture("02-sendmessage"), to=to, text=prefix))
+            self.assertEqual((t.tool, t.input.get("to")), ("SendMessage", to), repr(to))
+        for to in ("uds:", "uds:relative.sock", "uds:/a b.sock", "uds:/a\nb.sock",
+                   "uds:/run/user/1/a'b.sock", 'uds:/run/user/1/a"b.sock', "uds:/a;b.sock"):
+            for fx in ("01-toolsearch", "02-sendmessage"):
+                t = wakecourier.decide(wake_body(fixture(fx), to=to, text=prefix))
+                self.assertIsNone(t.tool, repr(to))
+                self.assertEqual(t.verdict, "protocol", repr(to))
+
     def test_a_message_outside_the_wake_prefix_never_reaches_a_tool_call(self):
         for text in ("hello", f"x {PREFIX} peer: 1", "", f"{PREFIX} peer: 1\nsecond line", f"{PREFIX} " + "a" * 300):
             t = wakecourier.decide(wake_body(fixture("02-sendmessage"), text=text))

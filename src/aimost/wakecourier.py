@@ -41,6 +41,7 @@ MAX_CONNECTIONS = 32   # at once; a connection over it is closed unanswered (a f
 READ_TIMEOUT = 5.0     # seconds a client may take to send its header and its body — the harness is on the same machine
 STUB_MODEL = "wake-courier"
 LINE_TAG = "AIMOST_WAKE "
+UDS_ADDR = re.compile(r"^uds:/[A-Za-z0-9._/@%+~-]{1,290}$")
 
 # credentials and provider switches the courier's launch must not be offered (the courier never talks to a provider)
 _STRIP_NAMES = ("AIMOST_ROLE",)
@@ -104,8 +105,9 @@ def _flat(s: str) -> str:
 def _valid(w: dict) -> Optional[str]:
     """Why a wake line must not become a tool use — or None."""
     to, text = w["to"], w["text"]
-    if not NAME_RE.fullmatch(to) or to.startswith("."):   # fullmatch: `$` would let a final newline through
-        return "the target is not a session name"
+    address = bool(UDS_ADDR.fullmatch(to))
+    if not address and (not NAME_RE.fullmatch(to) or to.startswith(".")):   # fullmatch: `$` would let a final newline through
+        return "the target is not a session name or uds address"
     if not text.startswith(turn_origin.WAKE_PREFIX) or "\n" in text or "\r" in text or len(text) >= MAX_TEXT:
         return "the message is not one wake line"
     return None
