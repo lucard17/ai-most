@@ -13,7 +13,9 @@
 
     // ── state: the list from /api/waiting, shared by the counter and the panel ──────────────────────────────────────
     let store = null;
-    const state = {list: [], error: "", loaded: false, pressed: {}};
+    // sent: post id → {name, open}; open — the card was still listed after the reload that followed the press, so the
+    // edge may have refused it: its answer is an ephemeral line in the card's channel, which the panel cannot see
+    const state = {list: [], error: "", loaded: false, sent: {}};
     const subs = new Set();
     const emit = () => subs.forEach((f) => f());
     function useWaiting() {
@@ -37,7 +39,11 @@
                 if (!r.ok) throw new Error((body && body.error) || `HTTP ${r.status}`);
                 state.list = Array.isArray(body) ? body : [];
                 state.error = "";
-                state.pressed = {};
+                const listed = new Set(state.list.map((e) => e.post_id));
+                for (const id of Object.keys(state.sent)) {
+                    if (!listed.has(id)) delete state.sent[id];
+                    else if (state.sent[id].answered) state.sent[id].open = true;
+                }
             })
             .catch((e) => { state.error = String(e && e.message || e); })
             .then(() => {
@@ -56,20 +62,22 @@
 
     // press: the same call Mattermost's own button makes in the thread — the edge receives it with the person's id
     function press(entry, button) {
-        state.pressed[entry.post_id] = button.name;
+        state.sent[entry.post_id] = {name: button.name, open: false, answered: false};
         emit();
         return fetch(`${root()}/api/v4/posts/${encodeURIComponent(entry.post_id)}/actions/${encodeURIComponent(button.id)}`, {
             method: "POST", credentials: "same-origin", body: "{}",
             headers: {"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": csrf(), "Content-Type": "application/json"},
         }).then((r) => {
             if (!r.ok) {
-                delete state.pressed[entry.post_id];
+                delete state.sent[entry.post_id];
                 state.error = `the press was not sent: HTTP ${r.status}`;
                 emit();
+            } else if (state.sent[entry.post_id]) {
+                state.sent[entry.post_id].answered = true; // the server took it; the next reload tells if the card closed
             }
             setTimeout(load, 1500); // the websocket event normally comes first; this is the fallback
         }, (e) => {
-            delete state.pressed[entry.post_id];
+            delete state.sent[entry.post_id];
             state.error = `the press was not sent: ${e}`;
             emit();
         });
@@ -111,7 +119,7 @@
         danger: {background: "var(--error-text)", color: "#fff", border: "1px solid var(--error-text)"},
     };
 
-    function Entry({entry, pressed}) {
+    function Entry({entry, sent}) {
         const where = entry.channel_type === "D" ? entry.channel : (entry.channel ? `~${entry.channel}` : "");
         return h("div", {"data-testid": "aimost-entry", style: {padding: "12px 16px", borderBottom: "1px solid rgba(var(--center-channel-color-rgb), 0.12)"}},
             h("div", {style: {display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", marginBottom: 6}},
@@ -126,9 +134,14 @@
                 h(Md, {text: att.text}),
                 (att.buttons || []).length > 0 && h("div", {style: {display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6}},
                     att.buttons.map((b) => h("button", {
-                        key: b.id, className: "btn btn-sm btn-tertiary", disabled: !!pressed,
+                        key: b.id, className: "btn btn-sm btn-tertiary", disabled: !!(sent && !sent.open),
                         style: BUTTON_STYLE[b.style] || {}, onClick: () => press(entry, b)}, b.name))))),
-            pressed && h("div", {style: {fontSize: 12, opacity: 0.72, marginTop: 4}}, `pressed: ${pressed}`));
+            sent && !sent.open && h("div", {style: {fontSize: 12, opacity: 0.72, marginTop: 4}}, `sent: ${sent.name}`),
+            sent && sent.open && h("div", {style: {marginTop: 6, padding: "6px 8px", borderRadius: 4,
+                background: "rgba(var(--center-channel-color-rgb), 0.08)"}},
+                `sent: ${sent.name} — the card is still open; the edge's answer is in the card's channel `,
+                h("a", {href: root() + linkOf(entry), style: {fontWeight: 600},
+                    onClick: (ev) => { ev.preventDefault(); push(linkOf(entry)); }}, "→ to the card")));
     }
 
     function Panel() {
@@ -143,7 +156,7 @@
             s.error && h("div", {style: {padding: "8px 16px", color: "var(--error-text)"}}, s.error),
             !s.loaded ? h("div", {style: {padding: 16, opacity: 0.64}}, "Loading…")
                 : s.list.length === 0 ? h("div", {style: {padding: 16, opacity: 0.64}}, "Nothing waits for you")
-                    : s.list.map((e) => h(Entry, {key: e.post_id, entry: e, pressed: s.pressed[e.post_id]})));
+                    : s.list.map((e) => h(Entry, {key: e.post_id, entry: e, sent: s.sent[e.post_id]})));
     }
 
     // the counter: in the channel header, or in the App Bar where Mattermost 10+ puts header buttons (a small white
