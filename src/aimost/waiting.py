@@ -382,9 +382,11 @@ def on_answers(ctx: Ctx, p: dict, who: Optional[str], recs: Optional[List[dict]]
             n = int(part) if part.isdigit() else 0
             given.setdefault(part, _shown(parts, n, a))
         first = min((a for _, a, _ in items), key=lambda a: a.get("at") or 0, default={})
-        askstore.ask_record(asker, {"q": q, "state": "answered", "where": "chat", "answer": given,
-                                    "by": ctx.user(first["user_id"])["username"] if first.get("user_id") else "",
-                                    "answered_at": _now_ms()})
+        who = ctx.user(first["user_id"])["username"] if first.get("user_id") else ""
+        with askstore.locked(asker):          # the one-answer rule: an answer recorded meanwhile elsewhere stays
+            if not (askstore.asks(asker).get(q) or {}).get("where"):
+                askstore.ask_record(asker, {"q": q, "state": "answered", "where": "chat", "answer": given, "by": who,
+                                            "answered_at": _now_ms()})
 
 
 def complete(recs: List[dict]) -> List[dict]:

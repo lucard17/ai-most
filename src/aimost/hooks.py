@@ -553,7 +553,8 @@ def _mirror(inp: dict, name: str) -> None:
             return       # a harness whose adapter names no question dialog has nothing to mirror
         spec = mirror.dialog_spec(inp.get("tool_input") or {})
         if spec["parts"]:
-            mirror.new(name, spec, session=str(inp.get("session_id") or ""), tool=str(inp.get("tool_use_id") or ""))
+            mirror.new(name, spec, session=str(inp.get("session_id") or ""), tool=str(inp.get("tool_use_id") or ""),
+                       transcript=str(inp.get("transcript_path") or ""))
     except Exception:
         pass
 
@@ -581,11 +582,14 @@ def ask_mirror(inp: dict) -> Result:
     if not rec:
         return PASS
     ti = inp.get("tool_input") or {}
-    got = mirror.answers_of(rec.get("spec") or {}, ti, inp.get("tool_response"))
-    if not got:
-        return PASS
+    resp = inp.get("tool_response")
+    got = mirror.answers_of(rec.get("spec") or {}, ti, resp)
+    told = None
+    if not got:       # answered, but not in a shape the bridge reads: the raw result closes the card, no part is told
+        raw = resp if isinstance(resp, str) else json.dumps(resp, ensure_ascii=False) if resp is not None else ""
+        got, told = {"result": " ".join(raw.split())[:300] or "(the dialog's answer was not readable)"}, []
     try:
-        res = mirror.answer(name, rec["q"], got, "terminal", tool=tool)
+        res = mirror.answer(name, rec["q"], got, "terminal", tool=tool, told=told)
     except Exception:
         return PASS
     if res.get("result") != "already":

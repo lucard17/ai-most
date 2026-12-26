@@ -39,6 +39,7 @@ import sys
 import time
 import urllib.error
 from datetime import datetime
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import askstore, attest, cardreq, connections, inbox, paths, questions
@@ -297,9 +298,9 @@ def _marker(role: str):
 
 
 def _mark_open(role: str) -> None:
-    """``<asks>/<role>.terminal`` exists while the role has an open terminal question: the hooks of every tool call look
-    for it before they read the registry."""
-    open_ = open_terminal(role)
+    """``<asks>/<role>.terminal`` exists while the role has an open terminal dialog (``open_dialogs``): the hooks of every
+    tool call look for it before they read the registry."""
+    open_ = open_dialogs(role)
     try:
         if open_:
             paths.private_dir(askstore.asks_dir())
@@ -318,12 +319,73 @@ def any_open() -> bool:
 
 
 def open_terminal(role: str) -> List[dict]:
+    """The role's terminal questions not answered or closed yet."""
     return [r for r in askstore.asks(role).values()
             if r.get("asked") == "terminal" and r.get("state", "open") == "open"]
 
 
+def _returned(role: str) -> set:
+    try:
+        return set(_returned_file(role).read_text().split())
+    except OSError:
+        return set()
+
+
+def open_dialogs(role: str) -> List[dict]:
+    """The role's terminal dialogs still open: a record ``asked: terminal`` with a ``tool`` is open until that tool's
+    PostToolUse (or its failure) was seen, the dialog was found ended, or the question was cancelled — whether or not chat
+    or a panel answered it meanwhile: the session still sits in the dialog."""
+    back = _returned(role)
+    return [r for r in askstore.asks(role).values()
+            if r.get("asked") == "terminal" and r.get("tool") and r.get("tool") not in back
+            and r.get("dialog") != "closed" and r.get("state") != "cancelled"]
+
+
+def close_dialog(role: str, r: dict) -> bool:
+    """A dialog that ended without its answer hook (interrupted, denied, its session gone): an unanswered question is
+    cancelled as an orphan; the dialog is closed either way. → whether the question was cancelled."""
+    cancelled = False
+    if r.get("state", "open") == "open":
+        try:
+            cancel(role, r["q"], ORPHAN)
+            cancelled = True
+        except Exception as e:
+            log(f"{r['q']}: orphan not cancelled ({e})")
+    askstore.ask_record(role, {"q": r["q"], "dialog": "closed"})
+    _mark_open(role)
+    return cancelled
+
+
+def dialog_max_s() -> float:
+    return _env_f("AIMOST_MIRROR_DIALOG_MAX_H", 12) * 3600
+
+
+def _ended_in_transcript(r: dict) -> bool:
+    """The session's transcript holds a result for the dialog's tool use — an answer or the trace of an interrupt."""
+    tp = r.get("transcript")
+    if not tp or not r.get("tool"):
+        return False
+    try:
+        from . import claude_store
+        lines = claude_store.tail_lines(Path(tp), 4_000_000)
+    except Exception:
+        return False
+    for ln in lines:
+        if r["tool"] not in ln:
+            continue
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        content = ((d.get("message") or {}).get("content")) if isinstance(d, dict) else None
+        for c in content if isinstance(content, list) else []:
+            if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("tool_use_id") == r["tool"]:
+                return True
+    return False
+
+
 def new(role: str, spec: dict, *, asked: str = "terminal", session: str = "", tool: str = "", local: bool = False,
-        warn: Callable[[str], None] = None) -> dict:
+        transcript: str = "", warn: Callable[[str], None] = None) -> dict:
     """Write a question into the registry and, unless ``local``, post its card as the mirror rules decide. Never raises
     for the card: the record keeps why there is none. → the record as written."""
     spec = questions.check(questions.norm_rec(json.loads(json.dumps(spec))), strict=False)
@@ -331,7 +393,8 @@ def new(role: str, spec: dict, *, asked: str = "terminal", session: str = "", to
     from .post import asked_spec
     rec = {"q": q, "post": None, "asked": "local" if local else asked, "spec": asked_spec(spec), "state": "open",
            "at": int(time.time() * 1000), "title": questions.title(spec), "to": [], "blocking": True,
-           **({"session": session} if session else {}), **({"tool": tool} if tool else {})}
+           **({"session": session} if session else {}), **({"tool": tool} if tool else {}),
+           **({"transcript": transcript} if transcript else {})}
     if local:
         rec["mirror"] = "off"
         askstore.ask_record(role, rec)
@@ -447,7 +510,8 @@ def _already(rec: dict) -> dict:
     return out
 
 
-def answer(role: str, q: str, parts: Dict[str, str], where: str, tool: str = "") -> dict:
+def answer(role: str, q: str, parts: Dict[str, str], where: str, tool: str = "",
+           told: Optional[List[str]] = None) -> dict:
     """D4: ``{result: accepted|already|refused, where, by, answer, link?, why?, pending?}``. ``where`` is ``terminal``
     (the dialog's hook) or ``panel`` (the command); ``by`` is the owner of the role's connection, or the user of the
     operating system without one."""
@@ -493,7 +557,8 @@ def answer(role: str, q: str, parts: Dict[str, str], where: str, tool: str = "")
             if got or declined:
                 return _chat_first(role, q, rec, got, who, declined)
         done = {"q": q, "state": "answered", "where": where, "answer": dict(parts), "by": by,
-                "answered_at": int(time.time() * 1000), "told": sorted(parts)}
+                "answered_at": int(time.time() * 1000),
+                "told": sorted(parts) if told is None else list(told)}
         if rec.get("post"):
             done["closed"] = bool(closed)
         askstore.ask_record(role, done)
@@ -562,19 +627,21 @@ def cancel(role: str, q: str, why: str) -> dict:
 
 # ── orphans and late cards ─────────────────────────────────────────────────────────────────────────────────────────────
 def sweep(role: str, running: str = "") -> List[str]:
-    """The session's own next hook: its open terminal questions whose dialog is not the one now running are orphans
-    (interrupted, denied after the mirror was posted) — cancelled. → the ask ids cancelled. Never raises."""
+    """The session's own next hook: its open dialogs other than the one now running have ended without their answer
+    hook (interrupted, denied after the mirror was posted) — closed, an unanswered question cancelled. Only records with
+    a ``tool``. → the ask ids cancelled. Never raises."""
     if not _marker(role).exists():
         return []
     out = []
-    for r in open_terminal(role):
+    for r in open_dialogs(role):
         if running and r.get("tool") == running:
             continue
         try:
-            cancel(role, r["q"], ORPHAN)
-            out.append(r["q"])
+            if close_dialog(role, r):
+                out.append(r["q"])
         except Exception as e:
-            log(f"{r['q']}: orphan not cancelled ({e})")
+            log(f"{r['q']}: dialog not closed ({e})")
+    _mark_open(role)
     return out
 
 
@@ -588,17 +655,21 @@ def pass_once(live: Callable[[str], Optional[str]]) -> None:
             recs = askstore.asks(role)
         except Exception:
             continue
-        if any(r.get("asked") == "terminal" and r.get("state", "open") == "open" for r in recs.values()):
+        dialogs = open_dialogs(role) if recs else []
+        if dialogs:
             try:
                 st = live(role)
             except Exception:
                 st = None
-            if st == "none":
-                for r in open_terminal(role):
+            for r in dialogs:
+                # an interrupted dialog leaves the session idle: its end is read from the transcript, else its age
+                if st == "none" or _ended_in_transcript(r) or now - (r.get("at") or now) > dialog_max_s() * 1000:
                     try:
-                        cancel(role, r["q"], ORPHAN)
+                        close_dialog(role, r)
                     except Exception as e:
-                        log(f"{r['q']}: orphan of a gone session not cancelled ({e})")
+                        log(f"{r['q']}: dialog not closed ({e})")
+        elif _marker(role).exists():
+            _mark_open(role)
         for q, r in askstore.asks(role).items():
             try:
                 if not r.get("post") and r.get("mirror") == "edge-down" and r.get("channel") and r.get("via") \
@@ -663,6 +734,7 @@ def dialog_returned(role: str, tool: str) -> None:
         f.write_text("\n".join((old + [tool])[-50:]) + "\n")
     except OSError:
         pass
+    _mark_open(role)
 
 
 def told_already(role: str, e: dict) -> bool:

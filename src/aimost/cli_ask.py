@@ -20,6 +20,7 @@ role session's shell ``new`` and ``answer`` are refused by the ask guard.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from typing import Dict, List, Optional
@@ -113,7 +114,9 @@ def cmd_new(argv: List[str], as_json: bool) -> int:
             if any(a.startswith("--") for a in argv):
                 return _err(f"new: unknown option {next(a for a in argv if a.startswith('--'))}")
             spec = questions.from_args(argv)
-        rec = mirror.new(role, spec, session=session, tool=tool, local=local)
+        # a question of a dialog names its tool use; without one it is a local question, whose card (if any) is
+        # never taken for an orphaned dialog
+        rec = mirror.new(role, spec, asked="terminal" if tool else "local", session=session, tool=tool, local=local)
     except (OSError, ValueError, questions.AskError) as e:
         return _err(f"new: {e}")
     d = {"q": rec["q"], "post": rec.get("post"), "link": mirror._link(rec) or None, "mirror": rec.get("mirror"),
@@ -213,6 +216,20 @@ def cmd_cancel(argv: List[str], as_json: bool) -> int:
     return 0
 
 
+# Variables an agent harness sets in the shell of its session: Claude Code's ``CLAUDECODE``, the ``mcode`` command tools'
+# ``__MAVIS_MCODE_TOOLS_*`` (as its adapter recognises them), and Codex's sandbox and thread variables.
+HARNESS_ENV = ("CLAUDECODE", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID")
+HARNESS_PREFIX = "__MAVIS_MCODE_TOOLS_"
+
+
+def in_session() -> str:
+    """The variable that shows this process runs in an agent harness session's shell, or ""."""
+    for k in HARNESS_ENV:
+        if os.environ.get(k):
+            return k
+    return next((k for k in os.environ if k.startswith(HARNESS_PREFIX)), "")
+
+
 SUBS = {"new": cmd_new, "ls": cmd_ls, "show": cmd_show, "answer": cmd_answer, "cancel": cmd_cancel}
 
 
@@ -225,6 +242,10 @@ def main(argv: List[str]) -> int:
     if sub not in SUBS:
         return _err(f"unknown subcommand {sub!r} — {'|'.join(SUBS)}")
     as_json = bool(_take(argv, "--json", False))
+    if sub in ("new", "answer") and in_session():
+        return _err(f"{sub} is refused inside an agent session ({in_session()} is set): the bridge's hooks and a local "
+                    "panel ask and answer, not the session — ask the owner with the terminal question dialog; "
+                    "`aimost ask ls`, `show` and `cancel` pass. A guard against steered text, not a boundary.")
     try:
         return SUBS[sub](argv, as_json)
     except ValueError as e:

@@ -933,7 +933,7 @@ def _in_dialog(box: inbox.Inbox) -> bool:
     dialog's "Other" — no wake and no nudge is typed into its pane (questions spec)."""
     from . import mirror
     try:
-        if mirror.open_terminal(box.name):
+        if mirror.open_dialogs(box.name):
             _skip(box, "terminal-question")
             return True
     except Exception:
