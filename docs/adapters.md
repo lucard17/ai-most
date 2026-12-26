@@ -144,6 +144,7 @@ When the dispatcher's own environment carries such a variable, it logs the names
 An *adapter* may also name variables its launches never receive (`DROP_ENV`, names or prefixes, matched in either case).
 That rule holds in both modes, beats a keep list, and applies to the roles of that *adapter* alone: the roles of other *adapters* still get those variables.
 The bundled `claude` *adapter* names the proxy variables `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, because Claude Code reaches its providers directly while the proxy in the dispatcher's unit is there for another harness; the courier and the model messenger of `claude` drop them too.
+It also names `CLAUDE_CODE_DISABLE_AGENT_VIEW`: a role's tab may run with it so that its session cannot move into the background, and a `claude` the bridge starts from that tab — a launch, the courier, the messenger, the agents list, the version query — would refuse `claude agents` and `--bg`; `clean_env` of the *adapter* drops it outside the launch rule.
 A `cmd` entry of the registry is the owner's own command and keeps the dispatcher's whole environment with the `AIMOST_WAKE_*` variables.
 
 Variables a machine may need to keep under `listed`:

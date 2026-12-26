@@ -20,7 +20,16 @@ PROVIDER_ENV = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "AWS_BEARER_", "CLAUDE_CODE_OA
 # Variables the dispatcher's environment may carry for another harness (a proxy for `codex`) that Claude Code has no
 # need of for its providers: the dispatcher never passes them to a launch of a `claude` role, and neither does the
 # courier or the model messenger.
-DROP_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+# ``CLAUDE_CODE_DISABLE_AGENT_VIEW``: a role's tab may run with it (no /background there); a claude the bridge starts from
+# that tab — the agents list, a resume, the courier — must not inherit it, or ``claude agents``/``--bg`` refuse.
+DROP_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "CLAUDE_CODE_DISABLE_AGENT_VIEW")
+
+
+def clean_env(base=None) -> dict:
+    """``base`` (default: this process's environment) without the variables in ``DROP_ENV`` — for every ``claude`` the
+    bridge runs outside the dispatcher's launch rule (the agents list, ``--version``)."""
+    base = os.environ if base is None else base
+    return {k: v for k, v in base.items() if not k.upper().startswith(DROP_ENV)}
 # ``claude --bg`` only hands the session to the harness's daemon and exits: no memory cap on its scope bounds the session.
 HANDS_OFF = True
 # The user unit that hosts that daemon under the owner's memory cap (``bgdaemon``): started before a resume.
@@ -247,7 +256,8 @@ def _claude_version() -> Optional[str]:
     """``claude --version``, bounded; None when it did not answer (never fatal)."""
     from .. import dispatch
     try:
-        r = subprocess.run([dispatch.claude_bin(), "--version"], capture_output=True, text=True, timeout=10)
+        r = subprocess.run([dispatch.claude_bin(), "--version"], capture_output=True, text=True, timeout=10,
+                           env=clean_env())
     except (OSError, subprocess.TimeoutExpired):
         return None
     out = r.stdout.strip()

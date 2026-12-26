@@ -2265,6 +2265,11 @@ class LaunchEnv(DispatchTest):
         self.assertEqual(self.n("--resume SID-1"), 1)
         return self.bg_env()
 
+    def test_a_closed_launch_drops_the_agent_view_switch(self):
+        env = self.closed_env({"CLAUDE_CODE_DISABLE_AGENT_VIEW": "1", "UNIT_ONLY_VAR": "x"})
+        self.assertNotIn("CLAUDE_CODE_DISABLE_AGENT_VIEW", env, "a tab without /background must not disable --bg")
+        self.assertEqual(env["UNIT_ONLY_VAR"], "x")
+
     def test_a_closed_launch_drops_the_provider_variables_and_keeps_the_rest(self):
         gateway = {"ANTHROPIC_BASE_URL": "http://gw.example", "ANTHROPIC_API_KEY": "sk-secret",
                    "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_OAUTH_TOKEN": "tok"}
@@ -2310,7 +2315,8 @@ class LaunchEnv(DispatchTest):
 
     def test_the_drop_is_the_adapters_own_and_holds_under_a_keep_list(self):
         from aimost.adapters import mcode as mcode_adapter3
-        self.assertEqual(claude_adapter.DROP_ENV, ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"))
+        self.assertEqual(claude_adapter.DROP_ENV, ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+                                                   "CLAUDE_CODE_DISABLE_AGENT_VIEW"))
         self.assertFalse(getattr(codex_adapter, "DROP_ENV", ()))
         self.assertFalse(getattr(mcode_adapter3, "DROP_ENV", ()))
         self.registry('name = "steward"\nrelaunch = "on"', 'name = "coder"\nadapter = "codex"\nrelaunch = "on"')
