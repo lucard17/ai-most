@@ -802,20 +802,25 @@ def confirm_guard(inp: dict) -> Result:
         return deny(inp, f"{pre}, and this command is never allowed {where} (pattern «{denied}», confirm-deny). Only by "
                          "the owner's word in the session itself — write to the owner in the thread what is needed and why."
                          + (f" Hint: {hint}" if hint else ""))
+    nogrant: List[confirm.NoGrant] = []
     for fn in confirm.GRANTS:
         try:
-            if fn(name, cmd, inp):
-                return PASS
+            r = fn(name, cmd, inp)
         except Exception:
             continue
+        if r:
+            return PASS
+        if isinstance(r, confirm.NoGrant):
+            nogrant.append(r)
     m = confirm.PREFIX_RE.search(cmd)
     if not m:
+        refusals = confirm.refusal_lines(name, cmd, inp, nogrant)
         if inbox.mode_of(name, background=background_of(inp))[0] == "cli":
             return deny(inp, f"{pre}{'' if scheduled else ' (handed out by /inbox)'}, the command is a dangerous action "
                              f"(pattern «{hit}»). The session is in CLI mode: ask the owner in the terminal and end the "
-                             "turn — their answer is a new turn without the mark.")
+                             "turn — their answer is a new turn without the mark." + refusals)
         return deny(inp, f"{pre}, the command is a dangerous action (pattern «{hit}»). It needs a confirmation by "
-                         f"button: {how}.{merge_how(cmd, inp)}")
+                         f"button: {how}.{merge_how(cmd, inp)}" + refusals)
     refused = merge_refused(name, m.group(1), cmd, inp)
     if refused:
         return deny(inp, f"🛡 aimost confirm-guard: {refused}: {how}.{merge_how(cmd, inp)}")

@@ -69,6 +69,8 @@ While the mark exists, the peer guard sees every tool call, and a tool nobody li
 - A command matching `confirm-deny` is refused in a peer turn too: no confirmation and no grant lifts it.
 - A refused shell command passes when a plugin's grant (`confirm.GRANTS`, for example a step of an agreed run) answers a reason for the role, the command and the hook input.
   The grants are asked only for a command the read-only list refuses, and a grant opens no other command and no file write.
+- A plugin that does not grant may say why: a grant answers `confirm.NoGrant(<why>)` (false, it lets nothing through), or a refusal registered with `reg.grant_refusal` answers a reason; the confirmation guard's refusal then ends with one line `plugin <name>: <why>` per reason (at most 300 characters).
+  Without a reason the refusal reads as before.
 - **Tools that only read** (for Claude Code `Read`, `Grep`, `Glob`, `WebFetch` and the like) pass.
   Any other tool is refused with a reason that names it: an MCP tool, a subagent tool (`Task`, `Agent`), a tool the harness's adapter does not list.
   The owner adds the tools they know never to write in `<config>/peer-tools`, one name per line, blank lines and `#` comments ignored.

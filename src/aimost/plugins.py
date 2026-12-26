@@ -165,7 +165,24 @@ class Registrar:
         """fn(role, command, hook input) -> reason to count the action as confirmed, or None (``confirm.GRANTS``)."""
         from . import confirm, connections
         g = self._gate(fn, lambda role, cmd, inp: connections.own_connection(role))
-        self._pending.append(lambda: confirm.GRANTS.append(g))
+        name = self.plugin.name
+
+        def named(*args):
+            r = g(*args)
+            if isinstance(r, confirm.NoGrant) and not r.source:
+                r.source = name
+            return r
+        named.__name__ = g.__name__
+        self._pending.append(lambda: confirm.GRANTS.append(named))
+        return fn
+
+    def grant_refusal(self, fn: Callable) -> Callable:
+        """fn(role, command, hook input) -> why the plugin does not grant this command (one line), or None
+        (``confirm.GRANT_REFUSALS``): asked only when no grant let the command through; shown in the guard's refusal."""
+        from . import confirm, connections
+        g = self._gate(fn, lambda role, cmd, inp: connections.own_connection(role))
+        g.aimost_source = self.plugin.name
+        self._pending.append(lambda: confirm.GRANT_REFUSALS.append(g))
         return fn
 
     def read_rule(self, head: str, fn: Callable) -> Callable:
