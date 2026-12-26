@@ -1,8 +1,8 @@
 # Tasks — the "Waiting for you" panel
 
 ## 1. Red tests first
-- [ ] `mattermost-plugin/server`: Go tests over fixtures of *card* posts — `TestWaitingForAddressee`, `TestOtherAddresseeHidden`, `TestNonMemberHidden`, `TestForeignAuthorIgnored`, `TestClosedStates` (question: cancelled, declined, all items answered, one of two answered stays open; confirmation: done, no buttons; deleted).
-- [ ] `tests/test_panel_it.py` on the disposable server: upload the bundle, a question through the edge, the route for `owner` and for `colleague`, a press through `POST /posts/{id}/actions/{action}`, the list after it; a *bot*'s imitation; a card from before the activation.
+- [ ] `mattermost-plugin/server`: Go tests over fixtures of *card* posts — `TestWaitingForAddressee`, `TestMirrorCardListed`, `TestOtherAddresseeHidden`, `TestNonMemberHidden`, `TestForeignAuthorIgnored`, `TestClosedStates` (question: cancelled, declined, all items answered, one of two answered stays open, choices not sent stay open; confirmation: done, closed, no buttons; deleted).
+- [ ] `tests/test_panel_it.py` on the disposable server: upload the bundle, a question through the edge, the route for `owner` and for `colleague`, a press through `POST /posts/{id}/actions/{action}`, the list after it; choices not sent; a *bot*'s imitation; a card from before the activation.
 - Verify: the Go tests fail to build or fail; the integration cases fail without the plugin.
 
 ## 2. The server half
@@ -13,15 +13,16 @@
 - Verify: the server tests pass: `cd mattermost-plugin/server && go test ./...`.
 
 ## 3. The web half
-- [ ] `webapp/main.js`: the channel header button with the counter, the right-hand panel, entries with text, age, channel, buttons and the link, the press through the post action, reload on `waiting_changed`.
+- [ ] `webapp/main.js`: the channel header button with the counter, the right-hand panel, entries with text, attachments, age, channel, buttons and the link, the press through the post action, reload on `waiting_changed`.
 - [ ] `build.sh` → `dist/ai-most.tar.gz`; `dist/` ignored.
 - Verify: the integration suite green; a look at the panel in a browser on the disposable server (screenshot in the PR).
 
 ## 4. CI
-- [ ] `.github/workflows/test.yml`: a Go job (`go test`, `build.sh`) when `mattermost-plugin/` moves; the integration job builds and uploads the bundle; the classifier counts `mattermost-plugin/` as code.
+- [ ] `tests/integration/compose.yaml`: plugins and plugin uploads on in the disposable server, no prepackaged plugins.
+- [ ] `.github/workflows/test.yml`: a Go job (`go test`, `build.sh`) when `mattermost-plugin/` moves; the integration job builds and uploads the bundle and requires the panel test to run; the classifier counts `mattermost-plugin/` as code.
 - Verify: the PR's checks are green.
 
 ## 5. Documents
-- [ ] `docs/panel.md`: what the panel does, how to build, upload and set it up (`EdgeAccount`, `PropsPrefix` = the edge's `props_prefix`), that it is optional.
+- [ ] `docs/panel.md`: what the panel does, how to build, upload and set it up (`EdgeAccount`, `PropsPrefix` = the edge's `AIMOST_PROPS_PREFIX`), that it is optional.
 - [ ] `README.md`: one line about the optional panel with the link.
 - Verify: `AIMOST_IT=0 python3 -m unittest tests.test_openspec_shape tests.test_glossary` — green.
