@@ -103,6 +103,7 @@ In a role session's shell, `aimost ask new` and `aimost ask answer` are refused,
 The ask guard refuses them by the command's text on Claude Code, and the command itself refuses them wherever an agent harness marks its shell (`CLAUDECODE`, the `mcode` tools' variables, Codex's `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` or `CODEX_THREAD_ID`).
 Both guard against steered text, not against a process of the same operating-system user.
 `aimost ask new` without `--tool` writes a local question (`asked: local`), even when it posts a *card*: only a dialog's question is ever closed as an orphan.
+For a role that no connection admits and that has no *bot* of its own, `aimost ask new` without `--local` is refused: a press on its card could not reach it.
 `aimost ask ls`, `aimost ask show` and `aimost ask cancel` pass.
 A confirmation (`aimost confirm`) has no mirror and no answer outside its *card*.
 

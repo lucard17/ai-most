@@ -356,6 +356,9 @@ def close_dialog(role: str, r: dict) -> bool:
     return cancelled
 
 
+_TRANSCRIPT_SEEN: Dict[tuple, tuple] = {}   # (transcript, tool) → (size, mtime) read last; this process only
+
+
 def dialog_max_s() -> float:
     return _env_f("AIMOST_MIRROR_DIALOG_MAX_H", 12) * 3600
 
@@ -366,10 +369,18 @@ def _ended_in_transcript(r: dict) -> bool:
     if not tp or not r.get("tool"):
         return False
     try:
+        st = os.stat(tp)
+    except OSError:
+        return False
+    key, seen = (tp, r["tool"]), (st.st_size, st.st_mtime_ns)
+    if _TRANSCRIPT_SEEN.get(key) == seen:      # unchanged since the last pass found no end: not read again
+        return False
+    try:
         from . import claude_store
         lines = claude_store.tail_lines(Path(tp), 4_000_000)
     except Exception:
         return False
+    _TRANSCRIPT_SEEN[key] = seen
     for ln in lines:
         if r["tool"] not in ln:
             continue
@@ -734,6 +745,9 @@ def dialog_returned(role: str, tool: str) -> None:
         f.write_text("\n".join((old + [tool])[-50:]) + "\n")
     except OSError:
         pass
+    for r in askstore.asks(role).values():     # on the record itself: the list above is only a fast path, and keeps 50
+        if r.get("tool") == tool and r.get("dialog") != "closed":
+            askstore.ask_record(role, {"q": r["q"], "dialog": "closed"})
     _mark_open(role)
 
 

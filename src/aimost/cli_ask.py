@@ -96,6 +96,14 @@ def _out(obj: dict, as_json: bool, text: str) -> None:
     print(json.dumps(obj, ensure_ascii=False) if as_json else text)
 
 
+def _reachable(role: str) -> bool:
+    """A press on a card of this role reaches it: a connection admits it, or one gives it a bot of its own. A relay posts
+    for an unadmitted role only a dialog's mirror, whose press reaches it on the registry's proof."""
+    if connections.own_connection(role):
+        return True
+    return any(connections.bot(c, role) for c in connections.connections().values())
+
+
 def cmd_new(argv: List[str], as_json: bool) -> int:
     role = _take(argv, "--role")
     spec_f, dialog_f = _take(argv, "--spec"), _take(argv, "--dialog")
@@ -114,6 +122,9 @@ def cmd_new(argv: List[str], as_json: bool) -> int:
             if any(a.startswith("--") for a in argv):
                 return _err(f"new: unknown option {next(a for a in argv if a.startswith('--'))}")
             spec = questions.from_args(argv)
+        if not local and not tool and not _reachable(role):
+            return _err(f"new: role {role} is admitted by no connection and has no bot of its own — a card's press "
+                        "could not reach it; ask with --local (a panel answers it)")
         # a question of a dialog names its tool use; without one it is a local question, whose card (if any) is
         # never taken for an orphaned dialog
         rec = mirror.new(role, spec, asked="terminal" if tool else "local", session=session, tool=tool, local=local)
