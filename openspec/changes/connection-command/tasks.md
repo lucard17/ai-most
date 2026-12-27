@@ -3,6 +3,7 @@
 ## 1. Red tests first
 
 - [x] `tests/test_connection_command.py`: show, set, unset, the refusals, two writers.
+- [ ] `tests/test_connection_command.py`: `ASK_RELAY_ROLE_<role>` is set and shown.
 - [x] `tests/test_hooks.py`: the button from chat, the typed turn, the peer's turn.
 - Verify: `AIMOST_IT=0 PYTHONPATH=src python3 -m unittest discover -s tests -t tests -p "test_connection_command.py"` — red on the old code.
 

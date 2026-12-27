@@ -133,6 +133,16 @@ Test: NEW `tests/test_hooks.py` (AskGuard.test_a_card_passes_in_cli_where_nobody
 
 ## ADDED Requirements
 
+### Requirement: Text a tool typed does not clear the peer mark
+Text listed in `<state>/marks/typed-auto.jsonl` MUST NOT count as the *owner*'s words when a guard asks who started the turn or who typed into it: a *[peer mark](../../../../../docs/glossary.md#peer-mark)* that is set stays set.
+The match is the one the question rule uses: the same session, the same hash, at most 30 s apart.
+A session-lifecycle command a tool printed keeps its present effect on the mark.
+
+#### Scenario: a tool types into a peer's turn
+- **WHEN** the *peer mark* is set, a tool types "go on" into the pane and lists it, and the session calls `git commit`
+- **THEN** refused as in a peer's turn; the same text typed by the *owner* and not listed clears the mark
+Test: NEW `tests/test_hooks.py` (PeerGuard.test_text_a_tool_typed_does_not_clear_the_mark)
+
 ### Requirement: A role without a bot asks in chat where the owner does not sit
 A role has a *[bot](../../../../../docs/glossary.md#bot)* when a connection that admits it gives it one; a role with none SHALL have its terminal question dialog decided by whether the *[owner](../../../../../docs/glossary.md#owner)* sits in the session, whatever its mode label.
 Where the *owner* sits, the dialog SHALL be allowed with its *[mirror card](../../../../../docs/glossary.md#mirror-card)* as before; where the *owner* does not sit, it SHALL be refused.

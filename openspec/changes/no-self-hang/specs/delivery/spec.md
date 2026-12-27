@@ -4,7 +4,7 @@
 A session's mode SHALL be one of three values, written in the role's mode file:
 - `auto`, the default; a missing file reads as `auto`;
 - `chat`: the inbox wakes the session and delivers mid-turn, questions go to chat (a role without a *bot* asks in the terminal while the *owner* sits, authority spec);
-- `cli`: cut off from the inbox, woken only by a local peer's message, a *[reminder](../../../../../docs/glossary.md#reminder)* or an `answer`; other events wait for `/inbox` typed by the *[owner](../../../../../docs/glossary.md#owner)*; questions in the terminal where the *owner* sits, else in chat (authority spec).
+- `cli`: cut off from the inbox, woken only by a local peer's message, a *[reminder](../../../../../docs/glossary.md#reminder)*, an `answer` or the *owner*'s words beside an open question; other events wait for `/inbox` typed by the *[owner](../../../../../docs/glossary.md#owner)*; questions in the terminal where the *owner* sits, else in chat (authority spec).
 
 **The effective mode.** For `chat` and `cli` it is the value itself.
 In `auto` the session SHALL be woken and delivered to as the mode derived for it: `chat` if the role is named in the *[wake registry](../../../../../docs/glossary.md#wake-registry)*, has its own *[bot](../../../../../docs/glossary.md#bot)* or is live in the background, otherwise `cli`.
@@ -28,7 +28,9 @@ Callers that need the effective mode read it from `inbox.mode_of`, not from the 
 **Waking in `cli`.** The dispatcher MUST NOT wake the session except for these unread events, not held:
 - a local peer event: kind `message` or none, no `via`;
 - a *reminder*;
-- an `answer`, with or without `via`, that the dialog has not already told the session: a question sent to chat because nobody sat at the terminal would otherwise get an answer nobody reads.
+- an `answer`, with or without `via`, that the dialog has not already told the session: a question sent to chat because nobody sat at the terminal would otherwise get an answer nobody reads;
+- a `message` or a `question` of the *owner* in the thread of a question the role has open: a person often answers with words instead of a button.
+  The *bridge* looks this up in its own question registry, without the network.
 
 It then wakes only a live idle session, and MUST NOT launch, resume or report as an orphan a closed one.
 
@@ -62,14 +64,19 @@ Test: `tests/test_wake_readers.py` (ModeOf)
 Test: `tests/test_dispatch.py` (CliPeerWake)
 
 #### Scenario: a chat event does not
-- **WHEN** only chat events (with `via`) or other kinds, except an `answer` and a *reminder*, are unread in a `cli` inbox
+- **WHEN** only chat events (with `via`) or other kinds, except an `answer`, a *reminder* and the *owner*'s words beside an open question, are unread in a `cli` inbox
 - **THEN** nobody is woken and the *[decision log](../../../../../docs/glossary.md#decision-log)* says `mode-cli`
 Test: `tests/test_dispatch.py` (CliPeerWake, Trace)
 
 #### Scenario: an answer wakes an idle cli session
 - **WHEN** an idle live `cli` session asked by a *[card](../../../../../docs/glossary.md#card)* because the *owner* did not sit in it, and the *owner* presses an option
-- **THEN** the dispatcher wakes the session once and it reads the answer from its inbox; another chat message beside it wakes nobody
+- **THEN** the dispatcher wakes the session once and it reads the answer from its inbox; a chat message in another thread wakes nobody
 Test: NEW `tests/test_dispatch.py` (CliPeerWake.test_an_answer_wakes_an_idle_cli_session)
+
+#### Scenario: the owner answers with words
+- **WHEN** an idle live `cli` session has an open question, and the *owner* writes in its thread instead of pressing a button; then a colleague writes there, and the *owner* writes in another thread
+- **THEN** the *owner*'s words in the thread of the question wake the session once; the other two wake nobody
+Test: NEW `tests/test_dispatch.py` (CliPeerWake.test_the_owners_words_beside_an_open_question_wake)
 
 #### Scenario: a closed cli session is left alone
 - **WHEN** a peer's message waits for a `cli` session that is not live
