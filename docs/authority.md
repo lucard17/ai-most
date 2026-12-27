@@ -93,7 +93,9 @@ A scheduled turn is not read-only: only a peer's post handed into it makes the r
 - A command that matches `confirm-deny` never runs from chat; the built-in pattern is writing SQL through a database client.
   A line `# hint: <text>` right above a pattern, with no blank line between them, tells the session what to do instead, and the guard's refusal shows it; any other comment is free text, and `confirm-patterns` takes no hints.
 - A command that matches `confirm-patterns` runs only with a confirmation.
-  The built-ins are `terraform apply`, `ansible-playbook`, `kubectl` and `helm` changes, `glab mr merge`, `gh pr merge`, restarts over `ssh` and silences in Alertmanager.
+  The built-ins are `terraform apply`, `ansible-playbook`, `kubectl` and `helm` changes, `glab mr merge`, `gh pr merge`, restarts over `ssh`, silences in Alertmanager, and `aimost connection set` and `unset`.
+  A change of a connection needs the button whatever the key: `CONFIRMERS` or `EDGE_ACCOUNT` is no secret, but it says whose word counts, and `URL` says where the bot tokens go.
+  In a peer's turn `aimost connection ls` and `show` pass and nothing else of that command does; see [connections.md](connections.md).
   The owner's files add patterns and never remove a built-in.
 
 The session asks with `aimost confirm --spec <action.json>`.

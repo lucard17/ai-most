@@ -341,6 +341,15 @@ class PeerGuard(ChatWorld, HookTest):
                   "awk 'BEGIN{system(\"rm x\")}'", "git config user.name x", "git branch -D main"]:
             self.assertDenied(c)
 
+    def test_a_connection_is_read_not_changed(self):
+        """(authority, "A change of a connection from chat needs the owner's button") a peer's turn reads only."""
+        self.peer_post()
+        for c in ("aimost connection show work", "aimost connection ls", "aimost connection ls --json"):
+            self.assertPasses(c)
+        for c in ("aimost connection unset work HOURS", "aimost connection set work OWNER eve", "aimost connection",
+                  "aimost connection --json set work OWNER eve", "aimost connection $X work", "aimost connection -h"):
+            self.assertDenied(c)
+
     def test_a_reminder_for_its_own_role_passes(self):
         """authority spec: a peer turn may list reminders and set one for its own role, nothing more."""
         self.peer_post()
@@ -929,6 +938,92 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertTrue(self.denied(r))
         self.assertIn("never allowed from chat", r.stdout)
         self.assertNotIn("Hint:", r.stdout, "a free comment is no hint: the refusal is the one it was")
+
+    CONNECTION = 'aimost connection set work CONFIRMERS "ops:bob"'
+
+    def test_a_connection_change_needs_the_button(self):
+        """(authority, "A change of a connection from chat needs the owner's button")"""
+        self.owner_message()
+        (paths.config_dir() / "confirm-patterns").write_text("\\bmake\\s+release\\b\n")   # the owner's file does not name it
+        r = self.guard(self.CONNECTION)
+        self.assertTrue(self.denied(r))
+        self.assertIn("aimost confirm", r.stdout, "the way to ask for the button")
+        self.assertTrue(self.denied(self.guard("aimost connection unset work HOURS")))
+        for c in ("aimost connection show work", "aimost connection ls", "aimost connection show work --json"):
+            self.assertFalse(self.denied(self.guard(c)), c)
+        self.confirmed("a1b2c3d4", commands=[self.CONNECTION])
+        self.assertFalse(self.denied(self.guard(f"AIMOST_CONFIRM=a1b2c3d4 {self.CONNECTION}")))
+        self.assertTrue(self.denied(self.guard(f"AIMOST_CONFIRM=a1b2c3d4 {self.CONNECTION}")), "once")
+        from aimost import confirm, install
+        example = confirm._file_patterns(install.DATA / "config" / "confirm-patterns.example")
+        self.assertEqual(example, confirm.DEFAULT_CONFIRM, "the example file shows the built-in patterns")
+
+    def test_a_connection_change_in_other_spellings(self):
+        self.owner_message()
+        for c in ("aimost connection 'set' work OWNER bob", 'aimost connection "unset" work HOURS',
+                  "aimost connection \\\n  set work OWNER bob", "aimost \\\n connection set work OWNER bob",
+                  "/opt/x/bin/aimost  connection\tset work OWNER bob", "python3 -m aimost connection set work OWNER bob",
+                  "'aimost' 'connection' 'set' work OWNER bob", "aimost.exe connection set work OWNER bob",
+                  "true && aimost connection set work OWNER bob"):
+            self.assertTrue(self.denied(self.guard(c)), c)
+        env = paths.config_dir() / "connections" / "t.env"
+        before = env.read_bytes()
+        r = self.aimost("connection", "--json", "set", "t", "OWNER", "bob")
+        self.assertEqual((r.returncode, env.read_bytes()), (2, before))
+        self.assertIn("usage: aimost connection", r.stderr, "the command itself refuses it")
+
+    def test_a_connection_change_by_another_name_of_the_program(self):
+        self.owner_message()
+        for c in ("A=/x/bin/aimost; $A connection set work OWNER bob", '"$AI" connection unset work HOURS',
+                  "$(which aimost) connection set work OWNER bob", "`which aimost` connection set work OWNER bob",
+                  "python3 src/aimost/__main__.py connection set work OWNER bob",
+                  "aimost connection 2>&1 set work OWNER bob", "aimost 2>/dev/null connection set work OWNER bob",
+                  "aimost connection > /tmp/x set $C $K v", "aimost connection &>/tmp/x 'unset' $C $K",
+                  '$A connection 2>"$LOG" set "$C" OWNER bob', "$A connection \\\n set \\\n work \\\n OWNER bob",
+                  "$A connection set --new work MY_KEY --from /tmp/k", "$A connection set --from /tmp/k work EDGE_SECRET",
+                  "$A connection set --from=/tmp/k -- work EDGE_SECRET", "$A connection set work --new MY_KEY",
+                  "$A connection set work ASK_RELAY_ROLE_ops-1 ops", "$A connection unset work 'ASK_RELAY_ROLE_ops-1'",
+                  "$A connection set work ASK_RELAY_ROLE_$R ops",
+                  '["$A", "connection", "set", "work", "OWNER", "bob"]'):
+            self.assertTrue(self.denied(self.guard(c)), c)
+        for c in ('echo "the connection set up"', "echo the connection set up by the owner. A new one", "git log --grep 'connection set'",
+                  "aimost connection show work", "$A connection show work OWNER", "echo connection set-up HTTP",
+                  "echo connections set up HTTP", "aimost connection ls 2>&1 | grep set"):
+            self.assertFalse(self.denied(self.guard(c)), c)
+
+    def test_a_refusal_quotes_the_start_of_a_long_pattern(self):
+        self.owner_message()
+        long = "\\bfrob\\b" + "|x" * 60
+        (paths.config_dir() / "confirm-patterns").write_text(long + "\n\\bshort\\b\n")
+        (paths.config_dir() / "confirm-deny").write_text("# hint: ask first\n" + long.replace("frob", "nope") + "\n")
+
+        def said(cmd):
+            return json.loads(self.guard(cmd).stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn(f"«{long[:80]}…»", said("frob it"))
+        self.assertIn(f"«{long.replace('frob', 'nope')[:80]}…»", said("nope it"))
+        self.assertIn("Hint: ask first", said("nope it"), "the hint is found by the whole pattern")
+        self.assertIn("«\\bshort\\b»", said("short"))
+        inbox.set_mode(self.ROLE, "cli")
+        self.assertIn(f"«{long[:80]}…»", said("frob it"))
+
+    def test_the_connection_patterns_are_linear(self):
+        from aimost import confirm
+        pats = [p for p in confirm.DEFAULT_CONFIRM if "connection" in p]
+        for unit in ("aimost ", "aimost connection ", "connection set ", "aimost >aimost ", "aimost connection >connection ",
+                     '"', " ", "1", "\\", "<", ">", "2>&1 ", ">a", "--from ", "--a ", "a", "A", "_", ".a", "ASK_RELAY_ROLE_", "connection set --from "):
+            for head in ("", "aimost ", "aimost.", "aimost connection ", "connection set ", "connection set work ", "aimost >"):
+                line = (head + unit * (100000 // len(unit) + 1))[:100000]
+                t = time.process_time()
+                confirm.match(line + "!", pats)
+                self.assertLess(time.process_time() - t, 1.0, (head, unit))
+
+    def test_a_connection_change_passes_in_a_typed_turn(self):
+        self.append(self.sid, self.user("human", "add bob"))
+        r = self.guard(self.CONNECTION, transcript_path=str(self.transcript(self.sid)))
+        self.assertFalse(self.denied(r), r)
+        self.append(self.sid, self.scheduled("add bob"))
+        r = self.guard(self.CONNECTION, transcript_path=str(self.transcript(self.sid)))
+        self.assertTrue(self.denied(r), "a scheduled turn is not the owner's")
 
     def scheduled_turn(self) -> str:
         """The owner typed a task, then a scheduled prompt (``CronCreate``, ``/loop``) started the current turn; no chat

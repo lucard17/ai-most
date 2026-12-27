@@ -1,6 +1,7 @@
 """Connections to chat servers and admission of sessions.
 
-A connection is ``<config>/connections/<name>.env`` (KEY=VALUE, mode 0600). Keys used by the core:
+A connection is ``<config>/connections/<name>.env`` (KEY=VALUE, mode 0600), read and changed with ``aimost connection``
+without showing its secrets (connections spec). Keys used by the core:
 
     URL, OWNER, TEAM                    server, the owner's login, team name
     EDGE_SECRET, EDGE_KEY_ID            the owner's button key and its id (edge spec)
@@ -38,17 +39,20 @@ and the answer goes back to the same connection.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import getpass
 import json
 import os
+import re
+import stat
 import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
-from . import claude_store, paths
+from . import claude_store, oslock, paths
 
 Connection = Dict[str, str]
 
@@ -57,19 +61,147 @@ ADMISSION: List[Callable[[Connection, str], Optional[bool]]] = []
 # Bot plugins: fn(connection, role) -> bot role whose token to use, or None.
 BOT_RESOLVERS: List[Callable[[Connection, str], Optional[str]]] = []
 
+# The keys whose values ``aimost connection`` may print (connections spec). Every other key is hidden, one nobody listed
+# included: a new secret is safe the day it appears, and a forgotten entry here costs a hidden setting, not a leak.
+# ``ASK_RELAY_ROLE_<role>`` stands for one key per role.
+SHOWN_KEYS = (
+    "URL", "TEAM", "OWNER", "CO_OWNERS", "CONFIRMERS", "CHANNEL_OWNERS", "BOT_OWNERS", "BOT_SERVICE",
+    "SESSIONS", "SESSIONS_CWD", "EXCLUDE", "BOT_SHARED", "RELAY", "SOURCES_OWNER", "LOOP_FREE_CHANNELS",
+    "EDGE_PUBLIC", "EDGE_ACCOUNT", "EDGE_KEY_ID",
+    "ASK_BUTTON", "ASK_MIRROR", "ASK_MIRROR_ROLES", "ASK_MIRROR_VIA", "ASK_RELAY_ROLE_<role>", "PRIVATE_GUARD",
+    "HOURS", "PROGRESS", "PROGRESS_STEPS", "WAIT_NOTIFY_AS", "WAITING_POST", "WAITING_REMIND_AFTER_H",
+    "WAITING_REMIND_REPEAT_H", "WAITING_DIGEST_AT", "BACKFILL_DAYS", "BACKFILL_SNOOZE_DAYS",
+    "PLUGINS", "PLUGINS_OFF", "GITLAB_GROUP", "MR_CREATE_PATTERNS", "TELEGRAM_AFTER_H", "TELEGRAM_REPEAT_H",
+    "AGENTS_CHANNEL", "ADMIN_CHANNEL", "ADMIN_BOT")
+# Hidden keys the code knows, so that they can be set for the first time. THREAD_ROUTE is a command line: it may carry a token.
+HIDDEN_KEYS = ("EDGE_SECRET", "BOT_TOKEN", "THREAD_ROUTE", "TELEGRAM_TOKEN", "TELEGRAM_CHAT_ID")
+
 
 def _split(value: str) -> List[str]:
     return [x.strip() for x in (value or "").split(",") if x.strip()]
 
 
+def setting(line: str) -> Optional[Tuple[str, str]]:
+    """(key, value as it stands after ``=``) of a line of a connection file; None — a comment, an empty line, no ``=``."""
+    line = line.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+    k, v = line.split("=", 1)
+    return k.strip(), v
+
+
+def parse_env(text: str) -> Connection:
+    """The settings of a connection file's text; of a repeated key the last line counts."""
+    return {k: v.strip() for k, v in filter(None, map(setting, text.splitlines()))}
+
+
 def read_env(path: Path) -> Connection:
-    out: Connection = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            out[k.strip()] = v.strip()
-    return out
+    return parse_env(path.read_text(encoding="utf-8"))
+
+
+# ── the one writer of a connection file ────────────────────────────────────────────────────────────────────────────────
+def edit_key(text: str, key: str, value: Optional[str]) -> str:
+    """The text with ``key`` on one line, the last one it stood on (a new one at the end when there was none), or on none
+    when ``value`` is None. Every other line, and the line's own ending, stay as they are."""
+    lines = text.splitlines(keepends=True)
+    at = [i for i, line in enumerate(lines) if (setting(line) or ("",))[0] == key]
+    if value is not None:
+        if at:
+            old = lines[at[-1]]
+            lines[at.pop()] = f"{key}={value}" + old[len(old.splitlines()[0]):]
+        else:
+            nl = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+            if lines and lines[-1].splitlines()[0] == lines[-1]:      # the last line has no ending
+                lines[-1] += nl
+            lines.append(f"{key}={value}{nl}")
+    return "".join(line for i, line in enumerate(lines) if i not in at)
+
+
+class Busy(Exception):
+    """Another process held the lock of the connection file longer than the caller waits."""
+
+
+def _lock(fd: int, wait_s: Optional[float]) -> None:
+    if wait_s is None:
+        oslock.flock(fd, oslock.LOCK_EX)
+        return
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            oslock.flock(fd, oslock.LOCK_EX | oslock.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                raise Busy()
+            time.sleep(0.02)
+
+
+def _tmp_prefix(real: Path) -> str:
+    return f".{real.name}.aimost-tmp-"
+
+
+def _drop_stale(real: Path) -> None:
+    """Remove the temp files a killed writer of this file left: each is a copy of the secrets. Only the names the writer
+    itself makes (``_tmp_prefix`` and the eight characters of ``mkstemp``), regular files of this user."""
+    name = re.compile(re.escape(_tmp_prefix(real)) + r"[a-z0-9_]{8}")
+    try:
+        there = list(real.parent.iterdir())
+    except OSError:             # a directory that cannot be listed can still be written to
+        return
+    for p in there:
+        if name.fullmatch(p.name):
+            with contextlib.suppress(OSError):
+                st = p.lstat()
+                if stat.S_ISREG(st.st_mode) and (os.name == "nt" or st.st_uid == os.getuid()):
+                    p.unlink()
+
+
+def rewrite(path: Path, change: Callable[[str], Optional[str]], wait_s: Optional[float] = None) -> bool:
+    """Change an existing connection file: ``change(text)`` gives the new text, or None to leave the file.
+
+    The file is read under a lock beside it (``<name>.env.lock``, it stays) and replaced by a rename, so no writer loses
+    another's change and a reader sees the old file or the new one. A link is followed: the file it names is replaced.
+    ``change`` runs with the lock held: no network, no waiting for a person in it. ``wait_s`` limits the wait for the lock
+    (``Busy``); without it the call waits: admission and the renames stand in the middle of a longer job, which a refusal
+    here would leave half done. True when the file changed."""
+    real = Path(os.path.realpath(str(path)))
+    real.stat()                 # no file: raise before a lock file is made for it
+    lock = os.open(str(real) + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        _lock(lock, wait_s)
+        _drop_stale(real)
+        text = real.read_bytes().decode("utf-8")      # bytes: the line endings stay
+        new = change(text)
+        if new is None or new == text:
+            return False
+        _replace_text(real, new)
+        return True
+    finally:
+        os.close(lock)          # drops the lock
+
+
+def _replace_text(p: Path, text: str) -> None:
+    """Replace the file by a temp file beside it (made 0600), the owner, group and mode kept; the temp file never outlives
+    a failure. Where the system refuses the group, the mode loses the group's bits: they were meant for another group."""
+    data, st = text.encode("utf-8"), p.stat()
+    mode = stat.S_IMODE(st.st_mode)
+    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=_tmp_prefix(p))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            if hasattr(os, "fchown"):
+                for uid in (st.st_uid, -1):          # the owner takes a privilege; the group alone may do without
+                    with contextlib.suppress(OSError):
+                        os.fchown(fd, uid, st.st_gid)
+                        break
+                if os.fstat(fd).st_gid != st.st_gid:
+                    mode &= ~0o070
+        os.chmod(tmp, mode)
+        paths.replace(tmp, p)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def connections() -> Dict[str, Connection]:

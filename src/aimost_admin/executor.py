@@ -151,8 +151,10 @@ class Refused(Exception):
 REVERSED = ("bot-enable", "bot-delete", "bot-rename", "bot-prefix-rename")
 RENAMES = ("bot-rename", "bot-prefix-rename")      # what `/bot rename` asks for
 NO_ROLLBACK = "no rollback: ask for the reverse action"
-HAND_STEP = ("no CLI form moves it: on the owner's machine rename the role's token file and the bot's login in "
-             "`BOT_SERVICE` by hand, then restart the bridge")
+BOT_SERVICE_STEP = ("where `BOT_SERVICE` names the login (`aimost connection show <connection>`), give the whole list again "
+                    "with `aimost connection set <connection> BOT_SERVICE <list>`")
+HAND_STEP = ("no CLI form moves it: on the owner's machine rename the role's token file by hand; " + BOT_SERVICE_STEP
+             + "; then restart the bridge")
 
 
 class NotOwner(Refused):
@@ -1203,8 +1205,8 @@ class Admin:
                      "The directory shows the bot as \"shared\" until it is built another way; the owner stays the owner",
                      ] + self._drop_claim_lines(pre, owner_login, own, u["id"]) + [
                      f"Not done here: the owner's local state — `{local}` on their machine"
-                     + (f" (the CLI's `--prefix` refuses the prefix `{pre}`: change the bot's login to `{new}` in "
-                        "`BOT_SERVICE` by hand and restart the bridge)" if pre != owner_login and not CLI_PREFIX.fullmatch(pre) else "") + "."]
+                     + (f" (the CLI's `--prefix` refuses the prefix `{pre}`; the new login is `{new}`: {BOT_SERVICE_STEP}, then "
+                        "restart the bridge)" if pre != owner_login and not CLI_PREFIX.fullmatch(pre) else "") + "."]
         else:
             # the CLI's single form takes roles under the owner's prefix (the token file is stored under the role):
             # only a rename that keeps that prefix has a local command; any other name is moved by hand

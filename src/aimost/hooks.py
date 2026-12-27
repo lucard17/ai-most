@@ -807,6 +807,11 @@ def spend_confirmation(name: str, cid: str, cmd: str, m: "re.Match", cwd: str = 
     return why, f"confirmation {cid} is already {why}"   # ``confirm.expired``: names the confirmation's own life
 
 
+def _brief(pattern: str) -> str:
+    """A pattern as a refusal quotes it: its first 80 characters."""
+    return pattern if len(pattern) <= 80 else pattern[:80] + "…"
+
+
 def confirm_guard(inp: dict) -> Result:
     if not is_shell(inp) and not code_text(inp):
         return PASS
@@ -841,7 +846,7 @@ def confirm_guard(inp: dict) -> Result:
         pre, where = "🛡 aimost confirm-guard: the turn was started by the owner's chat message", "from chat"
     if denied:
         hint = confirm.deny_hints().get(denied)
-        return deny(inp, f"{pre}, and this command is never allowed {where} (pattern «{denied}», confirm-deny). Only by "
+        return deny(inp, f"{pre}, and this command is never allowed {where} (pattern «{_brief(denied)}», confirm-deny). Only by "
                          "the owner's word in the session itself — write to the owner in the thread what is needed and why."
                          + (f" Hint: {hint}" if hint else ""))
     nogrant: List[confirm.NoGrant] = []
@@ -864,10 +869,10 @@ def confirm_guard(inp: dict) -> Result:
         cli = inbox.mode_of(name, background=background_of(inp))[0] == "cli"
         if terminal and cli:
             return deny(inp, f"{pre}{'' if scheduled else ' (handed out by /inbox)'}, the command is a dangerous action "
-                             f"(pattern «{hit}»). The session is in CLI mode: ask the owner in the terminal and end the "
+                             f"(pattern «{_brief(hit)}»). The session is in CLI mode: ask the owner in the terminal and end the "
                              "turn — their answer is a new turn without the mark." + refusals)
         needs = "It needs a confirmation by button: " if at.bot else "It needs the owner's word: "
-        return deny(inp, f"{pre}, the command is a dangerous action (pattern «{hit}»). {needs}{how}.{or_merge}" + refusals)
+        return deny(inp, f"{pre}, the command is a dangerous action (pattern «{_brief(hit)}»). {needs}{how}.{or_merge}" + refusals)
     refused = merge_refused(name, m.group(1), cmd, inp)
     if refused:
         return deny(inp, f"🛡 aimost confirm-guard: {refused}: {how}.{or_merge}")
@@ -1215,6 +1220,8 @@ def _aimost(args: List[str], ctx: PeerContext) -> Optional[str]:
     sub = args[0] if args else ""
     if sub == "remind":
         return _remind(args[1:], ctx)
+    if sub == "connection" and args[1:2] in (["ls"], ["show"]):   # these two print no secret; any other word may write
+        return None
     if sub not in AIMOST_READ:
         return f"aimost {sub}"
     if sub == "inbox" and args[1:2] == ["mode"] and len([x for x in args if not x.startswith("-")]) > 3:
