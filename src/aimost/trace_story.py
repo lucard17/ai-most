@@ -29,7 +29,7 @@ SKIP_WORDS = {
     "served": "a service reads this inbox, no wake is needed",
     "relaunch-off": "the session is gone and relaunching is off",
     "relaunch-warn": "the session is gone, a relaunch is held back and the owner was told",
-    "cli-no-live": "the session is in cli mode and closed; a peer's message waits for /inbox, nothing is launched",
+    "cli-no-live": "the session is in cli mode and closed; a peer's message or an answer waits for /inbox, nothing is launched",
     "nobody": "no session is behind the name, the owner was told",
     "adapter-error": "the adapter for this session failed",
     "silent": "the liveness query did not answer",

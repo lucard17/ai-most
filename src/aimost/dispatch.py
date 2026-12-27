@@ -33,8 +33,8 @@ A session is woken at most once per AIMOST_WAKE_MIN_S (120 s) unless it has read
 inbox lines that arrived since the last wake —
 except a closed session of a harness that reports its end, with unread events, that was last woken by a message (it ended
 meanwhile): it is resumed, a repeated resume at most every AIMOST_RESUME_RETRY_S (900 s); a fire-and-forget role is
-re-fired only per batch of new events. A session in CLI mode is woken only for an unread local peer message or a reminder
-and only when it is live and idle (never launched). Due reminders (``reminders``) are put into their inboxes at the start
+re-fired only per batch of new events. A session in CLI mode is woken only for an unread local peer message, a reminder or an
+answer, and only when it is live and idle (never launched). Due reminders (``reminders``) are put into their inboxes at the start
 of each pass; one unread AIMOST_REMIND_ALERT_S (600 s) after it was written is told to the owner, once per firing. A wake that failed to launch is retried on
 the next pass; a launched wake is never retried by itself — the log says whether the inbox cursor moved within
 AIMOST_WAKE_VERIFY_S (300 s); a resume of a liveness adapter is also asked once, on the first pass AIMOST_WAKE_SETTLE_S
@@ -1104,9 +1104,11 @@ def _hourly(p: Path) -> bool:
 
 def _peer_lines(box: inbox.Inbox) -> List[int]:
     """Line numbers of the unread local peer events: kind ``message`` (or none), no ``via`` (put on this machine by
-    another session — a chat event carries the connection), not held; and every ``reminder``, with or without ``via``."""
+    another session — a chat event carries the connection), not held; and every ``reminder`` and ``answer``, with or
+    without ``via`` — the session asked in chat because nobody sat at its terminal, and waits for that answer (one its
+    dialog already told is not among ``_visible``)."""
     return [i for i, e in box._visible() if not e.get("held") and (
-        e.get("kind") == "reminder" or (e.get("kind", "message") == "message" and not e.get("via")))]
+        e.get("kind") in ("reminder", "answer") or (e.get("kind", "message") == "message" and not e.get("via")))]
 
 
 def _floor(box: inbox.Inbox, last: int, now: int) -> bool:
@@ -1122,7 +1124,7 @@ def _floor(box: inbox.Inbox, last: int, now: int) -> bool:
 
 
 def _cli_peer_wake(box: inbox.Inbox, peers: List[int], ask, source: str = "") -> None:
-    """A `cli` session with unread local peer events: woken only when it is live and idle — never launched, resumed or
+    """A `cli` session with unread events of ``_peer_lines``: woken only when it is live and idle — never launched, resumed or
     reported as an orphan (a hand-started session that is closed is normal). ``ask(prev, now)`` is the role's adapter's
     ``live`` with the adapter and its name (``silent`` when it did not answer; the skip is already recorded)."""
     name = box.name
@@ -1136,7 +1138,7 @@ def _cli_peer_wake(box: inbox.Inbox, peers: List[int], ask, source: str = "") ->
         return
     if st == "none":
         if _hourly(box.dir / f"{name}.cli-log"):
-            log(f"{name}: cli, {len(peers)} unread peer message(s), no live session — leaving it alone")
+            log(f"{name}: cli, {len(peers)} unread peer message(s) or answer(s), no live session — leaving it alone")
         _skip(box, "cli-no-live", source=source)
         return
     if st == "waiting":

@@ -18,6 +18,9 @@ A connection is ``<config>/connections/<name>.env`` (KEY=VALUE, mode 0600). Keys
     EDGE_PUBLIC     where Mattermost reaches the edge for button actions (``host:port`` or URL)
     EDGE_ACCOUNT    login of the account the edge runs as (a bot or a person); ``aimost setup`` resolves it once to an id
                     and the bridge accepts a button press or a command post only from that id (spec: authority)
+    ASK_RELAY_ROLE_<role>   the mediator of a role that has no bot and no relay: another role that asks the owner for it. The
+                    ask guard names it when it refuses the role's terminal question (``aimost inbox put <mediator>``).
+                    Read from the role's own connection, else from the default one (spec: authority)
     ASK_BUTTON      ``on`` — the edge's confirmation and question cards get a "❓" button; its text reaches the session as a
                     ``question`` event, never as an answer (spec: edge); off unless set
     PRIVATE_GUARD   ``on`` — outgoing text is checked against ``<config>/private-patterns`` (text spec)
@@ -83,6 +86,13 @@ def default_name() -> Optional[str]:
         return (paths.config_dir() / "default").read_text().strip() or None
     except FileNotFoundError:
         return None
+
+
+def default_connection() -> Optional[Connection]:
+    """The default connection; without one (``<config>/default`` absent or naming no connection) the first by name."""
+    conns = connections()
+    d = default_name()
+    return conns.get(d if d in conns else next(iter(sorted(conns)), ""))
 
 
 # ── where a session was started ────────────────────────────────────────────────────────────────────────────────────────
@@ -228,6 +238,29 @@ def bot(conn: Connection, role: str) -> Optional[str]:
     """Token of the session's bot (see ``bot_role``), or None."""
     emp = bot_role(conn, role)
     return bots(conn)[emp] if emp else None
+
+
+def bot_connection(role: str) -> Optional[Connection]:
+    """The connection where the role has a bot: one that admits it and gives it a bot — its own connection first, then the
+    default one, then by name. None — a role without a bot (authority spec). The guards and the mirror ask only here."""
+    own = own_connection(role)
+    if own and bot(own, role):
+        return own
+    conns = connections()
+    d = default_name()
+    for name in ([d] if d in conns else []) + sorted(k for k in conns if k != d):
+        if bot(conns[name], role) and admitted(conns[name], role):
+            return conns[name]
+    return None
+
+
+def mediator(role: str) -> str:
+    """``ASK_RELAY_ROLE_<role>`` of the role's own connection, else of the default one; "" — not set."""
+    for c in (own_connection(role), default_connection()):
+        v = (c or {}).get(f"ASK_RELAY_ROLE_{role}", "").strip()
+        if v:
+            return v
+    return ""
 
 
 def asking_name(role: Optional[str]) -> Optional[str]:

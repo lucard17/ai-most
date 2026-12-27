@@ -35,7 +35,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 from . import claude_store, connections, dialogs, forward, hours, paths, trace
 
@@ -459,22 +459,41 @@ def owner_at(role: str) -> Tuple[int, str, str]:
         return 0, "", ""
 
 
-def ask_place(role: str, transcript: str = "", harness: str = "claude") -> Tuple[str, str, str, int, int]:
-    """Where an unlabelled session asks the owner: ("terminal" | "chat", via, thread, typed_at, chat_at). The terminal when
-    the owner typed into this turn — or into an earlier one less than AIMOST_ASK_TERMINAL_S (1800 s) ago — after their
-    latest chat word; else chat, in that word's thread (empty — the DM)."""
-    from . import turn_origin
-    typed = turn_origin.typed_in_turn(transcript, harness) if transcript else 0
-    if transcript and not typed:
-        # typing of an earlier turn still counts for a while (l17 28.11: a session's message woke the role 13 minutes
-        # after the owner typed to it — the owner is still at the terminal)
-        last = turn_origin.last_typed(transcript, harness)
-        if last and time.time() - last < float(os.environ.get("AIMOST_ASK_TERMINAL_S", "1800")):
-            typed = last
+class AskPlace(NamedTuple):
+    """Where a role asks the owner (``ask_place``)."""
+    place: str            # "terminal" | "chat"
+    sits: bool            # the owner sits in the session
+    via: str              # chat: the connection the question goes through ("" — none reaches the owner for this role)
+    thread: str           # chat: the thread of the owner's latest chat word ("" — the DM)
+    typed_at: int         # the owner's latest typing into the session, 0 — none found
+    chat_at: int          # the owner's latest chat word handed to the role, 0 — none
+    bot: Optional[dict]   # the connection where the role has its bot, None — a role without a bot
+
+
+def ask_window_s() -> float:
+    """How long after their last typing the owner counts as sitting in the session."""
+    return float(os.environ.get("AIMOST_ASK_TERMINAL_S") or 600)
+
+
+def ask_place(role: str, transcript: str = "", harness: str = "claude") -> AskPlace:
+    """Where the ask guard sends the role's question to the owner (authority spec). The owner *sits* in the session while
+    less than AIMOST_ASK_TERMINAL_S (600 s) has passed since they last typed into it, in whatever turn; a running turn does
+    not extend it. The terminal: a role without a bot, or labelled ``cli`` — where the owner sits; ``auto`` with a bot —
+    where they sit and typed after their latest chat word; ``chat`` with a bot — never. Reads files only."""
+    from . import connections, mirror, turn_origin
+    typed = turn_origin.last_typed(transcript, harness) if transcript else 0
+    sits = bool(typed) and time.time() - typed < ask_window_s()
     at, via, thread = owner_at(role)
-    if typed and typed > at:
-        return "terminal", "", "", typed, at
-    return "chat", via, thread, typed, at
+    conn, label = connections.bot_connection(role), mode_value(role)[0]
+    if sits and (not conn or label == "cli" or (label == "auto" and typed > at)):
+        return AskPlace("terminal", sits, "", "", typed, at, conn)
+    if not conn:
+        c = connections.connections().get(mirror.via_name() or "")
+        return AskPlace("chat", sits, c["NAME"] if c and connections.relay(c, role) else "", "", typed, at, None)
+    word = connections.connections().get(via)
+    if label == "chat" or not word or not (connections.bot(word, role) and connections.admitted(word, role)):
+        via, thread = conn["NAME"], ""     # the word came where the role has no bot: its thread is out of reach
+    return AskPlace("chat", sits, via, thread, typed, at, conn)
 
 
 # ── formatting ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -686,7 +705,8 @@ def mode_line(role: str, directory: Optional[Path] = None, has_bot: Callable[[st
         return f"{g} ({gs}; own {value})"
     if value != "auto":
         since = datetime.fromtimestamp(at).strftime("%d.%m %H:%M") if at else ""
-        where = "questions in the terminal" if value == "cli" else "questions in chat"
+        where = "questions in the terminal while the owner sits there, else in chat; woken when idle by a session's " \
+                "message, a reminder or an answer" if value == "cli" else "questions in chat"
         return f"{value} (since {since}; {where})" if since else f"{value} ({where})"
     m, src = mode_of(role, directory, has_bot=has_bot, background=background)
     if m == "cli":
@@ -694,8 +714,8 @@ def mode_line(role: str, directory: Optional[Path] = None, has_bot: Callable[[st
     at_, _via, thread = owner_at(role)
     last = (f"; owner's latest chat word {time.strftime('%d.%m %H:%M', time.localtime(at_))} "
             f"{('thread ' + thread) if thread else 'DM'}") if at_ else ""
-    return (f"auto \u2192 chat ({src}; questions where the owner spoke last \u2014 the terminal when typed into this "
-            f"turn, else chat{last})")
+    return (f"auto \u2192 chat ({src}; questions where the owner spoke last \u2014 the terminal while the "
+            f"owner sits there, else chat{last})")
 
 
 def set_mode(role: str, value: str, if_unset: bool = False, directory: Optional[Path] = None) -> None:

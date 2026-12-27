@@ -11,6 +11,10 @@ extensions: a command other tools may rely on).
   aimost ask answer <q> (--option <n> | --text "<text>") [--part <n>] --where panel [--json]
       the one-answer rule: exit 0 accepted, 1 already (answered first elsewhere), 2 refused
   aimost ask cancel <q> "<why>" [--json]
+  aimost ask place <role> [--transcript <path>] [--json]
+      whether the owner sits in the role's session (less than AIMOST_ASK_TERMINAL_S since they last typed into it) and
+      where the ask guard sends its question: role, sits, place (terminal|chat), typed_at, chat_at (0 — never), via,
+      thread, window_s; without --transcript — the Claude Code session of the role's name. Reads files only
 
 A terminal answer is recorded only by the bridge's hook after the dialog: the command takes ``--where panel`` alone, and
 never the answerer's login — ``by`` is the owner of the role's connection, or the operating-system user without one. In a
@@ -25,7 +29,7 @@ import sys
 import time
 from typing import Dict, List, Optional
 
-from . import askstore, attest, connections, mirror, questions
+from . import askstore, attest, claude_store, connections, inbox, mirror, questions
 
 FIELDS = ("q", "role", "asked", "title", "spec", "to", "at", "ttl", "blocking", "state", "post", "link", "mirror",
           "session", "tool", "where", "answer", "by")
@@ -227,6 +231,27 @@ def cmd_cancel(argv: List[str], as_json: bool) -> int:
     return 0
 
 
+def cmd_place(argv: List[str], as_json: bool) -> int:
+    transcript = _take(argv, "--transcript")
+    if len(argv) != 1 or argv[0].startswith("-"):
+        return _err("place <role> [--transcript <path>]")
+    role = inbox.role_name(argv[0])
+    if not role:
+        return _err(f"place: bad role name {argv[0]!r}")
+    if transcript is None:
+        from .adapters import claude
+        transcript = claude_store.transcript_of(claude.find(role) or "") or ""
+    at, w = inbox.ask_place(role, str(transcript)), inbox.ask_window_s()
+    d = {"role": role, "sits": at.sits, "place": at.place, "typed_at": at.typed_at, "chat_at": at.chat_at, "via": at.via,
+         "thread": at.thread, "window_s": int(w) if w == int(w) else w}
+
+    def when(t: int) -> str:
+        return time.strftime("%d.%m %H:%M", time.localtime(t)) if t else "never"
+    _out(d, as_json, f"the owner {'sits' if at.sits else 'does not sit'} in {role}: typed {when(at.typed_at)}, latest chat "
+                     f"word {when(at.chat_at)}, window {w:g} s; a question goes to {'the terminal' if at.place == 'terminal' else 'chat'}")
+    return 0
+
+
 # Variables an agent harness sets in the shell of its session: Claude Code's ``CLAUDECODE``, the ``mcode`` command tools'
 # ``__MAVIS_MCODE_TOOLS_*`` (as its adapter recognises them), and Codex's sandbox and thread variables.
 HARNESS_ENV = ("CLAUDECODE", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID")
@@ -241,7 +266,8 @@ def in_session() -> str:
     return next((k for k in os.environ if k.startswith(HARNESS_PREFIX)), "")
 
 
-SUBS = {"new": cmd_new, "ls": cmd_ls, "show": cmd_show, "answer": cmd_answer, "cancel": cmd_cancel}
+SUBS = {"new": cmd_new, "ls": cmd_ls, "show": cmd_show, "answer": cmd_answer, "cancel": cmd_cancel,
+        "place": cmd_place}
 
 
 def main(argv: List[str]) -> int:
@@ -256,7 +282,7 @@ def main(argv: List[str]) -> int:
     if sub in ("new", "answer") and in_session():
         return _err(f"{sub} is refused inside an agent session ({in_session()} is set): the bridge's hooks and a local "
                     "panel ask and answer, not the session — ask the owner with the terminal question dialog; "
-                    "`aimost ask ls`, `show` and `cancel` pass. A guard against steered text, not a boundary.")
+                    "`aimost ask ls`, `show`, `cancel` and `place` pass. A guard against steered text, not a boundary.")
     try:
         return SUBS[sub](argv, as_json)
     except ValueError as e:
