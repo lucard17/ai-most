@@ -252,6 +252,22 @@ class Place(AskCli):
             d = self.js("place", self.ROLE)
         self.assertEqual((d["sits"], d["window_s"]), (True, 900))
 
+    def test_typing_in_the_future_does_not_count(self):
+        """The clock stepped back: a typing an hour ahead is not sitting, and does not hide the typing of now."""
+        self.session(SessionTest.user("human", "do X", offset_s=3600))
+        self.assertEqual((self.js("place", self.ROLE)["sits"], self.js("place", self.ROLE)["place"]), (False, "chat"))
+        self.session(SessionTest.user("human", "do X", offset_s=3600), SessionTest.queued("human", -5))
+        self.assertTrue(self.js("place", self.ROLE)["sits"])
+        self.session(SessionTest.user("human", "do X", offset_s=30))
+        self.assertTrue(self.js("place", self.ROLE)["sits"], "a small skew is no step")
+
+    def test_a_bad_window_reads_as_the_default(self):
+        self.session(SessionTest.user("human", "do X", offset_s=-300))
+        for bad in ("ten", "0", "-5", "nan", "inf", " "):
+            with mock.patch.dict(os.environ, {"AIMOST_ASK_TERMINAL_S": bad}):
+                d = self.js("place", self.ROLE)
+            self.assertEqual((d["sits"], d["window_s"]), (True, 600), bad)
+
     def test_the_transcript_is_named(self):
         f = self.session(SessionTest.user("human", "do X", offset_s=-60), name="another")
         self.assertFalse(self.js("place", self.ROLE)["sits"])

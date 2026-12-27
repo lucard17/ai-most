@@ -946,7 +946,10 @@ class ConfirmGuard(ChatWorld, HookTest):
 
     def test_a_scheduled_turn_in_cli_mode_asks_in_the_terminal(self):
         inbox.set_mode(self.ROLE, "cli")
-        r = self.guard(self.DEPLOY, transcript_path=self.scheduled_turn())
+        tp = self.scheduled_turn()
+        with open(tp, "a") as f:     # the owner sits: typed into the running scheduled turn
+            f.write(json.dumps(self.queued("human", -60)) + "\n")
+        r = self.guard(self.DEPLOY, transcript_path=tp)
         self.assertTrue(self.denied(r))
         self.assertIn("ask the owner in the terminal", r.stdout)
         self.assertNotIn("handed out by /inbox", r.stdout)
@@ -1033,7 +1036,8 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertIn("plugin playbooks: the command has", r.stdout)
         self.assertIn("plugin grant: step 3 of run r1 is not this command", r.stdout)
         inbox.set_mode(self.ROLE, "cli")
-        r = self.guard(self.DEPLOY)
+        self.append(self.sid, self.user("human", "do X", offset_s=-60), self.user("human", "/inbox"))
+        r = self.guard(self.DEPLOY, transcript_path=str(self.transcript(self.sid)))
         self.assertIn("CLI mode", r.stdout)
         self.assertIn("plugin playbooks:", r.stdout)
 
@@ -1082,9 +1086,73 @@ class ConfirmGuard(ChatWorld, HookTest):
     def test_cli_mode_hint_terminal(self):
         self.owner_message()
         inbox.set_mode(self.ROLE, "cli")
-        r = self.guard("ssh web-1 systemctl restart nginx")
+        out = self.cli_refusal(typed_s=-60)
+        self.assertIn("CLI mode: ask the owner in the terminal", out)
+
+    def cli_refusal(self, cmd="ssh web-1 systemctl restart nginx", typed_s=-3600):
+        """The refusal of a dangerous command in a turn /inbox started, the owner's last typing ``typed_s`` ago."""
+        self.append(self.sid, self.user("human", "do X", offset_s=typed_s), self.user("human", "/inbox"))
+        r = self.guard(cmd, transcript_path=str(self.transcript(self.sid)))
         self.assertTrue(self.denied(r))
-        self.assertIn("CLI mode: ask the owner in the terminal", r.stdout)
+        return json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+
+    def without_a_bot(self, *lines):
+        (paths.config_dir() / "bots" / "t" / self.ROLE).unlink()
+        t = paths.config_dir() / "connections" / "t.env"
+        t.write_text(t.read_text() + "".join(x + "\n" for x in lines))
+
+    def test_cli_with_a_bot_where_nobody_sits_is_confirmed_by_button(self):
+        self.owner_message()
+        inbox.set_mode(self.ROLE, "cli")
+        out = self.cli_refusal()
+        self.assertNotIn("in the terminal", out)
+        self.assertIn("It needs a confirmation by button: first `aimost confirm", out)
+
+    def test_without_a_bot_where_nobody_sits(self):
+        """No terminal and no `aimost confirm` (it needs a bot): the one way to ask that applies, and no claim that the
+        answer lifts the guard."""
+        self.owner_message()
+        self.without_a_bot("RELAY=rogue")
+        for label in ("cli", "auto", "chat"):
+            inbox.set_mode(self.ROLE, label)
+            for cmd in ("ssh web-1 systemctl restart nginx", "AIMOST_CONFIRM=e0e0e0e1 ssh web-1 systemctl restart nginx"):
+                out = self.cli_refusal(cmd)
+                self.assertIn('aimost post --via t --to ann --ask "<question>"', out, (label, cmd))
+                self.assertIn("not a confirmation", out)
+                self.assertNotIn("aimost confirm --via", out)
+                self.assertNotIn("in the terminal", out)
+        # the answer handed over in the guarded turn changes nothing: the guard does not read it
+        self.box.put("answer to ask-1: yes", sender="ann", via="t", role="owner", kind="answer")
+        self.box.unread(ack=True)
+        self.assertIn("not a confirmation", self.cli_refusal())
+        self.assertIn("A turn the owner starts by typing into the session is not held", self.cli_refusal())
+        tp = str(self.transcript(self.sid))
+        self.hook("inbox", hook_event_name="Stop", transcript_path=tp)
+        self.append(self.sid, self.user("human", "yes, restart it"))
+        self.assertFalse(self.denied(self.guard("ssh web-1 systemctl restart nginx", transcript_path=tp)), "as it says")
+
+    def test_without_a_bot_or_a_relay_where_nobody_sits(self):
+        self.owner_message()
+        self.without_a_bot()
+        inbox.set_mode(self.ROLE, "cli")
+        out = self.cli_refusal()
+        self.assertIn("ASK_MIRROR_VIA", out)
+        self.assertIn(f"ASK_RELAY_ROLE_{self.ROLE}", out)
+        t = paths.config_dir() / "connections" / "t.env"
+        t.write_text(t.read_text() + f"ASK_RELAY_ROLE_{self.ROLE}=lead\n")
+        out = self.cli_refusal()
+        self.assertIn(f"aimost inbox put lead --from {self.ROLE}", out)
+        self.assertIn("information, not a permission", out)
+        self.assertNotIn("aimost confirm --via", out)
+
+    def test_without_a_bot_where_the_owner_sits(self):
+        self.owner_message()
+        self.without_a_bot("RELAY=rogue")
+        for label in ("cli", "auto"):
+            inbox.set_mode(self.ROLE, label)
+            out = self.cli_refusal(typed_s=-60)
+            self.assertIn("ask the owner in the terminal", out, label)
+            self.assertNotIn("aimost confirm --via", out)
 
     def test_a_merge_command_mark_passes_once(self):
         """commands spec, "the owner allows a merge in the session's thread": the mark of /merge passes its merge once."""
@@ -1967,7 +2035,7 @@ class AskGuardAuto(AskGuard):
 class AskGuardNoBot(HookTest):
     """authority: "A role without a bot asks in chat where the owner does not sit" — whatever its mode label."""
     ROLE = "probe"
-    typed, ask = AskGuard.typed, AskGuard.ask
+    typed, ask, card = AskGuard.typed, AskGuard.ask, AskGuard.card
 
     def setUp(self):
         super().setUp()
@@ -2058,6 +2126,22 @@ class AskGuardNoBot(HookTest):
         self.connection("it", "SESSIONS=probe", "RELAY=relay", relay="tok")
         self.connection("b", "SESSIONS=other", probe="tok-b")
         self.assertIn("aimost post --via it --to owner-it --ask", self.refusal())
+
+    def test_a_card_in_auto_passes_where_the_owner_sits(self):
+        """The card is refused there for the label cli, or in auto for a role with a bot — not for this one."""
+        self.connection("it", "SESSIONS=probe", "RELAY=relay", relay="tok")
+        self.typed()
+        cmd = 'aimost post --via it --ask "Merge X?" "1" "2"'
+        self.assertEqual(self.card(self.sid, cmd).stdout, "")
+        inbox.set_mode(self.ROLE, "cli")
+        self.assertTrue(self.denied(self.card(self.sid, cmd)))
+
+    def test_the_owner_of_a_card_is_the_bot_connections(self):
+        self.connection("it", "SESSIONS=probe")
+        self.connection("b", "SESSIONS=probe", probe="tok-b")
+        self.typed()
+        self.assertTrue(self.denied(self.card(self.sid, 'aimost post --via b --to owner-b --ask "Merge X?" "1"')))
+        self.assertEqual(self.card(self.sid, 'aimost post --via b --to owner-it --ask "Merge X?" "1"').stdout, "")
 
     def test_passes_as_every_question(self):
         self.connection("it", "SESSIONS=probe")

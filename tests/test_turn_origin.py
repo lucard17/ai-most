@@ -197,6 +197,11 @@ class TypedAuto(SessionTest):
         self.mark("go on", offset_s=-40)
         self.assertTrue(self.typed(self.user("human", "go on")))
 
+    def test_a_mark_within_thirty_seconds_matches(self):
+        for off in (-25, 25):
+            self.mark(f"go on {off}", offset_s=off)
+            self.assertFalse(self.typed(self.user("human", f"go on {off}")), off)
+
     def test_a_broken_line_or_file_is_ignored(self):
         self.mark("", raw="{not json\n[1]\n" + json.dumps({"session": self.sid, "at": "soon", "sha16": "x"}) + "\n")
         self.assertTrue(self.typed(self.user("human", "go on")))

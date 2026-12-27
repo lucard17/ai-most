@@ -1869,6 +1869,12 @@ class CliPeerWake(DispatchTest):
         self.live()
         self.once()
         self.assertEqual(self.calls(), "")
+        self.hand.put("from chat", sender="owner1", via="conn")
+        self.once()
+        self.assertEqual(self.calls(), "", "nor with a chat message beside it")
+        self.hand.put("from a peer", sender="peer-a")
+        self.once()
+        self.assertIn("hand: 1 new in inbox", self.calls(), "only the peer's message is counted")
 
     def test_a_closed_cli_session_is_left_alone(self):
         self.hand.put("from a peer", sender="peer-a")
