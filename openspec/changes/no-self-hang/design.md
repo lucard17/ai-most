@@ -28,6 +28,9 @@ Free text a tool types into a pane is excluded by a marks file the typing tool w
 - The *[bridge](../../../docs/glossary.md#bridge)* only reads the file; the writer appends one line per typing and drops lines older than a day itself, by writing a new file and renaming it over the old one.
 - An unreadable file or line is ignored: the input counts as typed.
 
+The same list keeps the peer guard: a listed text does not clear the *[peer mark](../../../docs/glossary.md#peer-mark)*, else a tool that types "go on" would lift the read-only limit of a peer's turn.
+Lifecycle commands keep their present effect there, because a session that compacts itself in the middle of a turn goes on after `/wake-up`.
+
 The format is agreed with the companion project that types into panes.
 
 ### D3. A role without a bot
@@ -57,6 +60,9 @@ A `cli` session is cut off from its inbox, so the *owner*'s press on that *card*
 The dispatcher therefore treats an unread `answer` as it treats a local peer's message: it wakes a live idle session and leaves a closed one alone.
 This also serves a role without a *bot* and outside the *[wake registry](../../../docs/glossary.md#wake-registry)*, whose `auto` derives to `cli`.
 An answer the dialog already told the session is dropped before the count (`box._visible()`), so a *mirror card* wakes nobody.
+
+A person often answers with words instead of a button, so the *owner*'s `message` or `question` in the thread of a question the role has open wakes the session as well; the question registry on this machine names the thread, so the pass needs no network.
+Any other chat event stays asleep, else `cli` would mean nothing.
 
 Two limits stay:
 - `/inbox` hands out the whole inbox, so a colleague's unread post beside the answer makes the turn read-only, as today in `chat`; the role then acts on the answer in its next own turn or asks for a confirmation;
