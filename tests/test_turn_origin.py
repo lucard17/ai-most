@@ -3,13 +3,14 @@ Oracle: upstream chat-peer-guard.test.sh (turn_origin part), chat-dispatch-turn.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import unittest
 
 from fakes import SessionTest
 
-from aimost import turn_origin as to
+from aimost import paths, turn_origin as to
 
 
 class Origin(SessionTest):
@@ -145,6 +146,66 @@ class TurnEnded(SessionTest):
         p = self.tmp / "b.jsonl"
         p.write_bytes(b"\xbe\xff" + json.dumps(self.S2).encode() + b"\n" + json.dumps(self.S2).encode() + b"\n")
         self.assertTrue(to.turn_ended(str(p)))
+
+
+class TypedAuto(SessionTest):
+    """Text a tool typed into the pane and listed in <state>/marks/typed-auto.jsonl is not the owner's typing."""
+
+    def setUp(self):
+        super().setUp()
+        self.sid = self.session("s")
+
+    def mark(self, text, session=None, offset_s=0.0, raw=""):
+        d = paths.marks_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / "typed-auto.jsonl", "a", encoding="utf-8") as f:
+            f.write(raw or json.dumps({"session": session or self.sid, "at": time.time() + offset_s,
+                                       "sha16": hashlib.sha256(text.encode()).hexdigest()[:16]}) + "\n")
+
+    def typed(self, *recs):
+        """(last_typed, typed_in_turn) see the owner's typing."""
+        sid = self.session("s", sid=self.sid)
+        self.append(sid, *recs)
+        tp = str(self.transcript(sid))
+        got = to.last_typed(tp) > 0, to.typed_in_turn(tp) > 0
+        self.assertEqual(got[0], got[1], "both readers agree")
+        return got[0]
+
+    def test_a_marked_text_does_not_count(self):
+        self.mark("go on")
+        self.assertFalse(self.typed(self.user("human", "go on")))
+        self.assertFalse(self.typed(self.user("human", "go on  \n")), "trailing whitespace is not part of the text")
+
+    def test_text_parts_are_joined_with_a_newline(self):
+        self.mark("go on\nпродолжай")
+        rec = self.user("human")
+        rec["message"]["content"] = [{"type": "text", "text": "go on"}, {"type": "image", "source": {}},
+                                     {"type": "text", "text": "продолжай\n"}]
+        self.assertFalse(self.typed(rec))
+
+    def test_input_queued_mid_turn(self):
+        self.mark("go on", offset_s=-5)
+        self.assertFalse(self.typed(self.user("human", "/inbox", offset_s=-90), self.queued("human", -5, "go on")))
+
+    def test_the_owners_own_typing_beside_it_counts(self):
+        self.mark("go on")
+        self.assertTrue(self.typed(self.user("human", "do X", offset_s=-60), self.queued("human", 0, "go on")))
+
+    def test_another_hash_session_or_time_counts(self):
+        self.mark("go on, please")
+        self.mark("go on", session="another")
+        self.mark("go on", offset_s=-40)
+        self.assertTrue(self.typed(self.user("human", "go on")))
+
+    def test_a_broken_line_or_file_is_ignored(self):
+        self.mark("", raw="{not json\n[1]\n" + json.dumps({"session": self.sid, "at": "soon", "sha16": "x"}) + "\n")
+        self.assertTrue(self.typed(self.user("human", "go on")))
+        self.mark("go on")
+        self.assertFalse(self.typed(self.user("human", "go on")), "a good line after the broken ones is read")
+        f = paths.marks_dir() / "typed-auto.jsonl"
+        f.unlink()
+        f.mkdir()
+        self.assertTrue(self.typed(self.user("human", "go on")), "an unreadable file: the input counts as typed")
 
 
 if __name__ == "__main__":

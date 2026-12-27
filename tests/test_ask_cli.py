@@ -9,8 +9,10 @@ import contextlib
 import io
 import json
 import os
+import time
 from unittest import mock
 
+from fakes import SessionTest
 from test_mirror import DIALOG, MirrorWorld
 
 from aimost import askstore, cli_ask, inbox, mirror, paths
@@ -190,6 +192,93 @@ class Contract(AskCli):
         self.assertEqual(e["kind"], "answer")
         self.assertEqual(self.js("ls", "--open")["questions"], [])
         self.assertEqual(self.js("show", q)["where"], "panel")
+
+    def test_place(self):
+        """A watchdog asks whether the owner sits: the documented fields, exit 0; in a session's shell too."""
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            d = self.js("place", self.ROLE)
+        self.assertEqual(set(d), {"role", "sits", "place", "typed_at", "chat_at", "via", "thread", "window_s"})
+        self.assertEqual((d["role"], d["sits"], d["window_s"]), (self.ROLE, False, 600))
+
+
+class Place(AskCli):
+    """questions: ``aimost ask place`` — whether the owner sits in the role's session, and where a question goes."""
+
+    def setUp(self):
+        super().setUp()
+        inbox.set_mode(self.ROLE, "auto")
+        net = mock.patch("aimost.mattermost.api", side_effect=AssertionError("a network call"))
+        net.start()
+        self.addCleanup(net.stop)
+
+    def session(self, *recs, name=None):
+        """The Claude Code session of the role's name, with these records."""
+        d = self.tmp / "home" / ".claude" / "projects" / "p"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / "5e55.jsonl"
+        f.write_text("".join(json.dumps(r) + "\n" for r in (
+            {"type": "custom-title", "customTitle": name or self.ROLE, "sessionId": "5e55"},) + recs))
+        return f
+
+    def chat_word(self, ago, via="t"):
+        paths.marks_dir().mkdir(parents=True, exist_ok=True)
+        (paths.marks_dir() / f"{self.ROLE}.owner-at").write_text(f"{int(time.time()) - ago} {via} th1\n")
+
+    def test_sits_after_recent_typing(self):
+        self.session(SessionTest.user("human", "do X", offset_s=-300))
+        self.chat_word(ago=600)
+        d = self.js("place", self.ROLE)
+        self.assertEqual((d["sits"], d["place"], d["via"], d["thread"]), (True, "terminal", "", ""))
+        self.assertAlmostEqual(d["typed_at"], time.time() - 300, delta=3)
+        self.assertAlmostEqual(d["chat_at"], time.time() - 600, delta=3)
+
+    def test_a_later_chat_word_moves_the_question_not_the_owner(self):
+        self.session(SessionTest.user("human", "do X", offset_s=-300))
+        self.chat_word(ago=60)
+        d = self.js("place", self.ROLE)
+        self.assertEqual((d["sits"], d["place"], d["via"], d["thread"]), (True, "chat", "t", "th1"))
+        inbox.set_mode(self.ROLE, "cli")
+        self.assertEqual(self.js("place", self.ROLE)["place"], "terminal", "label cli: sitting is enough")
+        inbox.set_mode(self.ROLE, "chat")
+        self.assertEqual(self.js("place", self.ROLE)["place"], "chat")
+
+    def test_typing_past_the_window(self):
+        f = self.session(SessionTest.user("human", "do X", offset_s=-700))
+        for args in ((), ("--transcript", str(f))):
+            d = self.js("place", self.ROLE, *args)
+            self.assertEqual((d["sits"], d["place"]), (False, "chat"))
+            self.assertAlmostEqual(d["typed_at"], time.time() - 700, delta=3)
+        with mock.patch.dict(os.environ, {"AIMOST_ASK_TERMINAL_S": "900"}):
+            d = self.js("place", self.ROLE)
+        self.assertEqual((d["sits"], d["window_s"]), (True, 900))
+
+    def test_the_transcript_is_named(self):
+        f = self.session(SessionTest.user("human", "do X", offset_s=-60), name="another")
+        self.assertFalse(self.js("place", self.ROLE)["sits"])
+        self.assertTrue(self.js("place", self.ROLE, "--transcript", str(f))["sits"])
+
+    def test_a_role_without_a_bot(self):
+        d = self.js("place", "probe")
+        self.assertEqual((d["sits"], d["place"]), (False, "chat"))
+        f = self.session(SessionTest.user("human", "do X", offset_s=-60), name="probe")
+        self.assertEqual(self.js("place", "probe", "--transcript", str(f))["place"], "terminal")
+
+    def test_no_session_does_not_sit(self):
+        d = self.js("place", self.ROLE)
+        self.assertEqual((d["sits"], d["place"], d["typed_at"]), (False, "chat", 0))
+        self.assertEqual(self.run_ask("place", "not a role name", "--json")[0], 2)
+        self.assertEqual(self.run_ask("place")[0], 2)
+
+    def test_the_line_without_json(self):
+        rc, out, _ = self.run_ask("place", self.ROLE)
+        self.assertEqual((rc, out.count("\n")), (0, 1))
+        self.assertIn("does not sit", out)
+        self.session(SessionTest.user("human", "do X", offset_s=-300))
+        rc, out, _ = self.run_ask("place", self.ROLE)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("does not sit", out)
+        self.assertIn(f"sits in {self.ROLE}", out)
+        self.assertIn(time.strftime("%H:%M", time.localtime(time.time() - 300)), out)
 
 
 class PanelWeight(AskCli):

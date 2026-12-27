@@ -1829,11 +1829,46 @@ class CliPeerWake(DispatchTest):
 
     def test_chat_events_wake_nobody_in_cli(self):
         self.hand.put("from chat", sender="owner1", via="conn")
-        self.hand.put("an answer", kind="answer")
+        self.hand.put("a reaction", sender="owner1", kind="reaction", via="conn")
         self.live()
         self.once()
         self.assertEqual(self.calls(), "")
         self.assertEqual(self.skips_of("mode-cli"), 1)
+
+    def test_an_answer_wakes_an_idle_cli_session(self):
+        self.hand.put("from chat", sender="owner1", via="conn")
+        self.live()
+        self.once()
+        self.assertEqual(self.calls(), "", "a chat message alone wakes nobody")
+        self.hand.put("answer to ask-1: yes", sender="owner1", kind="answer", via="conn", role="owner")
+        self.once()
+        self.assertEqual(self.n("named 'hand'"), 1)
+        self.assertIn("hand: 1 new in inbox", self.calls(), "the chat message beside it is not counted")
+        self.once()
+        self.assertEqual(self.n("named 'hand'"), 1, "once per batch")
+
+    def test_a_panel_answer_without_via_wakes_too(self):
+        self.hand.put("answer to ask-1 from the panel: yes", sender="owner1", kind="answer", role="owner")
+        self.live()
+        self.once()
+        self.assertEqual(self.n("named 'hand'"), 1)
+
+    def test_an_answer_leaves_a_closed_cli_session_alone(self):
+        self.hand.put("answer to ask-1: yes", sender="owner1", kind="answer", via="conn", role="owner")
+        self.set_agents([])
+        self.once()
+        self.assertEqual(self.calls(), "")
+        self.assertEqual(self.posted(), "")
+        self.assertEqual(self.skips_of("cli-no-live"), 1)
+
+    def test_an_answer_the_dialog_already_told_wakes_nobody(self):
+        from aimost import mirror
+        self.hand.put("answer to ask-1: yes", sender="owner1", kind="answer", via="conn", role="owner",
+                      extra={"mirror": "tu1", "q": "ask-1", "parts": ["1"]})
+        mirror.dialog_returned("hand", "tu1")
+        self.live()
+        self.once()
+        self.assertEqual(self.calls(), "")
 
     def test_a_closed_cli_session_is_left_alone(self):
         self.hand.put("from a peer", sender="peer-a")

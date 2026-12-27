@@ -1440,6 +1440,7 @@ class InboxHook(HookTest):
         r = json.loads(self.ev("Stop").stdout)
         self.assertNotIn("decision", r)
         self.assertRegex(r["systemMessage"], r"1 new in the inbox of «harness» — /inbox")
+        self.assertIn("a reminder or an answer", r["systemMessage"])
         self.assertEqual(self.ev("Stop").stdout, "", "nothing new — silent")
         self.box.put("more")
         self.assertNotEqual(self.ev("Stop").stdout, "")
@@ -1600,7 +1601,13 @@ class AskGuard(HookTest):
             "URL=http://127.0.0.1:1\nOWNER=owner1\nTEAM=t\nSESSIONS=deployer,nobot\n")
         (paths.config_dir() / "bots" / "it" / "deployer").write_text("tok")
 
+    def typed(self, sid=None, offset_s=-60):
+        """The owner typed into the session: they sit there while that is within the window."""
+        self.append(sid or self.sid, self.user("human", "do X", offset_s=offset_s))
+        return sid or self.sid
+
     def ask(self, sid, **kw):
+        kw.setdefault("transcript_path", str(self.transcript(sid)))
         return self.hook("ask-guard", session_id=sid, hook_event_name="PreToolUse", tool_name="AskUserQuestion",
                          tool_input={"questions": [{"question": "Ship at 17:45?", "options": []}]}, **kw)
 
@@ -1619,11 +1626,13 @@ class AskGuard(HookTest):
         self.assertNotIn("post that list first", out)
 
     def card(self, sid, cmd, **kw):
+        kw.setdefault("transcript_path", str(self.transcript(sid)))
         return self.hook("ask-guard", session_id=sid, hook_event_name="PreToolUse", tool_name="Bash",
                          tool_input={"command": cmd}, **kw)
 
     def test_a_card_to_the_owner_is_refused_in_cli(self):
         inbox.set_mode(self.ROLE, "cli")
+        self.typed()
         for cmd in ('aimost post --via it --ask "Merge X?" "1" "2"',
                     'aimost post --via it --to owner1 --ask "Merge X?" "1" "2"',
                     'cd /tmp && aimost post --ask q.json --to owner1,bob',
@@ -1637,6 +1646,7 @@ class AskGuard(HookTest):
 
     def test_the_card_refusal_names_the_mirror(self):
         inbox.set_mode(self.ROLE, "cli")
+        self.typed()
         r = self.card(self.sid, 'aimost post --via it --ask "Merge X?" "1" "2"')
         out = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
         for needle in ("terminal question dialog", "end the turn", "the bridge posts the question's mirror in chat itself",
@@ -1654,11 +1664,39 @@ class AskGuard(HookTest):
         self.assertEqual(self.card(self.sid, 'aimost post --ask "q" "1"', agent_id="sub").stdout, "", "a subagent")
 
     def test_passes(self):
-        self.assertEqual(self.ask(self.session("nobot")).stdout, "", "admitted, no bot")
-        self.assertEqual(self.ask(self.session("other")).stdout, "", "not admitted")
+        self.assertEqual(self.ask(self.typed(self.session("nobot"))).stdout, "", "admitted, no bot, the owner sits")
+        self.assertEqual(self.ask(self.typed(self.session("other"))).stdout, "", "not admitted, the owner sits")
         self.assertEqual(self.ask(self.sid, agent_id="sub").stdout, "", "subagent")
         inbox.set_mode(self.ROLE, "cli")
-        self.assertEqual(self.ask(self.sid).stdout, "", "CLI mode — the terminal is the way")
+        self.typed()
+        self.assertEqual(self.ask(self.sid).stdout, "", "CLI mode, the owner sits — the terminal is the way")
+
+    def test_cli_asks_in_the_terminal_where_the_owner_sits(self):
+        inbox.set_mode(self.ROLE, "cli")
+        self.typed(offset_s=-300)
+        self.box.put("yes", sender="owner1", kind="answer", via="it", role="owner", thread="t1")
+        self.box.unread(ack=True)
+        self.assertEqual(self.ask(self.sid).stdout, "", "a later chat word does not move the question of a cli session")
+
+    def test_cli_asks_in_chat_where_nobody_sits(self):
+        """A reminder woke the session at night; nobody typed into it for an hour."""
+        inbox.set_mode(self.ROLE, "cli")
+        self.typed(offset_s=-3600)
+        self.append(self.sid, self.user("peer", f"aimost dispatch → {self.ROLE}: 1 new in inbox — /inbox"))
+        r = self.ask(self.sid)
+        self.assertTrue(self.denied(r))
+        self.assertIn("aimost post --via it --to owner1 --ask", r.stdout)
+        self.assertEqual(self.card(self.sid, 'aimost post --via it --to owner1 --ask "Ship at 17:45?" "1" "2"').stdout, "",
+                         "the card the refusal asks for passes")
+
+    def test_a_card_passes_in_cli_where_nobody_sits(self):
+        for role in (self.ROLE, "nobot"):
+            sid = self.typed(self.session(role), offset_s=-3600)
+            inbox.set_mode(role, "cli")
+            for cmd in ('aimost post --via it --ask "Merge X?" "1" "2"', 'aimost post --to owner1 --ask "Merge X?" "1"'):
+                self.assertEqual(self.card(sid, cmd).stdout, "", (role, cmd))
+            self.typed(sid)
+            self.assertTrue(self.denied(self.card(sid, 'aimost post --ask "Merge X?" "1" "2"')), f"{role}: the owner sits")
 
     def test_global_mode_does_not_change_where_the_question_goes(self):
         inbox.set_mode(self.ROLE, "chat")
@@ -1669,6 +1707,7 @@ class AskGuard(HookTest):
         self.assertEqual(self.card(self.sid, 'aimost post --via it --ask "Merge X?" "1" "2"').stdout, "",
                          "own chat label allows the card under a global cli")
         inbox.set_mode(self.ROLE, "cli")
+        self.typed()
         inbox.set_global_mode("chat")
         self.assertEqual(self.ask(self.sid).stdout, "", "own cli label under a global chat still asks in the terminal")
         self.assertTrue(self.denied(self.card(self.sid, 'aimost post --via it --ask "Merge X?" "1" "2"')))
@@ -1822,15 +1861,11 @@ class NoChat(SessionTest):
 
 
 class AskGuardAuto(AskGuard):
-    """No label: the question goes where the owner spoke last in this turn (terminal) or in chat."""
+    """No label: the question goes to the terminal where the owner sits and spoke last there, else to chat."""
 
     def setUp(self):
         super().setUp()
         inbox.set_mode(self.ROLE, "auto")
-
-    def ask(self, sid, **kw):
-        kw.setdefault("transcript_path", str(self.transcript(sid)))
-        return super().ask(sid, **kw)
 
     def owner_event(self, kind="answer", thread="t1"):
         box = inbox.Inbox(self.ROLE)
@@ -1886,11 +1921,27 @@ class AskGuardAuto(AskGuard):
         self.assertIn("--thread t2", r.stdout)
 
     def test_recent_typing_counts_in_a_later_turn(self):
-        """l17 28.11: typed into the terminal 13 minutes ago, then a session's message started a new turn — the terminal."""
+        """Typed at 18:05; at 18:12 a session's message started a new turn — within the 600 s window, the terminal."""
         self.owner_event(kind="answer", thread="t0")
-        self.append(self.sid, self.user("human", "do X", offset_s=-5), self.user("peer", "from a session"))
-        (paths.marks_dir() / f"{self.ROLE}.owner-at").write_text(f"{int(time.time()) - 60} it t0\n")
+        self.append(self.sid, self.user("human", "do X", offset_s=-420), self.user("peer", "from a session"))
+        (paths.marks_dir() / f"{self.ROLE}.owner-at").write_text(f"{int(time.time()) - 480} it t0\n")
         self.assertEqual(self.ask(self.sid).stdout, "", "typed after the latest chat word, within the window")
+
+    def test_typing_older_than_the_window_asks_in_chat(self):
+        """Typed at 18:05; at 18:18 a session's message started a new turn — past the 600 s window, chat."""
+        self.append(self.sid, self.user("human", "do X", offset_s=-780), self.user("peer", "from a session"))
+        r = self.ask(self.sid)
+        self.assertTrue(self.denied(r))
+        self.assertIn("--to owner1 --ask", r.stdout)
+
+    def test_a_long_turn_does_not_extend_the_window(self):
+        """A task typed at 18:05, the same turn still runs at 18:17 — chat, unless the owner typed into it at 18:10."""
+        self.append(self.sid, self.user("human", "do X", offset_s=-720), {"type": "assistant"})
+        r = self.ask(self.sid)
+        self.assertTrue(self.denied(r))
+        self.assertIn("--to owner1 --ask", r.stdout)
+        self.append(self.sid, self.queued("human", -420))
+        self.assertEqual(self.ask(self.sid).stdout, "", "typed into the running turn seven minutes ago")
 
     def test_turn_from_another_session_asks_in_chat(self):
         self.append(self.sid, self.user("human", "do X", offset_s=-3600), self.user("peer", "from a session"))
@@ -1911,6 +1962,106 @@ class AskGuardAuto(AskGuard):
             r = self.ask(self.sid)
             self.assertTrue(self.denied(r), g)
             self.assertIn("--thread t1", r.stdout)
+
+
+class AskGuardNoBot(HookTest):
+    """authority: "A role without a bot asks in chat where the owner does not sit" — whatever its mode label."""
+    ROLE = "probe"
+    typed, ask = AskGuard.typed, AskGuard.ask
+
+    def setUp(self):
+        super().setUp()
+        (paths.config_dir() / "connections").mkdir(parents=True)
+        (paths.config_dir() / "default").write_text("it\n")
+        inbox.set_mode(self.ROLE, "auto")
+
+    def connection(self, name, *lines, **bots):
+        """A connection with these extra lines and the bots ``role=token``."""
+        (paths.config_dir() / "connections" / f"{name}.env").write_text(
+            "\n".join(("URL=http://127.0.0.1:1", f"OWNER=owner-{name}", "TEAM=t") + lines) + "\n")
+        d = paths.config_dir() / "bots" / name
+        d.mkdir(parents=True, exist_ok=True)
+        for role, tok in bots.items():
+            (d / role).write_text(tok)
+
+    def refusal(self, sid=None):
+        r = self.ask(sid or self.sid)
+        self.assertTrue(self.denied(r), r)
+        out = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertNotIn("/session-config mode cli", out, "cli is no way out")
+        return out
+
+    def test_refused_with_a_relay_card_where_the_owner_does_not_sit(self):
+        self.connection("it", "SESSIONS=probe", "ASK_MIRROR_VIA=r", "ASK_RELAY_ROLE_probe=infra")
+        self.connection("r", "SESSIONS=probe", "RELAY=relay", relay="tok")
+        self.typed(offset_s=-3600)
+        self.append(self.sid, self.user("human", "/inbox"))
+        for label in ("auto", "chat"):
+            inbox.set_mode(self.ROLE, label)
+            out = self.refusal()
+            self.assertIn('aimost post --via r --to owner-r --ask "Ship at 17:45?"', out, label)
+            self.assertNotIn("aimost inbox put", out, "one way is named: the first that applies")
+
+    def test_refused_with_the_mediator(self):
+        self.connection("it", "SESSIONS=other", "RELAY=relay", "ASK_RELAY_ROLE_infra-lead=infra", relay="tok")
+        out = self.refusal(self.session("infra-lead"))
+        self.assertIn('aimost inbox put infra --from infra-lead "Ship at 17:45?"', out)
+        self.assertIn("information, not a permission", out)
+        for word in ("merge", "deploy", "production"):
+            self.assertIn(word, out)
+        self.assertNotIn("aimost post", out)
+
+    def test_the_mediator_of_the_roles_own_connection_goes_first(self):
+        self.connection("it", "SESSIONS=other", "ASK_RELAY_ROLE_probe=infra")
+        self.connection("b", "SESSIONS=probe", "ASK_RELAY_ROLE_probe=helper")
+        self.assertIn("aimost inbox put helper --from probe", self.refusal())
+
+    def test_refused_naming_both_settings(self):
+        self.connection("it", "SESSIONS=probe")
+        out = self.refusal()
+        self.assertIn("ASK_MIRROR_VIA", out)
+        self.assertIn("ASK_RELAY_ROLE_probe", out)
+
+    def test_allowed_where_the_owner_sits(self):
+        from aimost import askstore
+        self.connection("it", "SESSIONS=probe", "RELAY=relay", relay="tok")
+        self.typed(offset_s=-120)
+        self.box.put("yes", sender="owner-it", kind="answer", via="it", role="owner", thread="t1")
+        self.box.unread(ack=True)
+        dialog = {"questions": [{"question": "Ship at 17:45?", "options": [{"label": "yes"}, {"label": "no"}]}]}
+        r = self.hook("ask-guard", hook_event_name="PreToolUse", tool_name="AskUserQuestion", tool_use_id="tu1",
+                      tool_input=dialog, transcript_path=str(self.transcript(self.sid)))
+        self.assertEqual(r.stdout, "", "a later chat word does not matter")
+        (rec,) = askstore.asks(self.ROLE).values()
+        self.assertEqual((rec["asked"], rec["tool"], rec["via"]), ("terminal", "tu1", "it"), "mirrored as before")
+
+    def test_label_cli_does_not_keep_the_dialog(self):
+        self.connection("it", "SESSIONS=probe", "RELAY=relay", relay="tok")
+        self.typed(offset_s=-3600)
+        inbox.set_mode(self.ROLE, "cli")
+        self.assertIn("aimost post --via it --to owner-it --ask", self.refusal())
+
+    def test_a_bot_on_another_connection_counts(self):
+        from aimost import mirror
+        self.connection("it", "SESSIONS=probe", "RELAY=relay", relay="tok")
+        self.connection("b", "SESSIONS=probe", probe="tok-b")
+        r = self.ask(self.sid)
+        self.assertTrue(self.denied(r))
+        self.assertIn("aimost post --via b --to owner-b --ask", r.stdout)
+        self.box.put("yes", sender="owner-it", kind="answer", via="it", role="owner", thread="t1")
+        self.box.unread(ack=True)
+        self.assertIn("aimost post --via b --to owner-b --ask", self.ask(self.sid).stdout,
+                      "the chat word came where the role has no bot: its thread is not named")
+        self.assertEqual(mirror.poster_of(self.ROLE).conn["NAME"], "b", "the mirror goes by the same lookup")
+
+    def test_a_bot_where_the_role_is_not_admitted_does_not_count(self):
+        self.connection("it", "SESSIONS=probe", "RELAY=relay", relay="tok")
+        self.connection("b", "SESSIONS=other", probe="tok-b")
+        self.assertIn("aimost post --via it --to owner-it --ask", self.refusal())
+
+    def test_passes_as_every_question(self):
+        self.connection("it", "SESSIONS=probe")
+        self.assertEqual(self.ask(self.sid, agent_id="sub").stdout, "", "a subagent")
 
 
 # ── the guards' harness facts come from the bundled adapter (authority and delivery: guard-seam) ────────────────────────

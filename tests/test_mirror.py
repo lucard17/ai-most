@@ -54,6 +54,10 @@ class MirrorWorld(ChatWorld, IsolatedTest):
             inbox.set_mode(role, "cli")
         inp = dict(session_id="s1", hook_event_name="PreToolUse", tool_name="AskUserQuestion", tool_use_id=tool,
                    tool_input=tool_input, **kw)
+        # the owner sits in the session: they typed into it a minute ago, so the ask guard lets the dialog through
+        inp.setdefault("transcript_path", str(self.tmp / "typed.jsonl"))
+        with open(inp["transcript_path"], "a") as f:
+            f.write(json.dumps(SessionTest.user("human", "do X", offset_s=-60)) + "\n")
         return hooks.run("ask-guard", json.dumps(inp), harness="claude")
 
     def answered(self, answers, tool="tu1", tool_input=DIALOG):
