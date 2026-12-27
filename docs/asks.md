@@ -133,7 +133,7 @@ A confirmation (`aimost confirm`) has no mirror and no answer outside its *card*
 | `ASK_MIRROR_ROLES` | A connection key | — | `<role pattern>=<place>,…`, for example `review-*=thread,ops=channel:ops-room`; the first match wins. |
 | `ASK_MIRROR_VIA` | A key of the default connection | the default connection | The connection whose relay posts the mirrors of roles without a *bot*. |
 | `ASK_RELAY_ROLE_<role>` | A key of the role's own connection, else of the default connection | — | The mediator: the role that takes the questions of a role without a *bot* and without a relay. |
-| `AIMOST_ASK_TERMINAL_S` | The environment | 600 | Seconds after their last typing during which the *owner* sits in a session. |
+| `AIMOST_ASK_TERMINAL_S` | The environment | 600 | Seconds after their last typing during which the *owner* sits in a session; a value that is not a positive number reads as the default. |
 | `AIMOST_MIRROR_TIMEOUT_S` | The environment | 5 | Seconds the hook gives the *card* request. |
 | `AIMOST_MIRROR_THREAD_H` | The environment | 24 | How old the role's chat thread may be and still take the mirror. |
 | `AIMOST_MIRROR_DIALOG_MAX_H` | The environment | 12 | After this many hours an open dialog with no trace of its end is closed as an orphan. |

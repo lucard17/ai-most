@@ -188,6 +188,7 @@ An answer, a decline, a discussion, a question about the card and a sent batch a
 
 A role's question goes to the terminal only where the owner sits in its session; anywhere else the `ask-guard` hook refuses the harness's own terminal dialog and shows the way to ask in chat.
 The owner sits in a session while less than `AIMOST_ASK_TERMINAL_S` (600 seconds) has passed since they last typed into it, in whatever turn: a turn that runs longer does not extend it.
+A typing time more than a minute in the future does not count: the clock was stepped back since.
 `aimost ask place <role>` answers the same question for other tools ([asks.md](asks.md)).
 
 For a role with a bot, the session's mode decides first: `cli` or `chat` set by the owner, else `auto`.
@@ -227,6 +228,10 @@ A tool's own slash commands go into `<config>/lifecycle` instead, one name per l
 The guard works both ways.
 Where the owner sits and the terminal is the place — mode `cli`, or `auto` with a bot when the owner typed last — a shell command `aimost post … --ask` addressed to the owner (no `--to`, or a `--to` that names the owner) is refused with a hint to ask in the terminal and end the turn.
 Where the owner does not sit, the card passes whatever the mode: it is the only way to ask.
+
+The confirmation guard's hint follows the same place.
+In mode `cli` it sends the session to the terminal only where the owner sits, and elsewhere to a confirmation by button.
+A role without a bot has no confirmation: where the owner does not sit, the hint names the way to ask above and says that an answer is not a confirmation, so the command stays refused in that turn.
 A question to other people (`--to` without the owner), `aimost confirm` and a post without `--ask` pass.
 
 A card `--ask` is for people: a bot in `--to` is refused with exit code 6, and the hint says how a bot or a role is asked — mention its bot in the thread, or `aimost inbox put <role>`.
