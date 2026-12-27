@@ -33,8 +33,8 @@ A session is woken at most once per AIMOST_WAKE_MIN_S (120 s) unless it has read
 inbox lines that arrived since the last wake —
 except a closed session of a harness that reports its end, with unread events, that was last woken by a message (it ended
 meanwhile): it is resumed, a repeated resume at most every AIMOST_RESUME_RETRY_S (900 s); a fire-and-forget role is
-re-fired only per batch of new events. A session in CLI mode is woken only for an unread local peer message, a reminder or an
-answer, and only when it is live and idle (never launched). Due reminders (``reminders``) are put into their inboxes at the start
+re-fired only per batch of new events. A session in CLI mode is woken only for an unread local peer message, a reminder, an
+answer or the owner's words in the thread of a question the role has open, and only when it is live and idle (never launched). Due reminders (``reminders``) are put into their inboxes at the start
 of each pass; one unread AIMOST_REMIND_ALERT_S (600 s) after it was written is told to the owner, once per firing. A wake that failed to launch is retried on
 the next pass; a launched wake is never retried by itself — the log says whether the inbox cursor moved within
 AIMOST_WAKE_VERIFY_S (300 s); a resume of a liveness adapter is also asked once, on the first pass AIMOST_WAKE_SETTLE_S
@@ -68,7 +68,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from . import activity, adapters, claude_store, connections, inbox, notices, paths, trace, turn_origin
+from . import activity, adapters, askstore, claude_store, connections, inbox, notices, paths, trace, turn_origin
 
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
 
@@ -1106,9 +1106,25 @@ def _peer_lines(box: inbox.Inbox) -> List[int]:
     """Line numbers of the unread local peer events: kind ``message`` (or none), no ``via`` (put on this machine by
     another session — a chat event carries the connection), not held; and every ``reminder`` and ``answer``, with or
     without ``via`` — the session asked in chat because nobody sat at its terminal, and waits for that answer (one its
-    dialog already told is not among ``_visible``)."""
-    return [i for i, e in box._visible() if not e.get("held") and (
-        e.get("kind") in ("reminder", "answer") or (e.get("kind", "message") == "message" and not e.get("via")))]
+    dialog already told is not among ``_visible``). So do the owner's words (``message``, ``question``) in the thread of a
+    question the role has open: a person often answers with words. A card at the root of a channel or a direct message is
+    itself the root of its thread, so its post id counts too. The question registry is read only when such words are
+    there."""
+    asked: Optional[Set[Tuple[str, str]]] = None
+    out = []
+    for i, e in box._visible():
+        kind, via = e.get("kind", "message"), e.get("via")
+        if e.get("held"):
+            continue
+        if kind in ("reminder", "answer") or (kind == "message" and not via):
+            out.append(i)
+        elif kind in ("message", "question") and e.get("role") == "owner" and via and e.get("thread"):
+            if asked is None:
+                asked = {(str(r.get("via")), str(t)) for r in askstore.open_asks(box.name)
+                         for t in (r.get("thread"), r.get("post")) if t}
+            if (str(via), str(e["thread"])) in asked:
+                out.append(i)
+    return out
 
 
 def _floor(box: inbox.Inbox, last: int, now: int) -> bool:
@@ -1138,7 +1154,7 @@ def _cli_peer_wake(box: inbox.Inbox, peers: List[int], ask, source: str = "") ->
         return
     if st == "none":
         if _hourly(box.dir / f"{name}.cli-log"):
-            log(f"{name}: cli, {len(peers)} unread peer message(s) or answer(s), no live session — leaving it alone")
+            log(f"{name}: cli, {len(peers)} unread peer message(s), answer(s) or words beside a question, no live session — leaving it alone")
         _skip(box, "cli-no-live", source=source)
         return
     if st == "waiting":

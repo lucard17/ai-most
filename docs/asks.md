@@ -14,7 +14,7 @@ The *owner* picks "tonight" in the terminal; the *card* reads `⏹ Question canc
 The ask guard decides where the *owner* is asked (`docs/authority.md`): in the terminal only where the *owner* sits in the session, which means they typed into it less than `AIMOST_ASK_TERMINAL_S` seconds ago.
 There a session labelled `cli` asks in the terminal, one labelled `chat` in chat, and one in `auto` where the *owner* spoke last; a role without a *bot* asks in the terminal whatever its label.
 Where the *owner* does not sit, the dialog is refused, for the label `cli` too, and the refusal shows the way to ask in chat.
-The answer to such a *card* wakes an idle live session even in `cli`.
+The answer to such a *card* wakes an idle live session even in `cli`, and so do the *owner*'s words in the thread of the open question.
 Where the terminal is the place, the session asks with the terminal dialog and ends its turn; its own `aimost post --ask` to the *owner* is refused there, because the *[bridge](glossary.md#bridge)* posts the question's mirror itself and a second *card* would split the answers.
 A question to other people (`--to` without the *owner*) goes as a *card* as before.
 

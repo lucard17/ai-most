@@ -225,6 +225,9 @@ An input of that session with the same hash within 30 seconds of `at` is not the
 The bridge only reads the file and ignores a line it cannot read; the tool drops its lines older than a day itself, by writing a new file and renaming it over the old one.
 A tool's own slash commands go into `<config>/lifecycle` instead, one name per line.
 
+The peer guard reads the same list: a listed text, at the start of a turn or typed into a running one, does not clear the peer mark, so a tool that types "go on" does not lift the read-only limit of a peer's turn.
+The same text typed by the owner and not listed clears it, and so does a lifecycle command, as before: a session that compacts itself in the middle of a turn goes on after `/wake-up`.
+
 The guard works both ways.
 Where the owner sits and the terminal is the place — mode `cli`, or `auto` with a bot when the owner typed last — a shell command `aimost post … --ask` addressed to the owner (no `--to`, or a `--to` that names the owner) is refused with a hint to ask in the terminal and end the turn.
 Where the owner does not sit, the card passes whatever the mode: it is the only way to ask.

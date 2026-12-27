@@ -125,13 +125,25 @@ def origin(path: str) -> Tuple[str, int]:
 def owner_typed_since(path: str, since: float) -> bool:
     """The owner typed into the terminal mid-turn at or after ``since``: Claude Code merges such input into the running
     turn as an ``attachment`` of type ``queued_command`` with ``origin.kind=human`` (messages of sessions are ``peer``).
-    A chat post cannot produce such a record."""
+    A chat post cannot produce such a record; a text a tool typed (``typed-auto.jsonl``) is not the owner's."""
+    auto: Optional[List[Tuple[str, float]]] = None
     for r in tail(path):
         a = r.get("attachment") or {}
         if r.get("type") == "attachment" and a.get("type") == "queued_command" \
                 and (a.get("origin") or {}).get("kind") == "human" and ts(r) >= int(since):
-            return True
+            auto = _typed_auto(Path(path).stem) if auto is None else auto
+            if not _by_tool(a.get("prompt"), ts(r), auto):
+                return True
     return False
+
+
+def tool_started(path: str) -> bool:
+    """The current turn was started by a text a tool typed into the pane (``typed-auto.jsonl``): ``origin`` calls it
+    ``human``, as the transcript does, and a guard that asks for the owner's words must not take it for them."""
+    recs = tail(path)
+    i = turn_start(recs)
+    return i is not None and _by_tool((recs[i].get("message") or {}).get("content"), ts(recs[i]),
+                                      _typed_auto(Path(path).stem))
 
 
 # Session-lifecycle commands that tools print into the pane (a restart prints /wake-up, self-compaction /compact and
@@ -212,6 +224,14 @@ def _sha16(content: object) -> str:
     return hashlib.sha256(content.rstrip().encode("utf-8", "replace")).hexdigest()[:16]
 
 
+def _by_tool(content: object, at: int, auto: List[Tuple[str, float]]) -> bool:
+    """The input is one of the typings ``auto`` a tool listed: the same text, at most ``TYPED_AUTO_S`` apart."""
+    if not auto:
+        return False
+    sha = _sha16(content)
+    return any(h == sha and abs(at - t) <= TYPED_AUTO_S for h, t in auto)
+
+
 def typed_in_turn(path: str, harness: str = "claude") -> int:
     """When the owner last typed into the session in the current turn (epoch; 0 — not in this turn): the turn start when it
     is ``human``, else the newest mid-turn ``queued_command`` of ``origin.kind=human`` after it. A wake-up or a session's
@@ -234,12 +254,7 @@ def _typed(r: dict, harness: str, auto: List[Tuple[str, float]]) -> int:
         return 0
     if lifecycle_pattern(harness).match(text):
         return 0
-    at = ts(r)
-    if auto:
-        sha = _sha16(content)
-        if any(h == sha and abs(at - t) <= TYPED_AUTO_S for h, t in auto):
-            return 0
-    return at
+    return 0 if _by_tool(content, ts(r), auto) else ts(r)
 
 
 def _latest(recs: List[dict], path: str, harness: str, until: Optional[float] = None) -> int:

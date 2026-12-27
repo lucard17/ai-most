@@ -395,8 +395,8 @@ def inbox_hook(inp: dict) -> Result:
             noted.parent.mkdir(exist_ok=True)
             noted.write_text(str(total))
             return _json({"systemMessage": f"📬 {n} new in the inbox of «{name}» — /inbox (the session is in CLI mode: "
-                                           "the inbox wakes it only for a session's message, a reminder or an answer, "
-                                           "when it is idle)"})
+                                           "the inbox wakes it only for a session's message, a reminder, an answer or "
+                                           "the owner's words beside an open question, when it is idle)"})
         return PASS
     if codex and ev == "UserPromptSubmit" and label == "owner":
         # a turn the owner started answers the owner's prompt and leaves context beside it alone: its events are handed

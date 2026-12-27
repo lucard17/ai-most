@@ -76,7 +76,8 @@ def role_of(hook_input: dict) -> Optional[str]:
 
 def turn_origin(hook_input: dict, since: float) -> str:
     """Who started the current turn, from the transcript: ``owner`` when the owner typed into the terminal at or after
-    ``since`` (a turn they started after the mark, or input typed mid-turn); ``scheduled`` when a scheduled prompt
+    ``since`` (a turn they started after the mark, or input typed mid-turn; a text a tool typed and listed is
+    neither); ``scheduled`` when a scheduled prompt
     (``CronCreate``, ``/loop``) started it and the owner has not typed since; ``system`` for a prompt the harness or a
     program put in (a cross-session delivery notice, ``claude -p``, a kind not known here), the same; ``unknown`` otherwise — including for a
     chat-started turn (``owner_chat`` is never answered: the ``.chat`` mark is the source for Claude Code) and for a
@@ -89,7 +90,7 @@ def turn_origin(hook_input: dict, since: float) -> str:
             return "unknown"
         from .. import turn_origin as reader
         kind, start = reader.origin(tp)
-        if (kind == "human" and start >= int(since)) or reader.owner_typed_since(tp, since):
+        if (kind == "human" and start >= int(since) and not reader.tool_started(tp)) or reader.owner_typed_since(tp, since):
             return "owner"
         if kind in ("scheduled", "system"):
             return kind

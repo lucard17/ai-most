@@ -713,7 +713,7 @@ def mode_line(role: str, directory: Optional[Path] = None, has_bot: Callable[[st
     if value != "auto":
         since = datetime.fromtimestamp(at).strftime("%d.%m %H:%M") if at else ""
         where = "questions in the terminal while the owner sits there, else in chat; woken when idle by a session's " \
-                "message, a reminder or an answer" if value == "cli" else "questions in chat"
+                "message, a reminder, an answer or the owner's words beside an open question" if value == "cli" else "questions in chat"
         return f"{value} (since {since}; {where})" if since else f"{value} ({where})"
     m, src = mode_of(role, directory, has_bot=has_bot, background=background)
     if m == "cli":
