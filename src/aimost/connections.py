@@ -132,10 +132,14 @@ def _lock(fd: int, wait_s: Optional[float]) -> None:
             time.sleep(0.02)
 
 
+def _tmp_prefix(real: Path) -> str:
+    return f".{real.name}.aimost-tmp-"
+
+
 def _drop_stale(real: Path) -> None:
-    """Remove the temp files a killed writer of this file left: each is a copy of the secrets. Only the names
-    ``mkstemp`` makes (eight characters, so never one of a connection ``<name>.env.x``), regular files of this user."""
-    name = re.compile(re.escape("." + real.name + ".") + r"[a-z0-9_]{8}")
+    """Remove the temp files a killed writer of this file left: each is a copy of the secrets. Only the names the writer
+    itself makes (``_tmp_prefix`` and the eight characters of ``mkstemp``), regular files of this user."""
+    name = re.compile(re.escape(_tmp_prefix(real)) + r"[a-z0-9_]{8}")
     try:
         there = list(real.parent.iterdir())
     except OSError:             # a directory that cannot be listed can still be written to
@@ -149,12 +153,13 @@ def _drop_stale(real: Path) -> None:
 
 
 def rewrite(path: Path, change: Callable[[str], Optional[str]], wait_s: Optional[float] = None) -> bool:
-    """Change an existing connection file: ``change(text)`` gives the new text, or None to leave the file. The file is
-    read under a lock beside it (``<name>.env.lock``, it stays) and replaced by a rename, so no writer loses another's
-    change and a reader sees the old file or the new one. A link is followed: the file it names is replaced. ``change``
-    runs with the lock held: no network, no waiting for a person in it. ``wait_s`` limits the wait for the lock (``Busy``); without it the call waits: admission
-    and the renames stand in the middle of a longer job, which a refusal here would leave half done. True when the file
-    changed."""
+    """Change an existing connection file: ``change(text)`` gives the new text, or None to leave the file.
+
+    The file is read under a lock beside it (``<name>.env.lock``, it stays) and replaced by a rename, so no writer loses
+    another's change and a reader sees the old file or the new one. A link is followed: the file it names is replaced.
+    ``change`` runs with the lock held: no network, no waiting for a person in it. ``wait_s`` limits the wait for the lock
+    (``Busy``); without it the call waits: admission and the renames stand in the middle of a longer job, which a refusal
+    here would leave half done. True when the file changed."""
     real = Path(os.path.realpath(str(path)))
     real.stat()                 # no file: raise before a lock file is made for it
     lock = os.open(str(real) + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
@@ -176,7 +181,7 @@ def _replace_text(p: Path, text: str) -> None:
     a failure. Where the system refuses the group, the mode loses the group's bits: they were meant for another group."""
     data, st = text.encode("utf-8"), p.stat()
     mode = stat.S_IMODE(st.st_mode)
-    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix="." + p.name + ".")
+    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=_tmp_prefix(p))
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
