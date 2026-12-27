@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -57,6 +60,15 @@ class World(IsolatedTest):
         self.assertEqual(r.returncode, rc, out)
         self.assertNotIn("Traceback", out)
         return out
+
+    def inside(self, *args: str, rc: int = 0) -> str:
+        """The same in this process, where a test can patch what the command calls."""
+        from aimost import cli_connection
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            got = cli_connection.main(list(args))
+        self.assertEqual(got, rc, out.getvalue())
+        return out.getvalue()
 
     def refused(self, *args: str, says: str, rc: int = 2, input: str = None) -> str:
         before = self.file.read_bytes()
@@ -130,6 +142,40 @@ class Show(World):
         self.assertIn("line 2: not a setting\nline 3: not a setting\n", out)
         self.assertIn("URL=https://chat.example.org  (", out)
         self.assertEqual(json.loads(self.run_("show", "work", "--json"))["not_settings"], [2, 3])
+
+    def test_an_at_sign_after_a_cut_comment(self):
+        self.write("URL=https://ann:12 #w@chat.example.org\n")
+        out = self.run_("show", "work")
+        self.assertIn("URL: set", out)
+        self.assertNotIn("ann", out)
+
+    def test_a_base32_tail_is_not_a_setting(self):
+        self.write("OWNER=ann\nMFRGGZDF==\nONSWG4TF====  \nHOURS=\n")
+        for flag in ((), ("--json",)):
+            out = self.run_("show", "work", *flag)
+            for x in ("MFRGGZDF", "ONSWG4TF"):
+                self.assertNotIn(x, out)
+        self.assertIn("line 2: not a setting\nline 3: not a setting\n", self.run_("show", "work"))
+
+    def test_control_characters_are_escaped(self):
+        self.write("TEAM=t\x1b[31m\tx\u202ey\x9b\n")
+        self.assertIn("TEAM=t\\x1b[31m\\tx\\u202ey\\x9b\n", self.run_("show", "work"))
+        self.assertEqual(json.loads(self.run_("show", "work", "--json"))["settings"][0]["value"],
+                         "t\\x1b[31m\\tx\\u202ey\\x9b")
+        self.assertIn("old: t\\x1b[31m", self.run_("set", "work", "TEAM", "u"))
+
+    def test_a_token_being_written_is_no_bot(self):
+        bots = self.tmp / "config" / "bots" / "work"
+        bots.mkdir(parents=True)
+        for n in ("review", ".review.ab12cd34"):
+            (bots / n).write_text("tok")
+        self.assertIn("bots: review\n", self.run_("show", "work"))
+
+    def test_an_unexpected_error_says_only_its_type(self):
+        with mock.patch.object(connections, "bots", side_effect=ValueError("s3cr3t")):
+            out = self.inside("show", "work", rc=1)
+        self.assertIn("ValueError", out)
+        self.assertNotIn("s3cr3t", out)
 
     def test_a_repeated_key_is_printed_once(self):
         self.write("OWNER=ann\nTEAM=t\nOWNER = bob\n")
@@ -239,6 +285,85 @@ class Set(World):
         p.chmod(0o600)
         self.assertNotIn("0xff", self.refused("set", "work", "EDGE_SECRET", "--from", str(p), says="UTF-8"))
 
+    def test_a_value_with_its_own_key_in_front(self):
+        for v in ("EDGE_SECRET=s3cr3t\n", "  EDGE_SECRET = s3cr3t\n", "\ufeffEDGE_SECRET=s3cr3t\n"):
+            out = self.refused("set", "work", "EDGE_SECRET", "--from", self.secret(v), says="without EDGE_SECRET=")
+            self.assertNotIn("s3cr3t", out)
+        self.refused("set", "work", "HOURS", "HOURS=mon-fri 10-19", says="without HOURS=")
+
+    def test_one_byte_order_mark_is_dropped(self):
+        self.run_("set", "work", "EDGE_SECRET", "--from", self.secret("\ufeffn3w\r\n"))
+        self.assertIn("\nEDGE_SECRET=n3w\n", self.text())
+
+    @unittest.skipIf(os.name == "nt", "POSIX owners")
+    def test_a_file_of_another_user_is_refused(self):
+        src, uid = self.secret("k"), os.getuid()
+        with mock.patch.object(os, "getuid", lambda: uid + 1):
+            self.assertIn("another user", self.inside("set", "work", "EDGE_SECRET", "--from", src, rc=2))
+        self.assertEqual(self.text(), FILE)
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell closes the descriptor")
+    def test_a_closed_standard_input(self):
+        r = subprocess.run(["sh", "-c", 'exec "$0" -m aimost connection set work EDGE_SECRET --from - <&-', sys.executable],
+                           capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=SRC, PYTHONUTF8="1"))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("standard input", r.stderr)
+        self.assertEqual(self.text(), FILE)
+
+    def test_a_held_lock_is_not_waited_for_without_end(self):
+        from aimost import cli_connection
+        self.assertEqual(cli_connection.LOCK_WAIT_S, 10)
+        fd = os.open(str(self.file) + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+        self.addCleanup(os.close, fd)
+        oslock.flock(fd, oslock.LOCK_EX)
+        with mock.patch.object(cli_connection, "LOCK_WAIT_S", 0.2):
+            t = time.monotonic()
+            for args in (("set", "work", "HOURS", "x"), ("unset", "work", "HOURS")):
+                self.assertIn("another command", self.inside(*args, rc=1))
+            self.assertLess(time.monotonic() - t, 5)
+        self.assertEqual(self.text(), FILE)
+
+    def test_a_failed_write_leaves_no_copy(self):
+        with mock.patch.object(connections.paths, "replace", side_effect=PermissionError(13, "no", "s3cr3t")):
+            self.assertNotIn("s3cr3t", self.inside("set", "work", "HOURS", "x", rc=1))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["work.env", "work.env.lock"])
+        self.assertEqual(self.text(), FILE)
+
+    def test_a_killed_writers_copy_is_removed(self):
+        """Also when the change itself changes nothing; no file but this connection's temp files goes."""
+        stay = [".work.env.x.env.ab12cd3_", "work.env.x.env", ".home.env.ab12cd3_", ".work.env.lock", ".work.env.old-copy",
+                ".workxenv.ab12cd3_"]
+        for n in stay + [".work.env.ab12cd3_", ".work.env.zzzzzzzz"]:
+            (self.dir / n).write_text("EDGE_SECRET=0ld")
+        (self.dir / ".work.env.dirdirdi").mkdir()
+        stay.append(".work.env.dirdirdi")
+        if os.name != "nt":
+            (self.dir / ".work.env.linklink").symlink_to(self.file)
+            stay.append(".work.env.linklink")
+        self.assertFalse(botadmin.admit_session(self.file, "a"))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted(stay + ["work.env", "work.env.lock"]))
+        if os.name != "nt":
+            (self.dir / ".work.env.ab12cd3_").write_text("x")
+            uid = os.getuid()
+            with mock.patch.object(os, "getuid", lambda: uid + 1):
+                botadmin.admit_session(self.file, "c")
+            self.assertTrue((self.dir / ".work.env.ab12cd3_").exists(), "another user's file")
+
+    @unittest.skipIf(os.name == "nt", "POSIX owners")
+    def test_owner_and_group_stay(self):
+        gids = [g for g in ([12345] if os.getuid() == 0 else os.getgroups()) if g != os.getgid()]
+        if not gids:
+            self.skipTest("this user has one group")
+        os.chown(str(self.file), -1, gids[0])
+        self.file.chmod(0o640)
+        self.run_("set", "work", "HOURS", "x")
+        self.assertEqual(self.file.stat().st_gid, gids[0])
+        self.assertMode(self.file.stat(), 0o640)
+        with mock.patch.object(os, "fchown", side_effect=PermissionError):
+            self.inside("set", "work", "HOURS", "y")
+        self.assertIn("HOURS=y\n", self.text(), "a failure is no failure of the change")
+        self.assertMode(self.file.stat(), 0o600, "the group is another one now: it gets nothing")
+
     def test_a_shown_key_takes_no_file(self):
         out = self.refused("set", "work", "TEAM", "--from", self.secret("t0ken"), says="argument")
         self.assertNotIn("t0ken", out)
@@ -264,7 +389,11 @@ class Set(World):
         for key, v in (("URL", "https://ann:pw@chat.example.org"), ("URL", "https://chat.example.org/?t=pw"),
                        ("URL", "https://chat.example.org/#pw"), ("EDGE_PUBLIC", "ann:pw@edge:8080")):
             self.assertNotIn("pw", self.refused("set", "work", key, v, says="address"))
+        for v in ("https://chat example.org", "ftp://chat.example.org", "ann:pw", "https://ann:12%40chat.example.org",
+                  "https://chat.example.org/a%40b", "edge:8080/x"):
+            self.refused("set", "work", "URL", v, says="address")
         self.run_("set", "work", "EDGE_PUBLIC", "edge:8080")
+        self.assertIn("new: https://chat.example.org/a%20b\n", self.run_("set", "work", "URL", "https://chat.example.org/a%20b"))
 
     def test_unset(self):
         self.write("URL=u\nOWNER=ann\nHOURS=a\n# c\nHOURS = b\nEDGE_SECRET=s3cr3t\n")
@@ -274,7 +403,12 @@ class Set(World):
         self.assertNotIn("s3cr3t", self.run_("unset", "work", "EDGE_SECRET"))
         self.assertEqual(self.text(), "URL=u\nOWNER=ann\n# c\n")
         self.assertIn("not there", self.run_("unset", "work", "HOURS"))
-        self.assertIn("not there", self.run_("unset", "work", "HOUR"))
+        out = self.run_("unset", "work", "S3CR3T")
+        self.assertIn("not there", out)
+        self.assertNotIn("S3CR3T", out)
+        self.write("URL=u\nOWNER=ann\nHOURS===\n")
+        self.assertIn("old: ==", self.run_("unset", "work", "HOURS"))
+        self.assertEqual(self.text(), "URL=u\nOWNER=ann\n")
         self.refused("unset", "work", "URL", says="does not work without")
         self.refused("unset", "work", "OWNER", says="does not work without")
 

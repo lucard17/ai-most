@@ -937,6 +937,34 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertEqual((r.returncode, env.read_bytes()), (2, before))
         self.assertIn("usage: aimost connection", r.stderr, "the command itself refuses it")
 
+    def test_a_connection_change_by_another_name_of_the_program(self):
+        self.owner_message()
+        for c in ("A=/x/bin/aimost; $A connection set work OWNER bob", '"$AI" connection unset work HOURS',
+                  "$(which aimost) connection set work OWNER bob", "`which aimost` connection set work OWNER bob",
+                  "python3 src/aimost/__main__.py connection set work OWNER bob",
+                  "aimost connection 2>&1 set work OWNER bob", "aimost 2>/dev/null connection set work OWNER bob",
+                  "aimost connection > /tmp/x set $C $K v", "aimost connection &>/tmp/x 'unset' $C $K",
+                  '$A connection 2>"$LOG" set "$C" OWNER bob', "$A connection \\\n set \\\n work \\\n OWNER bob",
+                  "$A connection set --new work MY_KEY --from /tmp/k", "$A connection set --from /tmp/k work EDGE_SECRET",
+                  "$A connection set --from=/tmp/k -- work EDGE_SECRET", "$A connection set work --new MY_KEY",
+                  '["$A", "connection", "set", "work", "OWNER", "bob"]'):
+            self.assertTrue(self.denied(self.guard(c)), c)
+        for c in ('echo "the connection set up"', "echo the connection set up by the owner. A new one", "git log --grep 'connection set'",
+                  "aimost connection show work", "$A connection show work OWNER", "echo connection set-up HTTP",
+                  "echo connections set up HTTP", "aimost connection ls 2>&1 | grep set"):
+            self.assertFalse(self.denied(self.guard(c)), c)
+
+    def test_the_connection_patterns_are_linear(self):
+        from aimost import confirm
+        pats = [p for p in confirm.DEFAULT_CONFIRM if "connection" in p]
+        for unit in ("aimost ", "aimost connection ", "connection set ", "aimost >aimost ", "aimost connection >connection ",
+                     '"', " ", "1", "\\", "<", ">", "2>&1 ", ">a", "--from ", "--a ", "a", "A", "_", ".a", "connection set --from "):
+            for head in ("", "aimost ", "aimost.", "aimost connection ", "connection set ", "connection set work ", "aimost >"):
+                line = (head + unit * (100000 // len(unit) + 1))[:100000]
+                t = time.process_time()
+                confirm.match(line + "!", pats)
+                self.assertLess(time.process_time() - t, 1.0, (head, unit))
+
     def test_a_connection_change_passes_in_a_typed_turn(self):
         self.append(self.sid, self.user("human", "add bob"))
         r = self.guard(self.CONNECTION, transcript_path=str(self.transcript(self.sid)))
