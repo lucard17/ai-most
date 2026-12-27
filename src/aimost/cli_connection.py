@@ -26,11 +26,12 @@ import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import connections, install, paths
+from . import connections, inbox, install, paths
 
 USAGE = ("usage: aimost connection ls [--json] | show <name> [--json] | set <name> <KEY> <value> | "
          "set <name> <KEY> --from <file> | unset <name> <KEY>")
 KEY_RE = re.compile(r"[A-Z0-9_]+")
+ROLE_KEY = "ASK_RELAY_ROLE_"                 # + a role's name: the one key that is not only capitals, digits and _
 COMMENT_RE = re.compile(r"(?:^|\s)\s*#")
 ADDRESS_KEYS = ("URL", "EDGE_PUBLIC")
 LOCK_WAIT_S = 10
@@ -50,11 +51,24 @@ class Refused(Exception):
         self.code = code
 
 
+def _role_key(key: str) -> bool:
+    """``ASK_RELAY_ROLE_<role>``. ``fullmatch``: with ``match`` the ``$`` of the pattern would let a final newline through."""
+    return key.startswith(ROLE_KEY) and inbox.NAME_RE.fullmatch(key[len(ROLE_KEY):]) is not None
+
+
+def _well_formed(key: str) -> bool:
+    return KEY_RE.fullmatch(key) is not None or _role_key(key)
+
+
+def _is_shown(key: str) -> bool:
+    return key in connections.SHOWN_KEYS or _role_key(key)
+
+
 # ── rendering ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 def render(key: str, raw: str) -> Dict[str, object]:
     """One setting as it may be printed — the only way a value gets into an output. ``raw`` is the text after ``=``.
     ``value`` is there only for a shown key whose value can be cleaned; ``note`` says what was left out."""
-    row: Dict[str, object] = {"key": key, "hidden": key not in connections.SHOWN_KEYS, "set": bool(raw.strip())}
+    row: Dict[str, object] = {"key": key, "hidden": not _is_shown(key), "set": bool(raw.strip())}
     if row["hidden"]:
         return row
     cut = COMMENT_RE.search(raw)
@@ -103,7 +117,7 @@ def _settings(text: str) -> Tuple[List[Tuple[str, str, int]], List[int]]:
             continue
         kv = connections.setting(line)
         # only "=" signs after the first one: the tail of a base32 or base64 text, not a key
-        if kv is None or not KEY_RE.fullmatch(kv[0]) or (kv[1].strip() and not kv[1].strip("= ")):
+        if kv is None or not _well_formed(kv[0]) or (kv[1].strip() and not kv[1].strip("= ")):
             bad.append(n)
             continue
         raw[kv[0]] = kv[1]
@@ -171,7 +185,7 @@ def _private_value(source: str) -> str:
                 st = os.fstat(fd)
                 if not stat.S_ISREG(st.st_mode):
                     raise Refused("--from takes a regular file, or - for standard input")
-                if os.name != "nt" and st.st_uid != os.getuid():       # Windows: no uid and no mode bits to look at
+                if os.name != "nt" and st.st_uid != os.getuid():       # Windows: the profile protects the file
                     raise Refused("the file given with --from belongs to another user")
                 if os.name != "nt" and st.st_mode & 0o077:
                     raise Refused("the file given with --from is open to group or others: chmod 600 it and retry")
@@ -192,8 +206,9 @@ def _private_value(source: str) -> str:
 
 
 def _check_key(key: str) -> None:
-    if not KEY_RE.fullmatch(key) or key == "NAME":       # NAME is the connection's own name, set by the bridge
-        raise Refused("that is not a key of a connection file (capital letters, digits and _; not NAME); "
+    if not _well_formed(key) or key == "NAME":       # NAME is the connection's own name, set by the bridge
+        raise Refused("that is not a key of a connection file (capital letters, digits and _, or "
+                      "ASK_RELAY_ROLE_<role>; not NAME); "
                       "the value is a separate word")
 
 
@@ -220,7 +235,7 @@ def _check_value(key: str, value: str) -> str:
 
 def _answer(name: str, key: str, old: Optional[str], new: Optional[str]) -> None:
     """What changed (``None`` — the key is not in the file), then when it acts."""
-    if key in connections.SHOWN_KEYS:
+    if _is_shown(key):
         print(f"{name}: {key}")
         for what, raw in (("old", old), ("new", new)):
             print(f"  {what}: " + ("not in the file" if raw is None else _value_text(render(key, raw))))
@@ -237,10 +252,10 @@ def _set(name: str, key: str, value: Optional[str], source: Optional[str], new: 
     _check_key(key)
     known = [*connections.SHOWN_KEYS, *connections.HIDDEN_KEYS]
     known += [k for k, _, _ in _settings(_read(path))[0] if k not in known]
-    if key not in known and not new:
+    if key not in known and not _role_key(key) and not new:
         raise Refused(f"neither the bridge nor the file knows that key; the nearest known one is {_nearest(key, known)} "
                       "(a plugin's new key: add --new)")
-    if key in connections.SHOWN_KEYS:
+    if _is_shown(key):
         if value is None or source is not None:
             raise Refused(f"{key} is a shown key: give its value as an argument, without --from — {USAGE}")
     elif value is not None or source is None:
@@ -273,7 +288,7 @@ def _unset(name: str, key: str) -> int:
     connections.rewrite(path, change, LOCK_WAIT_S)
     if old is None:
         known = [*connections.SHOWN_KEYS, *connections.HIDDEN_KEYS]
-        print(f"{name}: " + (f"{key} is not there" if key in known else
+        print(f"{name}: " + (f"{key} is not there" if key in known or _role_key(key) else
                              f"that key is not there (the nearest known one is {_nearest(key, known)})")
               + " — nothing changed")
         return 0

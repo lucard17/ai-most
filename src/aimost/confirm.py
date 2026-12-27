@@ -73,7 +73,7 @@ _AIMOST = r"\baimost(?:\.\w+)?\b"
 _SET = r"\b(?:un)?set(?![\w.:/-])"
 _WORD = r"""[^\s;&|<>"'\\$,]+(?![^\s;&|<>"'\\$,])"""       # a whole word: giving back its tail cannot help
 _OPTS = r"(?:--(?:from(?:=|" + _GAP + r")" + _WORD + r"|[\w-]*(?![\w-]))" + _GAP + r"){0,3}"
-_KEY = r"""(?<![^\s"'\\$,])(?-i:(?=[0-9_]*[A-Z])[A-Z0-9_]{2,})(?!\w)"""   # capitals only: "connection set up by" is prose
+_KEY = r"""(?<![^\s"'\\$,])(?-i:ASK_RELAY_ROLE_|(?=[0-9_]*[A-Z])[A-Z0-9_]{2,}(?!\w))"""   # capitals: "connection set up by" is prose
 
 DEFAULT_CONFIRM = [
     r"\bterraform\s+apply\b",

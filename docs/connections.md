@@ -37,9 +37,12 @@ The value of these keys is printed:
 - the server and people: `URL`, `TEAM`, `OWNER`, `CO_OWNERS`, `CONFIRMERS`, `CHANNEL_OWNERS`, `BOT_OWNERS`, `BOT_SERVICE`;
 - admission and routing: `SESSIONS`, `SESSIONS_CWD`, `EXCLUDE`, `BOT_SHARED`, `RELAY`, `SOURCES_OWNER`, `LOOP_FREE_CHANNELS`;
 - the edge: `EDGE_PUBLIC`, `EDGE_ACCOUNT`, `EDGE_KEY_ID`;
-- questions and guards: `ASK_BUTTON`, `ASK_MIRROR`, `ASK_MIRROR_ROLES`, `ASK_MIRROR_VIA`, `PRIVATE_GUARD`;
+- questions and guards: `ASK_BUTTON`, `ASK_MIRROR`, `ASK_MIRROR_ROLES`, `ASK_MIRROR_VIA`, `ASK_RELAY_ROLE_<role>`, `PRIVATE_GUARD`;
 - status and time: `HOURS`, `PROGRESS`, `PROGRESS_STEPS`, `WAIT_NOTIFY_AS`, `WAITING_POST`, `WAITING_REMIND_AFTER_H`, `WAITING_REMIND_REPEAT_H`, `WAITING_DIGEST_AT`, `BACKFILL_DAYS`, `BACKFILL_SNOOZE_DAYS`;
 - plugins and channels: `PLUGINS`, `PLUGINS_OFF`, `GITLAB_GROUP`, `MR_CREATE_PATTERNS`, `TELEGRAM_AFTER_H`, `TELEGRAM_REPEAT_H`, `AGENTS_CHANNEL`, `ADMIN_CHANNEL`, `ADMIN_BOT`.
+
+A key is capital letters, digits and `_`.
+The one exception is `ASK_RELAY_ROLE_<role>`, whose end is a role's name: `aimost connection set work ASK_RELAY_ROLE_ops-1 ops`.
 
 An address (`URL`, `EDGE_PUBLIC`) is printed without a user name, password, query and fragment, or as `set` when it is not plainly an address.
 
@@ -58,6 +61,8 @@ Any other key that is not in the file yet is refused with the nearest known name
 
 A hidden key takes its value only from `--from`: an argument lands in the transcript, in the shell's history and in the process list.
 Write the value into a file of your own with mode 0600, run the command and delete the file; `--from -` reads standard input instead.
+A file of another user, or one open to group or others, is refused.
+On Windows the command checks only that it is a regular file, since the user's profile protects it there.
 
 ```bash
 aimost connection set work MY_PLUGIN_KEY --new --from ~/key.txt

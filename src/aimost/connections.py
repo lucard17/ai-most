@@ -60,11 +60,12 @@ BOT_RESOLVERS: List[Callable[[Connection, str], Optional[str]]] = []
 
 # The keys whose values ``aimost connection`` may print (connections spec). Every other key is hidden, one nobody listed
 # included: a new secret is safe the day it appears, and a forgotten entry here costs a hidden setting, not a leak.
+# ``ASK_RELAY_ROLE_<role>`` stands for one key per role.
 SHOWN_KEYS = (
     "URL", "TEAM", "OWNER", "CO_OWNERS", "CONFIRMERS", "CHANNEL_OWNERS", "BOT_OWNERS", "BOT_SERVICE",
     "SESSIONS", "SESSIONS_CWD", "EXCLUDE", "BOT_SHARED", "RELAY", "SOURCES_OWNER", "LOOP_FREE_CHANNELS",
     "EDGE_PUBLIC", "EDGE_ACCOUNT", "EDGE_KEY_ID",
-    "ASK_BUTTON", "ASK_MIRROR", "ASK_MIRROR_ROLES", "ASK_MIRROR_VIA", "PRIVATE_GUARD",
+    "ASK_BUTTON", "ASK_MIRROR", "ASK_MIRROR_ROLES", "ASK_MIRROR_VIA", "ASK_RELAY_ROLE_<role>", "PRIVATE_GUARD",
     "HOURS", "PROGRESS", "PROGRESS_STEPS", "WAIT_NOTIFY_AS", "WAITING_POST", "WAITING_REMIND_AFTER_H",
     "WAITING_REMIND_REPEAT_H", "WAITING_DIGEST_AT", "BACKFILL_DAYS", "BACKFILL_SNOOZE_DAYS",
     "PLUGINS", "PLUGINS_OFF", "GITLAB_GROUP", "MR_CREATE_PATTERNS", "TELEGRAM_AFTER_H", "TELEGRAM_REPEAT_H",
