@@ -1853,6 +1853,70 @@ class CliPeerWake(DispatchTest):
         self.once()
         self.assertEqual(self.n("named 'hand'"), 1)
 
+    def question(self, q="ask-1", **kw):
+        from aimost import askstore
+        askstore.ask_record("hand", dict({"q": q, "post": "card1", "via": "conn", "thread": "root1", "state": "open"}, **kw))
+
+    def words(self, thread="root1", **kw):
+        self.hand.put("yes, go on", **dict(dict(sender="owner1", role="owner", via="conn", thread=thread), **kw))
+
+    def test_the_owners_words_beside_an_open_question_wake(self):
+        self.question()
+        self.live()
+        self.words()
+        self.once()
+        self.assertEqual(self.n("named 'hand'"), 1)
+        self.assertIn("hand: 1 new in inbox", self.calls())
+        self.words(sender="colleague", role="peer")
+        self.words(thread="root2")
+        self.once()
+        self.assertEqual(self.n("named 'hand'"), 1, "a colleague there and the owner elsewhere wake nobody")
+
+    def test_words_that_wake_nobody_in_cli(self):
+        self.question()
+        self.question("ask-2", post="card2", thread="root2", state="answered")
+        self.question("ask-3", post=None, thread=None, via=None)
+        self.live()
+        self.words(sender="colleague", role="peer")
+        self.words(sender="colleague", role="person")
+        self.words(thread="root2")
+        self.words(thread="")
+        self.words(via="other")
+        self.words(kind="reaction")
+        self.once()
+        self.assertEqual(self.calls(), "")
+        self.assertEqual(self.skips_of("mode-cli"), 1)
+
+    def test_words_under_the_cards_own_post_wake(self):
+        """A card at the root of a channel or a direct message: the replies come under the card's own post id."""
+        self.question(thread=None)
+        self.live()
+        self.words(thread="card1", kind="question")
+        self.once()
+        self.assertEqual(self.n("named 'hand'"), 1)
+
+    def test_held_words_of_an_open_question_do_not_count(self):
+        self.question()
+        self.words(held=True)
+        self.live()
+        with mock.patch.object(inbox.Inbox, "hours_open", return_value=False):
+            self.once()
+        self.assertEqual(self.calls(), "")
+        with mock.patch.object(inbox.Inbox, "_visible", return_value=[(1, json.loads(self.hand._lines()[0]))]):
+            self.assertEqual(dispatch._peer_lines(self.hand), [], "held, even where the inbox shows it")
+
+    def test_the_registry_is_read_only_for_the_owners_words(self):
+        from aimost import askstore
+        self.hand.put("from a peer", sender="peer-a")
+        self.words(sender="colleague", role="peer")
+        with mock.patch.object(askstore, "open_asks", side_effect=AssertionError("read")) as reads:
+            self.assertEqual(dispatch._peer_lines(self.hand), [1])
+            reads.side_effect, reads.return_value = None, []
+            self.words()
+            self.words()
+            self.assertEqual(dispatch._peer_lines(self.hand), [1])
+            self.assertEqual(reads.call_count, 1, "once, whatever the number of events")
+
     def test_an_answer_leaves_a_closed_cli_session_alone(self):
         self.hand.put("answer to ask-1: yes", sender="owner1", kind="answer", via="conn", role="owner")
         self.set_agents([])

@@ -5,6 +5,7 @@ chat-codex, chat-hooks-nochat, chat-cli-mode (hook part), chat-ask-guard tests."
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -666,6 +667,40 @@ class PeerGuard(ChatWorld, HookTest):
         self.assertPasses("git push origin x", transcript_path=tp)
         self.assertFalse(self.mark(".peer").exists())
         self.assertPasses("git push origin main")
+
+    def listed(self, text, sid=None):
+        """A tool typed ``text`` into the session's pane now and listed it."""
+        with open(paths.marks_dir() / "typed-auto.jsonl", "a") as f:
+            f.write(json.dumps({"session": sid or self.sid, "at": time.time(),
+                                "sha16": hashlib.sha256(text.encode()).hexdigest()[:16]}) + "\n")
+
+    def test_text_a_tool_typed_does_not_clear_the_mark(self):
+        tp = str(self.transcript(self.sid))
+        for rec in (self.user, lambda kind, text: self.queued(kind, 1, text)):     # a turn of its own; mid-turn
+            self.peer_post()
+            os.utime(self.mark(".peer"), (time.time() - 5,) * 2)
+            self.append(self.sid, self.user("peer", "look", offset_s=-10))
+            self.listed("go on")
+            self.append(self.sid, rec("human", "go on"))
+            self.assertDenied("git commit -am x", transcript_path=tp)
+            self.assertTrue(self.mark(".peer").exists(), "the mark stays set")
+            self.append(self.sid, rec("human", "do X"))
+            self.assertPasses("git commit -am x", transcript_path=tp)
+            self.assertFalse(self.mark(".peer").exists(), "the owner's own text clears it")
+            self.transcript(self.sid).write_text(self.transcript(self.sid).read_text().splitlines()[0] + "\n")
+
+    def test_the_owner_typing_into_a_turn_a_tool_started_clears_the_mark(self):
+        self.peer_post()
+        os.utime(self.mark(".peer"), (time.time() - 5,) * 2)
+        self.listed("go on")
+        self.append(self.sid, self.user("human", "go on"), self.queued("human", 0, "do X"))
+        self.assertPasses("git commit -am x", transcript_path=str(self.transcript(self.sid)))
+
+    def test_a_lifecycle_command_keeps_its_effect_on_the_mark(self):
+        self.peer_post()
+        os.utime(self.mark(".peer"), (time.time() - 5,) * 2)
+        self.append(self.sid, self.user("human", "/wake-up"))
+        self.assertPasses("git commit -am x", transcript_path=str(self.transcript(self.sid)))
 
     def test_owner_turn_in_terminal_after_mark_clears_it(self):
         self.peer_post()
@@ -1508,7 +1543,7 @@ class InboxHook(HookTest):
         r = json.loads(self.ev("Stop").stdout)
         self.assertNotIn("decision", r)
         self.assertRegex(r["systemMessage"], r"1 new in the inbox of «harness» — /inbox")
-        self.assertIn("a reminder or an answer", r["systemMessage"])
+        self.assertIn("a reminder, an answer or the owner's words beside an open question", r["systemMessage"])
         self.assertEqual(self.ev("Stop").stdout, "", "nothing new — silent")
         self.box.put("more")
         self.assertNotEqual(self.ev("Stop").stdout, "")
