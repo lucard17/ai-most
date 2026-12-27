@@ -330,24 +330,36 @@ class Set(World):
         self.assertEqual(self.text(), FILE)
 
     def test_a_killed_writers_copy_is_removed(self):
-        """Also when the change itself changes nothing; no file but this connection's temp files goes."""
-        stay = [".work.env.x.env.ab12cd3_", "work.env.x.env", ".home.env.ab12cd3_", ".work.env.lock", ".work.env.old-copy",
-                ".workxenv.ab12cd3_"]
-        for n in stay + [".work.env.ab12cd3_", ".work.env.zzzzzzzz"]:
+        """Also when the change itself changes nothing; only a name the writer makes for this file goes."""
+        tmp = ".work.env.aimost-tmp-"
+        stay = [".work.env.original", ".work.env.a1b2c3d4", tmp + "original.bak", tmp + "a1b2c3", tmp[:-1], "work.env.x.env",
+                ".work.env.x.env.aimost-tmp-ab12cd3_", ".home.env.aimost-tmp-ab12cd3_", ".workxenv.aimost-tmp-ab12cd3_"]
+        for n in stay + [tmp + "ab12cd3_", tmp + "zzzzzzzz"]:
             (self.dir / n).write_text("EDGE_SECRET=0ld")
-        (self.dir / ".work.env.dirdirdi").mkdir()
-        stay.append(".work.env.dirdirdi")
+        (self.dir / (tmp + "dirdirdi")).mkdir()
+        stay.append(tmp + "dirdirdi")
         if os.name != "nt":
-            (self.dir / ".work.env.linklink").symlink_to(self.file)
-            stay.append(".work.env.linklink")
+            (self.dir / (tmp + "linklink")).symlink_to(self.file)
+            stay.append(tmp + "linklink")
         self.assertFalse(botadmin.admit_session(self.file, "a"))
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted(stay + ["work.env", "work.env.lock"]))
+        (self.dir / (tmp + "ab12cd3_")).write_text("x")
         if os.name != "nt":
-            (self.dir / ".work.env.ab12cd3_").write_text("x")
             uid = os.getuid()
             with mock.patch.object(os, "getuid", lambda: uid + 1):
                 botadmin.admit_session(self.file, "c")
-            self.assertTrue((self.dir / ".work.env.ab12cd3_").exists(), "another user's file")
+            self.assertTrue((self.dir / (tmp + "ab12cd3_")).exists(), "another user's file")
+        self.run_("set", "work", "HOURS", "x")
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), sorted(stay + ["work.env", "work.env.lock"]))
+
+    def test_the_writer_makes_the_name_it_removes(self):
+        """A writer killed between the write and the rename: its real temp file goes with the next change."""
+        with mock.patch.object(connections.paths, "replace", side_effect=KeyboardInterrupt), \
+                mock.patch.object(os, "unlink", side_effect=OSError), self.assertRaises(KeyboardInterrupt):
+            botadmin.admit_session(self.file, "c")
+        self.assertEqual(len(list(self.dir.iterdir())), 3, "the copy is left")
+        botadmin.admit_session(self.file, "c")
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["work.env", "work.env.lock"])
 
     @unittest.skipIf(os.name == "nt", "POSIX owners")
     def test_owner_and_group_stay(self):

@@ -954,6 +954,21 @@ class ConfirmGuard(ChatWorld, HookTest):
                   "echo connections set up HTTP", "aimost connection ls 2>&1 | grep set"):
             self.assertFalse(self.denied(self.guard(c)), c)
 
+    def test_a_refusal_quotes_the_start_of_a_long_pattern(self):
+        self.owner_message()
+        long = "\\bfrob\\b" + "|x" * 60
+        (paths.config_dir() / "confirm-patterns").write_text(long + "\n\\bshort\\b\n")
+        (paths.config_dir() / "confirm-deny").write_text("# hint: ask first\n" + long.replace("frob", "nope") + "\n")
+
+        def said(cmd):
+            return json.loads(self.guard(cmd).stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn(f"«{long[:80]}…»", said("frob it"))
+        self.assertIn(f"«{long.replace('frob', 'nope')[:80]}…»", said("nope it"))
+        self.assertIn("Hint: ask first", said("nope it"), "the hint is found by the whole pattern")
+        self.assertIn("«\\bshort\\b»", said("short"))
+        inbox.set_mode(self.ROLE, "cli")
+        self.assertIn(f"«{long[:80]}…»", said("frob it"))
+
     def test_the_connection_patterns_are_linear(self):
         from aimost import confirm
         pats = [p for p in confirm.DEFAULT_CONFIRM if "connection" in p]
