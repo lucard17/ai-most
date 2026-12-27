@@ -17,6 +17,8 @@ A companion project closes a dialog left open and needs the same "sits" answer, 
   - else, with `ASK_RELAY_ROLE_<role>` set, `aimost inbox put <mediator> …`, saying that the mediator's answer is information, not a permission.
 - A role with a *bot* and the label `cli` asks in the terminal only where the *owner* sits; elsewhere the dialog is refused with the way to ask in chat, and a question *card* to the *owner* passes.
 - An unread `answer` wakes a live idle session also in `cli`: without it the question would go to chat and its answer would lie unread.
+  The *owner*'s words in the thread of an open question wake it too.
+- Text a tool typed and listed no longer clears the *[peer mark](../../../docs/glossary.md#peer-mark)*.
 - Where the *owner* sits, the dialog opens as today, with its *[mirror card](../../../docs/glossary.md#mirror-card)*.
 - New `aimost ask place <role> [--transcript <path>] --json`: whether the *owner* sits in the role's session, with the times it is decided by.
 
