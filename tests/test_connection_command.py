@@ -202,12 +202,13 @@ class Show(World):
 
         def keys(title):
             part = doc.split(f"\n## {title}\n", 1)[1].split("\n## ", 1)[0]
-            return re.findall(r"`([A-Z][A-Z0-9_]+)`", "\n".join(x for x in part.splitlines() if x.startswith("- ")))
+            return re.findall(r"`([A-Z][A-Z0-9_]+(?:<role>)?)`", "\n".join(x for x in part.splitlines() if x.startswith("- ")))
         shown, hidden = keys("Shown keys"), keys("Known hidden keys")
         self.assertEqual(sorted(shown), sorted(connections.SHOWN_KEYS))
         self.assertEqual(sorted(hidden), sorted(connections.HIDDEN_KEYS))
         self.assertFalse(set(connections.SHOWN_KEYS) & set(connections.HIDDEN_KEYS))
         self.assertIn("THREAD_ROUTE", connections.HIDDEN_KEYS)
+        self.assertIn("ASK_RELAY_ROLE_<role>", shown)
 
 
 class Set(World):
@@ -390,6 +391,32 @@ class Set(World):
         self.run_("set", "work", "MY_PLUGIN_KEY", "--new", "--from", self.secret("v4lue"))
         self.run_("set", "work", "MY_PLUGIN_KEY", "--from", self.secret("v5lue"))
         self.assertTrue(self.text().endswith("\nMY_PLUGIN_KEY=v5lue\n"))
+
+    def test_a_mediator_key_names_a_role(self):
+        """The one key with another form: its end is a role's name as the inbox accepts it."""
+        key = "ASK_RELAY_ROLE_ops-1"
+        out = self.run_("set", "work", key, "ops")
+        self.assertIn("old: not in the file\n  new: ops\n", out)
+        self.assertEqual(self.text(), FILE + key + "=ops\n")
+        self.assertIn(f"\n{key}=ops\n", self.run_("show", "work"))
+        self.assertIn({"key": key, "hidden": False, "set": True, "value": "ops"},
+                      json.loads(self.run_("show", "work", "--json"))["settings"])
+        self.assertIn("argument", self.refused("set", "work", key, "--from", self.secret("t0ken"), says=key))
+        for bad in ("../x", "x/y", "a b", "ops\n", "ops\nOWNER", "a" * 81, "ops=s3cr3t", "\u043e", "<role>"):
+            out = self.refused("set", "work", "ASK_RELAY_ROLE_" + bad, "ops", says="not a key")
+            self.assertNotIn("s3cr3t", out)
+        self.refused("set", "work", "ASK_RELAY_role_ops-1", "ops", says="not a key")
+        self.refused("set", "work", "ASK_MIRROR_ops-1", "ops", says="not a key")
+        self.refused("set", "work", "ASK_RELAY_ROLE", "ops", says="ASK_RELAY_ROLE_<role>")
+        self.refused("set", "work", "ASK_RELAY_ROLE_", "ops", says="ASK_RELAY_ROLE_<role>")
+        self.assertIn("old: ops", self.run_("unset", "work", key))
+        self.assertEqual(self.text(), FILE)
+        self.assertIn(f"{key} is not there", self.run_("unset", "work", key))
+        self.write("OWNER=ann\nASK_RELAY_ROLE_../x=hunter2\nASK_RELAY_ROLE_a.b=c # hunter3\n")
+        out = self.run_("show", "work")
+        self.assertIn("ASK_RELAY_ROLE_a.b=c  (", out)
+        self.assertIn("line 2: not a setting", out)
+        self.assertNotIn("hunter", out)
 
     def test_a_value_stays_one_line(self):
         for sep in ("\u0085", "\n", "\r", "\x0b", "\x0c", "\x1c", "\u2028", "\u2029", "\t", "\x1b"):

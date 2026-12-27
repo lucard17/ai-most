@@ -947,6 +947,8 @@ class ConfirmGuard(ChatWorld, HookTest):
                   '$A connection 2>"$LOG" set "$C" OWNER bob', "$A connection \\\n set \\\n work \\\n OWNER bob",
                   "$A connection set --new work MY_KEY --from /tmp/k", "$A connection set --from /tmp/k work EDGE_SECRET",
                   "$A connection set --from=/tmp/k -- work EDGE_SECRET", "$A connection set work --new MY_KEY",
+                  "$A connection set work ASK_RELAY_ROLE_ops-1 ops", "$A connection unset work 'ASK_RELAY_ROLE_ops-1'",
+                  "$A connection set work ASK_RELAY_ROLE_$R ops",
                   '["$A", "connection", "set", "work", "OWNER", "bob"]'):
             self.assertTrue(self.denied(self.guard(c)), c)
         for c in ('echo "the connection set up"', "echo the connection set up by the owner. A new one", "git log --grep 'connection set'",
@@ -973,7 +975,7 @@ class ConfirmGuard(ChatWorld, HookTest):
         from aimost import confirm
         pats = [p for p in confirm.DEFAULT_CONFIRM if "connection" in p]
         for unit in ("aimost ", "aimost connection ", "connection set ", "aimost >aimost ", "aimost connection >connection ",
-                     '"', " ", "1", "\\", "<", ">", "2>&1 ", ">a", "--from ", "--a ", "a", "A", "_", ".a", "connection set --from "):
+                     '"', " ", "1", "\\", "<", ">", "2>&1 ", ">a", "--from ", "--a ", "a", "A", "_", ".a", "ASK_RELAY_ROLE_", "connection set --from "):
             for head in ("", "aimost ", "aimost.", "aimost connection ", "connection set ", "connection set work ", "aimost >"):
                 line = (head + unit * (100000 // len(unit) + 1))[:100000]
                 t = time.process_time()
