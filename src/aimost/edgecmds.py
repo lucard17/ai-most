@@ -228,8 +228,11 @@ def owns_bots(edge: "Edge", uid: str) -> bool:
 
 def key_text(edge: "Edge", kid: str, gen: int, fresh: bool) -> str:
     return (("Personal button key — " if fresh else "New personal button key (the previous one no longer works) — ")
-            + "put it into your bridge connection (`~/.config/aimost/connections/<connection>.env`, mode 600):\n"
+            + "put it into your bridge connection:\n"
             f"```\nEDGE_KEY_ID={kid}\nEDGE_SECRET={edge.key_for(kid, gen)}\n```\n"
+            f"`aimost connection set <connection> EDGE_KEY_ID {kid}`, then save the value of `EDGE_SECRET` alone in a "
+            "private file (mode 600), run `aimost connection set <connection> EDGE_SECRET --from <file>` and delete the "
+            "file.\n"
             "It signs buttons on posts of your bots only. Lost or leaked — `/bot-token key`.")
 
 

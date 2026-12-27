@@ -229,7 +229,7 @@ class Set(World):
             fifo = self.tmp / "fifo"
             os.mkfifo(str(fifo), 0o600)
             self.refused("set", "work", "EDGE_SECRET", "--from", str(fifo), says="regular file")
-        self.refused("set", "work", "EDGE_SECRET", "--from", str(self.tmp), says="set")
+        self.refused("set", "work", "EDGE_SECRET", "--from", str(self.tmp), says="regular file")
         for bad, says in (("", "empty"), ("\n", "empty"), ("s3a\ns3b\n", "line"), ("s3a # s3b", "#")):
             out = self.refused("set", "work", "EDGE_SECRET", "--from", self.secret(bad), says=says)
             self.assertNotIn("s3a", out)
@@ -258,6 +258,7 @@ class Set(World):
         for sep in ("\u0085", "\n", "\r", "\x0b", "\x0c", "\x1c", "\u2028", "\u2029", "\t", "\x1b"):
             self.refused("set", "work", "HOURS", f"mon-fri 10-19{sep}CONFIRMERS=ops:eve", says="line")
         self.refused("set", "work", "HOURS", "mon-fri 10-19 # CONFIRMERS", says="#")
+        self.refused("set", "work", "HOURS", "#a #b", says="#")
 
     def test_an_address_with_credentials_is_refused(self):
         for key, v in (("URL", "https://ann:pw@chat.example.org"), ("URL", "https://chat.example.org/?t=pw"),

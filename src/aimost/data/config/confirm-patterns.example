@@ -12,3 +12,4 @@
 \bssh\b.*\b(systemctl|service)\s+(restart|stop|start|reload)\b
 \bssh\b.*\bdocker(\s+compose)?\s+(restart|stop|start|up|down|rm|kill)\b
 /api/v2/silences|amtool\s+silence\s+(add|expire|update)
+\baimost(\.\w+)?[\s"'\\$,]+connection[\s"'\\$,]+(un)?set\b

@@ -1168,6 +1168,8 @@ def _aimost(args: List[str], ctx: PeerContext) -> Optional[str]:
     sub = args[0] if args else ""
     if sub == "remind":
         return _remind(args[1:], ctx)
+    if sub == "connection" and args[1:2] in (["ls"], ["show"]):   # these two print no secret; any other word may write
+        return None
     if sub not in AIMOST_READ:
         return f"aimost {sub}"
     if sub == "inbox" and args[1:2] == ["mode"] and len([x for x in args if not x.startswith("-")]) > 3:

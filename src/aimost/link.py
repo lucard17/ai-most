@@ -212,8 +212,9 @@ class Link:
             self.ctx = linkctx.context(c)          # bots, ids, handles, owner, co-owners — shared with ``waiting``
         except linkctx.OwnerGone as e:
             if isinstance(e, linkctx.OwnerNotTheirs):
-                raise SystemExit(f"aimost link: [{self.name}] {e} — if {e.holder} is the owner, set OWNER={e.holder} in "
-                                 f"connections/{self.name}.env, else write the owner's id into `link/{self.name}.owner.json` "
+                raise SystemExit(f"aimost link: [{self.name}] {e} — if {e.holder} is the owner, run "
+                                 f"`aimost connection set {self.name} OWNER {e.holder}`, else write "
+                                 f"the owner's id into `link/{self.name}.owner.json` "
                                  f"in the state directory ({{\"login\": \"{c.get('OWNER')}\", \"id\": \"<owner id>\"}}); "
                                  f"then restart the bridge")
             raise SystemExit(f"aimost link: [{self.name}] {e} — the memory is "
@@ -223,13 +224,13 @@ class Link:
             if e.code != 404:
                 raise
             raise SystemExit(f"aimost link: [{self.name}] OWNER={c.get('OWNER')} is not on the server — renamed? "
-                             f"Fix OWNER in connections/{self.name}.env and restart the bridge")
+                             f"Run `aimost connection set {self.name} OWNER <login>` and restart the bridge")
         self.bots, self.ids, self.handle = self.ctx.bots, self.ctx.ids, self.ctx.handle
         self.owner, self.users = self.ctx.owner, self.ctx.users
         if not self.ctx.edge_id():
             log(f"[{self.name}] EDGE_ACCOUNT is {'not resolved' if c.get('EDGE_ACCOUNT') else 'not set'} — no button press "
-                f"and no command post is accepted: set EDGE_ACCOUNT=<login of the edge's account> in connections/"
-                f"{self.name}.env and run `aimost setup`")
+                f"and no command post is accepted: run `aimost connection set {self.name} EDGE_ACCOUNT "
+                f"<login of the edge's account>`, then `aimost setup`")
         try:
             jsave(state_dir() / f"{self.name}.handles.json", self.handle)
         except OSError:

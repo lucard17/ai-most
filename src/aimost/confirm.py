@@ -76,6 +76,7 @@ DEFAULT_CONFIRM = [
     r"\bssh\b.*\b(systemctl|service)\s+(restart|stop|start|reload)\b",
     r"\bssh\b.*\bdocker(\s+compose)?\s+(restart|stop|start|up|down|rm|kill)\b",
     r"/api/v2/silences|amtool\s+silence\s+(add|expire|update)",
+    r"""\baimost(\.\w+)?[\s"'\\$,]+connection[\s"'\\$,]+(un)?set\b""",   # whose word counts (authority spec)
 ]
 DEFAULT_DENY = [
     r"\b(psql|mysql|mariadb|clickhouse-client|mongosh)\b.*\b(insert|update|delete|alter|drop|truncate|create|grant|revoke)\b",
