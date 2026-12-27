@@ -1,0 +1,81 @@
+# Read and change a connection
+
+A connection file (`<config>/connections/<name>.env`) holds settings next to secrets.
+A session that opens it to read one setting prints every secret into its transcript, so `aimost connection` reads and changes the file and never prints a secret.
+The behaviour is specified in `openspec/specs/connections/spec.md`.
+
+```bash
+aimost connection ls                                     # the connections, the default one marked
+aimost connection show work                              # every key, the value only of a shown one
+aimost connection set work HOURS "mon-fri 10-19"         # one shown key
+aimost connection set work EDGE_SECRET --from ~/key.txt  # one hidden key, from a private file
+aimost connection unset work HOURS                       # remove a key
+```
+
+Example: `show work` prints this for a file with a secret, a plugin's key, a comment after a value and a broken line.
+
+```text
+work (default)
+URL=https://chat.example.org
+OWNER=ann  (cut at the #: the bridge reads the rest of the line as part of the value)
+EDGE_SECRET: set
+SOME_PLUGIN_KEY: set
+line 7: not a setting
+bots: deployer, review
+```
+
+`ls` and `show` take `--json`.
+A hidden key has `key`, `hidden` and `set` there and no `value`; so has an address that cannot be cleaned.
+
+The action is the first word after `aimost connection`; an option before it is refused.
+Creating a connection stays a manual step: copy `connection.env.example`, fill it in, mode 0600.
+
+## Shown keys
+
+The value of these keys is printed:
+
+- the server and people: `URL`, `TEAM`, `OWNER`, `CO_OWNERS`, `CONFIRMERS`, `CHANNEL_OWNERS`, `BOT_OWNERS`, `BOT_SERVICE`;
+- admission and routing: `SESSIONS`, `SESSIONS_CWD`, `EXCLUDE`, `BOT_SHARED`, `RELAY`, `SOURCES_OWNER`, `LOOP_FREE_CHANNELS`;
+- the edge: `EDGE_PUBLIC`, `EDGE_ACCOUNT`, `EDGE_KEY_ID`;
+- questions and guards: `ASK_BUTTON`, `ASK_MIRROR`, `ASK_MIRROR_ROLES`, `ASK_MIRROR_VIA`, `PRIVATE_GUARD`;
+- status and time: `HOURS`, `PROGRESS`, `PROGRESS_STEPS`, `WAIT_NOTIFY_AS`, `WAITING_POST`, `WAITING_REMIND_AFTER_H`, `WAITING_REMIND_REPEAT_H`, `WAITING_DIGEST_AT`, `BACKFILL_DAYS`, `BACKFILL_SNOOZE_DAYS`;
+- plugins and channels: `PLUGINS`, `PLUGINS_OFF`, `GITLAB_GROUP`, `MR_CREATE_PATTERNS`, `TELEGRAM_AFTER_H`, `TELEGRAM_REPEAT_H`, `AGENTS_CHANNEL`, `ADMIN_CHANNEL`, `ADMIN_BOT`.
+
+An address (`URL`, `EDGE_PUBLIC`) is printed without a user name, password, query and fragment, or as `set` when it is not plainly an address.
+
+## Known hidden keys
+
+Every key outside the list above is hidden: `show` prints `set` or `empty`, for a plugin's key the bridge has never heard of too.
+The bridge knows these hidden keys, so they can be set for the first time:
+
+- `EDGE_SECRET`, `BOT_TOKEN`, `THREAD_ROUTE`, `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID`.
+
+Any other key that is not in the file yet is refused with the nearest known name, because it is usually a typing mistake; `--new` adds it.
+
+## How a secret is set
+
+A hidden key takes its value only from `--from`: an argument lands in the transcript, in the shell's history and in the process list.
+Write the value into a file of your own with mode 0600, run the command and delete the file; `--from -` reads standard input instead.
+
+```bash
+aimost connection set work MY_PLUGIN_KEY --new --from ~/key.txt
+```
+
+A shown key takes its value only as an argument, so a confirmation shows exactly what is approved.
+A refusal never repeats what was typed.
+
+## What a change does
+
+Only the line of that key changes, comments and order stay, and no copy of the file is left.
+The answer names the old and the new value of a shown key, which is enough to go back.
+Every command of the bridge that changes the file takes the lock `<name>.env.lock` beside it, so two changes at once both stay.
+The lock file stays there and is empty.
+
+Commands and hooks use the change at once, and the running link service after a restart.
+The command prints the restart command and does not run it, so several changes cost one restart.
+After a change of `OWNER` or `EDGE_ACCOUNT` run `aimost setup` as well.
+
+## The owner's button
+
+In a turn started from chat or by a schedule, `set` and `unset` of any key need the owner's button, and in a peer's turn only `ls` and `show` pass ([authority.md](authority.md), section 4).
+The guard matches the words of a command line, as for every built-in pattern: a search for `aimost connection set` or a commit message that quotes it needs the button too, and a script that hides the call is not seen.
