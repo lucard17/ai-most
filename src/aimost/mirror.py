@@ -6,8 +6,8 @@ A question the session asks in the terminal dialog is written into the question 
 terminal``) by the ask guard's hook before the dialog opens, and gets a *mirror card* — the same question as a card in
 chat — where the session can reach chat:
 
-    own bot        the connection where the role has its bot (its own one first); the place is ``ASK_MIRROR_ROLES`` (``<pattern>=<place>,…``, the
-                   first match wins), else ``ASK_MIRROR``, else ``auto`` — keys of that connection
+    own bot        the connection where the role has its bot (its own one first); the place is ``ASK_MIRROR_ROLES``
+                   (``<pattern>=<place>,…``, the first match wins), else ``ASK_MIRROR``, else ``auto`` — keys of that connection
     no own bot     the relay bot of the connection ``ASK_MIRROR_VIA`` names (a key of the default connection; the default
                    connection itself when unset), signed with the role's name, by the same rule; a channel thread only
                    where the relay is already a member, else the owner's direct message with a link to the thread. The

@@ -186,22 +186,47 @@ An answer, a decline, a discussion, a question about the card and a sent batch a
 
 ## 5. Where a question goes
 
-A session with a bot asks the owner where the owner spoke last, and the `ask-guard` hook refuses the harness's own terminal dialog when the question belongs in chat.
-The session's mode decides first: `cli` or `chat` set by the owner, else `auto`.
+A role's question goes to the terminal only where the owner sits in its session; anywhere else the `ask-guard` hook refuses the harness's own terminal dialog and shows the way to ask in chat.
+The owner sits in a session while less than `AIMOST_ASK_TERMINAL_S` (600 seconds) has passed since they last typed into it, in whatever turn: a turn that runs longer does not extend it.
+`aimost ask place <role>` answers the same question for other tools ([asks.md](asks.md)).
+
+For a role with a bot, the session's mode decides first: `cli` or `chat` set by the owner, else `auto`.
 
 | Mode | The question goes |
 | ----- | ----------------- |
 | `chat` | Always to chat, with buttons (`aimost post --ask`) |
-| `cli` | Always to the terminal |
-| `auto` (the default) | By `ask_place`, below |
+| `cli` | To the terminal where the owner sits, whatever chat word came later; else to chat |
+| `auto` (the default) | To the terminal where the owner sits and typed after their latest chat word; else to chat |
 
-`ask_place` compares two times.
-The terminal is chosen when the owner typed into the session after the owner's latest chat word, in this turn or in an earlier turn less than `AIMOST_ASK_TERMINAL_S` (1800 seconds) ago.
-Otherwise the question goes to chat, into the thread of that latest chat word, or the direct message when there is none.
-A wake-up from the inbox, another session's message and the harness's lifecycle commands printed into the pane (such as `/wake-up` after a restart) do not count as the owner typing.
+In chat the question goes into the thread of the owner's latest chat word, or the direct message when there is none.
+
+**A role without a bot.** A role has a bot when a connection that admits it gives it one.
+For a role with none, sitting alone decides, whatever its mode: where the owner sits the dialog opens, and elsewhere it is refused.
+The refusal names one way to ask in chat, the first that applies:
+
+1. The relay of the connection `ASK_MIRROR_VIA` names, when it can post for the role: `aimost post --via <connection> --to <owner> --ask …`.
+   The relay signs the card with the role's name, and the press reaches the role's inbox with the owner's weight.
+2. The mediator, a role named by the key `ASK_RELAY_ROLE_<role>` of the role's own connection, else of the default one: `aimost inbox put <mediator> --from <role> "<question>"`.
+   The mediator's answer arrives as a peer's message: information, not a permission for a merge, a deploy or production.
+3. Neither: the refusal says that the role has no way to ask in chat and names both settings.
+
+For example, `ASK_RELAY_ROLE_worker=lead` in the default connection sends the questions of the role `worker`, which has no bot and no relay, to the role `lead`.
+
+**What does not count as the owner typing.** A wake-up from the inbox, another session's message, the harness's lifecycle commands printed into the pane (such as `/wake-up` after a restart) and a text a tool typed.
+In the transcript a text typed by a tool looks like the owner's, so the tool that types it appends one line to `<state>/marks/typed-auto.jsonl`:
+
+```
+{"session": "<session id>", "at": <unix seconds>, "sha16": "<first 16 hex of sha256 of the typed text>"}
+```
+
+The text is hashed as UTF-8 without its trailing whitespace.
+An input of that session with the same hash within 30 seconds of `at` is not the owner's typing.
+The bridge only reads the file and ignores a line it cannot read; the tool drops its lines older than a day itself, by writing a new file and renaming it over the old one.
+A tool's own slash commands go into `<config>/lifecycle` instead, one name per line.
 
 The guard works both ways.
-Where the terminal is the place — mode `cli`, or `auto` with a bot when the owner typed last — a shell command `aimost post … --ask` addressed to the owner (no `--to`, or a `--to` that names the owner) is refused with a hint to ask in the terminal and end the turn.
+Where the owner sits and the terminal is the place — mode `cli`, or `auto` with a bot when the owner typed last — a shell command `aimost post … --ask` addressed to the owner (no `--to`, or a `--to` that names the owner) is refused with a hint to ask in the terminal and end the turn.
+Where the owner does not sit, the card passes whatever the mode: it is the only way to ask.
 A question to other people (`--to` without the owner), `aimost confirm` and a post without `--ask` pass.
 
 A card `--ask` is for people: a bot in `--to` is refused with exit code 6, and the hint says how a bot or a role is asked — mention its bot in the thread, or `aimost inbox put <role>`.
