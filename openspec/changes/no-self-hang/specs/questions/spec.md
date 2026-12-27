@@ -51,7 +51,7 @@ Test: `tests/test_mirror.py` (Place) — NEW
 
 #### Scenario: the edge is down
 - **WHEN** the *card* request is not answered within the timeout
-- **THEN** the dialog opens, and the record has `post: null` and `mirror: *[edge](../../../../../docs/glossary.md#edge)*-down`; a *card* the *edge* draws a minute later is adopted by the record on the next pass
+- **THEN** the dialog opens, and the record has `post: null` and `mirror: edge-down`; a *card* the *[edge](../../../../../docs/glossary.md#edge)* draws a minute later is adopted by the record on the next pass
 Test: `tests/test_mirror.py` (Post) — NEW
 
 ### Requirement: The `aimost ask` command
