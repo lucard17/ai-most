@@ -1886,7 +1886,7 @@ class PrefixSuggestOwnerOfBots(PrefixWorld):
         self.chat.user("ann")
         with self.assertRaises(SystemExit) as e:
             self.link()
-        self.assertIn("set OWNER=anna", str(e.exception))
+        self.assertIn("aimost connection set t OWNER anna", str(e.exception))
         self.assertIn("link/t.owner.json", str(e.exception))
 
     def test_an_earlier_admins_bots_do_not_take_the_owner_who_answers(self):

@@ -340,6 +340,15 @@ class PeerGuard(ChatWorld, HookTest):
                   "awk 'BEGIN{system(\"rm x\")}'", "git config user.name x", "git branch -D main"]:
             self.assertDenied(c)
 
+    def test_a_connection_is_read_not_changed(self):
+        """(authority, "A change of a connection from chat needs the owner's button") a peer's turn reads only."""
+        self.peer_post()
+        for c in ("aimost connection show work", "aimost connection ls", "aimost connection ls --json"):
+            self.assertPasses(c)
+        for c in ("aimost connection unset work HOURS", "aimost connection set work OWNER eve", "aimost connection",
+                  "aimost connection --json set work OWNER eve", "aimost connection $X work", "aimost connection -h"):
+            self.assertDenied(c)
+
     def test_a_reminder_for_its_own_role_passes(self):
         """authority spec: a peer turn may list reminders and set one for its own role, nothing more."""
         self.peer_post()
@@ -894,6 +903,47 @@ class ConfirmGuard(ChatWorld, HookTest):
         self.assertTrue(self.denied(r))
         self.assertIn("never allowed from chat", r.stdout)
         self.assertNotIn("Hint:", r.stdout, "a free comment is no hint: the refusal is the one it was")
+
+    CONNECTION = 'aimost connection set work CONFIRMERS "ops:bob"'
+
+    def test_a_connection_change_needs_the_button(self):
+        """(authority, "A change of a connection from chat needs the owner's button")"""
+        self.owner_message()
+        (paths.config_dir() / "confirm-patterns").write_text("\\bmake\\s+release\\b\n")   # the owner's file does not name it
+        r = self.guard(self.CONNECTION)
+        self.assertTrue(self.denied(r))
+        self.assertIn("aimost confirm", r.stdout, "the way to ask for the button")
+        self.assertTrue(self.denied(self.guard("aimost connection unset work HOURS")))
+        for c in ("aimost connection show work", "aimost connection ls", "aimost connection show work --json"):
+            self.assertFalse(self.denied(self.guard(c)), c)
+        self.confirmed("a1b2c3d4", commands=[self.CONNECTION])
+        self.assertFalse(self.denied(self.guard(f"AIMOST_CONFIRM=a1b2c3d4 {self.CONNECTION}")))
+        self.assertTrue(self.denied(self.guard(f"AIMOST_CONFIRM=a1b2c3d4 {self.CONNECTION}")), "once")
+        from aimost import confirm, install
+        example = confirm._file_patterns(install.DATA / "config" / "confirm-patterns.example")
+        self.assertEqual(example, confirm.DEFAULT_CONFIRM, "the example file shows the built-in patterns")
+
+    def test_a_connection_change_in_other_spellings(self):
+        self.owner_message()
+        for c in ("aimost connection 'set' work OWNER bob", 'aimost connection "unset" work HOURS',
+                  "aimost connection \\\n  set work OWNER bob", "aimost \\\n connection set work OWNER bob",
+                  "/opt/x/bin/aimost  connection\tset work OWNER bob", "python3 -m aimost connection set work OWNER bob",
+                  "'aimost' 'connection' 'set' work OWNER bob", "aimost.exe connection set work OWNER bob",
+                  "true && aimost connection set work OWNER bob"):
+            self.assertTrue(self.denied(self.guard(c)), c)
+        env = paths.config_dir() / "connections" / "t.env"
+        before = env.read_bytes()
+        r = self.aimost("connection", "--json", "set", "t", "OWNER", "bob")
+        self.assertEqual((r.returncode, env.read_bytes()), (2, before))
+        self.assertIn("usage: aimost connection", r.stderr, "the command itself refuses it")
+
+    def test_a_connection_change_passes_in_a_typed_turn(self):
+        self.append(self.sid, self.user("human", "add bob"))
+        r = self.guard(self.CONNECTION, transcript_path=str(self.transcript(self.sid)))
+        self.assertFalse(self.denied(r), r)
+        self.append(self.sid, self.scheduled("add bob"))
+        r = self.guard(self.CONNECTION, transcript_path=str(self.transcript(self.sid)))
+        self.assertTrue(self.denied(r), "a scheduled turn is not the owner's")
 
     def scheduled_turn(self) -> str:
         """The owner typed a task, then a scheduled prompt (``CronCreate``, ``/loop``) started the current turn; no chat
