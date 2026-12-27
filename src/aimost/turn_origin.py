@@ -242,14 +242,15 @@ def _typed(r: dict, harness: str, auto: List[Tuple[str, float]]) -> int:
     return at
 
 
-def _latest(recs: List[dict], path: str, harness: str) -> int:
+def _latest(recs: List[dict], path: str, harness: str, until: Optional[float] = None) -> int:
     auto = _typed_auto(Path(path).stem)    # a transcript is named by its session's id
-    return max([_typed(r, harness, auto) for r in recs] or [0])
+    return max([at for at in (_typed(r, harness, auto) for r in recs) if until is None or at <= until] or [0])
 
 
-def last_typed(path: str, harness: str = "claude") -> int:
-    """When the owner last typed into the session in any turn within the tail (epoch; 0 — never)."""
-    return _latest(tail(path), path, harness)
+def last_typed(path: str, harness: str = "claude", until: Optional[float] = None) -> int:
+    """When the owner last typed into the session in any turn within the tail (epoch; 0 — never); a time after ``until``
+    is passed over."""
+    return _latest(tail(path), path, harness, until)
 
 
 def quiet_for(path: str, now: Optional[float] = None) -> Optional[int]:

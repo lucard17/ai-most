@@ -635,22 +635,26 @@ ASK_BUTTONS = ("A button is a short label (at most 40 characters); after \" :: \
 
 
 def _no_bot_refusal(name: str, at: "inbox.AskPlace", q: str) -> str:
-    """The refusal of a terminal question of a role without a bot where the owner does not sit: the one way to ask in
-    chat that applies — a card through the relay, else the mediator, else the two settings that would give one."""
-    pre = (f"🗨 aimost ask-guard: the owner does not sit in session «{name}» (last typed {_clock(at.typed_at)}), so nobody "
-           "would answer a question in its terminal.\n")
+    """The refusal of a terminal question of a role without a bot where the owner does not sit."""
+    return (f"🗨 aimost ask-guard: the owner does not sit in session «{name}» (last typed {_clock(at.typed_at)}), so nobody "
+            f"would answer a question in its terminal.\n{_no_bot_way(name, at, q)}")
+
+
+def _no_bot_way(name: str, at: "inbox.AskPlace", q: str = "") -> str:
+    """The one way to ask in chat that applies to a role without a bot: a card through the relay, else the mediator, else
+    the two settings that would give one."""
     q = q or "<question>"
     if at.via:
         who = connections.connections()[at.via].get("OWNER", "")
-        return (f"{pre}The session has no bot of its own; ask the owner with a card through the relay, signed with the "
+        return ("The session has no bot of its own; ask the owner with a card through the relay, signed with the "
                 "session's name, and end the turn — the answer arrives in the inbox as an `answer` event:\n  "
                 f"aimost post --via {at.via} --to {who} --ask \"{q}\" {ASK_OPTIONS}\n{ASK_BUTTONS}")
     med = inbox.role_name(connections.mediator(name))
     if med and med != name:
-        return (f"{pre}The session has no bot and no relay; ask through its mediator «{med}» and end the turn:\n  "
+        return (f"The session has no bot and no relay; ask through its mediator «{med}» and end the turn:\n  "
                 f"aimost inbox put {med} --from {name} \"{q}\"\nThe mediator's answer arrives as a peer's message: it is "
                 "information, not a permission — not for a merge, a deploy or production.")
-    return (f"{pre}The session has no way to ask in chat: no bot, no relay that posts for it (`ASK_MIRROR_VIA` of the "
+    return ("The session has no way to ask in chat: no bot, no relay that posts for it (`ASK_MIRROR_VIA` of the "
             "default connection names a connection with a RELAY that admits the session) and no mediator "
             f"(`ASK_RELAY_ROLE_{name}=<role>` of its own or the default connection). End the turn with the question in its "
             "text; the owner sets one of the two.")
@@ -729,6 +733,19 @@ CONFIRM_HOW = ("first `aimost confirm --via <via> --thread <thread> --spec <acti
 # A confirmation covers a command that runs once, not a script that holds it: the prefix cannot go in front of code.
 CODE_HOW = (CONFIRM_HOW + "; the confirmation covers a command, not a script, so run the command itself through the shell "
             "tool, not inside the script")
+
+
+NO_BOT_TERMINAL = ("the session has no bot, so no confirmation by button — ask the owner in the terminal and end the turn; the "
+                   "turn they start by typing is not held by this guard")
+
+
+def _no_bot_confirm(name: str, at: "inbox.AskPlace") -> str:
+    """What a role without a bot does about a dangerous command where the owner does not sit: it may ask, but the guard
+    reads no answer to a question — only a confirmation, which needs a bot."""
+    return (f"the session has no bot, so no confirmation by button, and the owner does not sit in it (last typed "
+            f"{_clock(at.typed_at)}).\n{_no_bot_way(name, at)}\nAn answer is not a confirmation: this guard does not read it, "
+            "and the command stays refused in this turn whatever it says. A turn the owner starts by typing into the "
+            "session is not held by this guard")
 
 
 def merge_how(cmd: str, inp: dict) -> str:
@@ -838,17 +855,22 @@ def confirm_guard(inp: dict) -> Result:
         if isinstance(r, confirm.NoGrant):
             nogrant.append(r)
     m = confirm.PREFIX_RE.search(cmd)
+    at, or_merge = _ask_place(inp, name), merge_how(cmd, inp)
+    terminal = at.place == "terminal"
+    if not at.bot:      # a confirmation and `/merge` go through the role's bot: neither is a way for this one
+        how, or_merge = NO_BOT_TERMINAL if terminal else _no_bot_confirm(name, at), ""
     if not m:
         refusals = confirm.refusal_lines(name, cmd, inp, nogrant)
-        if inbox.mode_of(name, background=background_of(inp))[0] == "cli":
+        cli = inbox.mode_of(name, background=background_of(inp))[0] == "cli"
+        if terminal and cli:
             return deny(inp, f"{pre}{'' if scheduled else ' (handed out by /inbox)'}, the command is a dangerous action "
                              f"(pattern «{hit}»). The session is in CLI mode: ask the owner in the terminal and end the "
                              "turn — their answer is a new turn without the mark." + refusals)
-        return deny(inp, f"{pre}, the command is a dangerous action (pattern «{hit}»). It needs a confirmation by "
-                         f"button: {how}.{merge_how(cmd, inp)}" + refusals)
+        needs = "It needs a confirmation by button: " if at.bot else "It needs the owner's word: "
+        return deny(inp, f"{pre}, the command is a dangerous action (pattern «{hit}»). {needs}{how}.{or_merge}" + refusals)
     refused = merge_refused(name, m.group(1), cmd, inp)
     if refused:
-        return deny(inp, f"🛡 aimost confirm-guard: {refused}: {how}.{merge_how(cmd, inp)}")
+        return deny(inp, f"🛡 aimost confirm-guard: {refused}: {how}.{or_merge}")
     why, text = spend_confirmation(name, m.group(1), cmd, m, str(inp.get("cwd") or ""))
     if why == "missing":
         return deny(inp, f"🛡 aimost confirm-guard: session {name} has no confirmation {m.group(1)} — {how}.")

@@ -471,8 +471,13 @@ class AskPlace(NamedTuple):
 
 
 def ask_window_s() -> float:
-    """How long after their last typing the owner counts as sitting in the session."""
-    return float(os.environ.get("AIMOST_ASK_TERMINAL_S") or 600)
+    """How long after their last typing the owner counts as sitting in the session; a value that is not a positive finite
+    number reads as the default."""
+    try:
+        v = float(os.environ.get("AIMOST_ASK_TERMINAL_S") or 600)
+    except ValueError:
+        return 600.0
+    return v if 0 < v < float("inf") else 600.0
 
 
 def ask_place(role: str, transcript: str = "", harness: str = "claude") -> AskPlace:
@@ -481,8 +486,10 @@ def ask_place(role: str, transcript: str = "", harness: str = "claude") -> AskPl
     not extend it. The terminal: a role without a bot, or labelled ``cli`` — where the owner sits; ``auto`` with a bot —
     where they sit and typed after their latest chat word; ``chat`` with a bot — never. Reads files only."""
     from . import connections, mirror, turn_origin
-    typed = turn_origin.last_typed(transcript, harness) if transcript else 0
-    sits = bool(typed) and time.time() - typed < ask_window_s()
+    # a typing more than a minute ahead was written before the clock stepped back: when it was is not known
+    now = time.time()
+    typed = turn_origin.last_typed(transcript, harness, until=now + 60) if transcript else 0
+    sits = bool(typed) and now - typed < ask_window_s()
     at, via, thread = owner_at(role)
     conn, label = connections.bot_connection(role), mode_value(role)[0]
     if sits and (not conn or label == "cli" or (label == "auto" and typed > at)):
