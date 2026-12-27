@@ -41,6 +41,7 @@ import fnmatch
 import getpass
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -112,16 +113,54 @@ def edit_key(text: str, key: str, value: Optional[str]) -> str:
     return "".join(line for i, line in enumerate(lines) if i not in at)
 
 
-def rewrite(path: Path, change: Callable[[str], Optional[str]]) -> bool:
+class Busy(Exception):
+    """Another process held the lock of the connection file longer than the caller waits."""
+
+
+def _lock(fd: int, wait_s: Optional[float]) -> None:
+    if wait_s is None:
+        oslock.flock(fd, oslock.LOCK_EX)
+        return
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            oslock.flock(fd, oslock.LOCK_EX | oslock.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                raise Busy()
+            time.sleep(0.02)
+
+
+def _drop_stale(real: Path) -> None:
+    """Remove the temp files a killed writer of this file left: each is a copy of the secrets. Only the names
+    ``mkstemp`` makes (eight characters, so never one of a connection ``<name>.env.x``), regular files of this user."""
+    name = re.compile(re.escape("." + real.name + ".") + r"[a-z0-9_]{8}")
+    try:
+        there = list(real.parent.iterdir())
+    except OSError:             # a directory that cannot be listed can still be written to
+        return
+    for p in there:
+        if name.fullmatch(p.name):
+            with contextlib.suppress(OSError):
+                st = p.lstat()
+                if stat.S_ISREG(st.st_mode) and (os.name == "nt" or st.st_uid == os.getuid()):
+                    p.unlink()
+
+
+def rewrite(path: Path, change: Callable[[str], Optional[str]], wait_s: Optional[float] = None) -> bool:
     """Change an existing connection file: ``change(text)`` gives the new text, or None to leave the file. The file is
     read under a lock beside it (``<name>.env.lock``, it stays) and replaced by a rename, so no writer loses another's
     change and a reader sees the old file or the new one. A link is followed: the file it names is replaced. ``change``
-    runs with the lock held: no network, no waiting for a person in it. True when the file changed."""
+    runs with the lock held: no network, no waiting for a person in it. ``wait_s`` limits the wait for the lock (``Busy``); without it the call waits: admission
+    and the renames stand in the middle of a longer job, which a refusal here would leave half done. True when the file
+    changed."""
     real = Path(os.path.realpath(str(path)))
     real.stat()                 # no file: raise before a lock file is made for it
     lock = os.open(str(real) + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        oslock.flock(lock, oslock.LOCK_EX)
+        _lock(lock, wait_s)
+        _drop_stale(real)
         text = real.read_bytes().decode("utf-8")      # bytes: the line endings stay
         new = change(text)
         if new is None or new == text:
@@ -133,12 +172,21 @@ def rewrite(path: Path, change: Callable[[str], Optional[str]]) -> bool:
 
 
 def _replace_text(p: Path, text: str) -> None:
-    """Replace the file by a temp file beside it (made 0600), the mode kept; the temp file never outlives a failure."""
-    data, mode = text.encode("utf-8"), stat.S_IMODE(p.stat().st_mode)
+    """Replace the file by a temp file beside it (made 0600), the owner, group and mode kept; the temp file never outlives
+    a failure. Where the system refuses the group, the mode loses the group's bits: they were meant for another group."""
+    data, st = text.encode("utf-8"), p.stat()
+    mode = stat.S_IMODE(st.st_mode)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix="." + p.name + ".")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
+            if hasattr(os, "fchown"):
+                for uid in (st.st_uid, -1):          # the owner takes a privilege; the group alone may do without
+                    with contextlib.suppress(OSError):
+                        os.fchown(fd, uid, st.st_gid)
+                        break
+                if os.fstat(fd).st_gid != st.st_gid:
+                    mode &= ~0o070
         os.chmod(tmp, mode)
         paths.replace(tmp, p)
     except BaseException:

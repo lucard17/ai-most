@@ -106,7 +106,7 @@ See `openspec/specs/health/spec.md`.
 Set `AIMOST_PLUGINS=...,alerts`, `EDGE_ALERTS_SECRET`, `EDGE_ALERTS_BOT_TOKEN` and `EDGE_ALERTS_FILE` in the edge's environment — [docs/alerts.md](docs/alerts.md).
 
 **Telegram reminders** (optional): questions that wait for the owner also reach one Telegram chat — a blocking one at once, others after `TELEGRAM_AFTER_H` (0.5 h), repeats no sooner than `TELEGRAM_REPEAT_H` (2 h), silence once answered.
-Put `TELEGRAM_TOKEN` (a `BotFather` token) and `TELEGRAM_CHAT_ID` in the connection file and add `telegram` to its `PLUGINS`.
+Set `TELEGRAM_TOKEN` (a `BotFather` token) and `TELEGRAM_CHAT_ID` with `aimost connection set <name> <KEY> --from -` in your own terminal, and add `telegram` to the connection's `PLUGINS` ([docs/connections.md](docs/connections.md)).
 The message carries the item title, the asking role and the post link; nothing else leaves the machine, and the chat keeps the whole story (the pin and reminders do not change).
 Third-party channels (any messenger) are plugins of the `notify` kind: `openspec/specs/extensions/spec.md`.
 

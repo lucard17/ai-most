@@ -33,11 +33,12 @@ USAGE = ("usage: aimost connection ls [--json] | show <name> [--json] | set <nam
 KEY_RE = re.compile(r"[A-Z0-9_]+")
 COMMENT_RE = re.compile(r"(?:^|\s)\s*#")
 ADDRESS_KEYS = ("URL", "EDGE_PUBLIC")
+LOCK_WAIT_S = 10
 REQUIRED_KEYS = ("URL", "OWNER")
 SETUP_KEYS = ("OWNER", "EDGE_ACCOUNT")       # `aimost setup` resolves or checks them on the server
 _HOST = r"(?:[\w.-]+|\[[0-9a-f:.]+\])(?::\d{1,5})?"
 # an address and its credentials; an "@" anywhere else means a password this pattern does not understand — no match
-ADDRESS_RE = re.compile(r"(?:(?P<scheme>https?://)(?:[^/?#]*@)?(?P<host>" + _HOST + r")(?P<path>/[\w.~!$&'()*+,;=:/-]*)?"
+ADDRESS_RE = re.compile(r"(?:(?P<scheme>https?://)(?:[^/?#]*@)?(?P<host>" + _HOST + r")(?P<path>/(?:[\w.~!$&'()*+,;=:/-]|%(?!40))*)?"
                         r"|(?:[^/?#]*@)?(?P<bare>" + _HOST + r"))(?:[?#][^@]*)?", re.I | re.A)
 
 
@@ -65,7 +66,9 @@ def render(key: str, raw: str) -> Dict[str, object]:
         m = None if cut and "@" in raw[cut.start():] else ADDRESS_RE.fullmatch(value)
         value = (m.group("bare") or m.group("scheme") + m.group("host") + (m.group("path") or "")) if m else None
     if value is not None:
-        row["value"] = value
+        # a control or format character could redraw the terminal or turn the text around
+        row["value"] = "".join(c.encode("unicode_escape").decode() if unicodedata.category(c) in ("Cc", "Cf") else c
+                               for c in value)
     return row
 
 
@@ -99,7 +102,8 @@ def _settings(text: str) -> Tuple[List[Tuple[str, str, int]], List[int]]:
         if not line.strip() or line.strip().startswith("#"):
             continue
         kv = connections.setting(line)
-        if kv is None or not KEY_RE.fullmatch(kv[0]):
+        # only "=" signs after the first one: the tail of a base32 or base64 text, not a key
+        if kv is None or not KEY_RE.fullmatch(kv[0]) or (kv[1].strip() and not kv[1].strip("= ")):
             bad.append(n)
             continue
         raw[kv[0]] = kv[1]
@@ -109,7 +113,7 @@ def _settings(text: str) -> Tuple[List[Tuple[str, str, int]], List[int]]:
 
 def _raw(text: str, key: str) -> Optional[str]:
     """The value of the key as it stands on the line the bridge uses, None — no such key."""
-    return next((v for k, v, _ in _settings(text)[0] if k == key), None)
+    return dict(filter(None, map(connections.setting, text.splitlines()))).get(key)
 
 
 def _read(path: Path) -> str:
@@ -155,7 +159,10 @@ def _private_value(source: str) -> str:
     """The text of the file (``-`` — standard input) with one line break at its end dropped. Checked and read through
     one descriptor, so the file that was checked is the file that is read."""
     if source == "-":
-        data = sys.stdin.buffer.read()
+        try:
+            data = sys.stdin.buffer.read()
+        except (AttributeError, OSError, ValueError):        # closed: Python has no stdin object then
+            raise Refused("standard input is closed or cannot be read")
     else:
         flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)
         try:
@@ -175,7 +182,7 @@ def _private_value(source: str) -> str:
         except OSError as e:
             raise Refused(f"the file given with --from cannot be read ({e.strerror or type(e).__name__})")
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")        # an editor may put one byte order mark in front
     except UnicodeDecodeError:
         raise Refused("the value given with --from is not UTF-8 text")
     for end in ("\r\n", "\n", "\r"):
@@ -198,12 +205,16 @@ def _check_value(key: str, value: str) -> str:
     """The value as the bridge will read it, or a refusal."""
     if not value.strip():
         raise Refused(f"the value of {key} is empty (to remove the key: aimost connection unset)")
+    if re.match(re.escape(key) + r"\s*=", value.strip()):
+        raise Refused(f"the value starts with the key itself: give it without {key}=")
     if value.splitlines() != [value] or any(unicodedata.category(c) in ("Cc", "Cs") for c in value):
         raise Refused(f"the value of {key} has a line break or a control character: it must stay one line")
     if re.search(r"\s#", value):
         raise Refused(f"the value of {key} has white space followed by #: the bridge would read it as part of the value")
     if key in ADDRESS_KEYS and re.search(r"[@?#]", value):
         raise Refused(f"the address in {key} has a user name, a password, a query or a fragment: give it without them")
+    if key in ADDRESS_KEYS and "value" not in render(key, value):
+        raise Refused(f"the value of {key} is not plainly an address: http(s)://host[:port][/path] or host[:port]")
     return value.strip()
 
 
@@ -243,7 +254,7 @@ def _set(name: str, key: str, value: Optional[str], source: Optional[str], new: 
         nonlocal old
         old = _raw(text, key)
         return connections.edit_key(text, key, value)
-    connections.rewrite(path, change)
+    connections.rewrite(path, change, LOCK_WAIT_S)
     _answer(name, key, old, value)
     return 0
 
@@ -259,7 +270,7 @@ def _unset(name: str, key: str) -> int:
         nonlocal old
         old = _raw(text, key)
         return connections.edit_key(text, key, None)
-    connections.rewrite(path, change)
+    connections.rewrite(path, change, LOCK_WAIT_S)
     if old is None:
         known = [*connections.SHOWN_KEYS, *connections.HIDDEN_KEYS]
         print(f"{name}: " + (f"{key} is not there" if key in known else
@@ -325,6 +336,8 @@ def main(argv: List[str]) -> int:
         msg, code = str(e), e.code
     except UnicodeDecodeError:            # its text quotes the byte
         msg, code = "a file of the connection is not UTF-8 text", 1
+    except connections.Busy:
+        msg, code = f"another command holds the lock of this connection for {LOCK_WAIT_S} s: nothing changed, try again", 1
     except OSError as e:                  # its text quotes the path
         msg, code = f"the connection cannot be read or written ({e.strerror or type(e).__name__})", 1
     except Exception as e:                # no traceback: the text of an exception may hold a value

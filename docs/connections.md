@@ -43,6 +43,8 @@ The value of these keys is printed:
 
 An address (`URL`, `EDGE_PUBLIC`) is printed without a user name, password, query and fragment, or as `set` when it is not plainly an address.
 
+Any other shown value is printed as it stands, with control characters escaped, so never put a secret into a shown key: `ann#secret` in `OWNER` or a token in the path of `URL` is printed.
+
 ## Known hidden keys
 
 Every key outside the list above is hidden: `show` prints `set` or `empty`, for a plugin's key the bridge has never heard of too.
@@ -61,12 +63,15 @@ Write the value into a file of your own with mode 0600, run the command and dele
 aimost connection set work MY_PLUGIN_KEY --new --from ~/key.txt
 ```
 
+In your own terminal `--from -` needs no file: paste the value, press Enter, then Ctrl-D.
+
 A shown key takes its value only as an argument, so a confirmation shows exactly what is approved.
 A refusal never repeats what was typed.
 
 ## What a change does
 
 Only the line of that key changes, comments and order stay, and no copy of the file is left.
+`aimost connection` gives up after 10 seconds when another command holds that lock, and changes nothing.
 The answer names the old and the new value of a shown key, which is enough to go back.
 Every command of the bridge that changes the file takes the lock `<name>.env.lock` beside it, so two changes at once both stay.
 The lock file stays there and is empty.
@@ -78,4 +83,8 @@ After a change of `OWNER` or `EDGE_ACCOUNT` run `aimost setup` as well.
 ## The owner's button
 
 In a turn started from chat or by a schedule, `set` and `unset` of any key need the owner's button, and in a peer's turn only `ls` and `show` pass ([authority.md](authority.md), section 4).
-The guard matches the words of a command line, as for every built-in pattern: a search for `aimost connection set` or a commit message that quotes it needs the button too, and a script that hides the call is not seen.
+The guard matches the words of a command line, as for every built-in pattern: a search for `aimost connection set` or a commit message that quotes it needs the button too.
+It also knows the call by its last words when the program has another name (`$A connection set work OWNER bob`).
+
+The known limit: a spelling that hides the words is not seen.
+Such are a script, words that come through `xargs`, an action in a variable (`aimost connection $X`), a brace expansion (`{set,}`) and a backslash or quotes inside a word (`se\t`).
