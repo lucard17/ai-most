@@ -752,7 +752,7 @@ class BotRename(World):
         self.rename(old="ann-ai-delegate", new="code-helper")
         msg = self.press()["update"]["message"]
         self.assertIn("no CLI form moves it", msg)
-        self.assertIn("BOT_SERVICE", msg)
+        self.assertIn("aimost connection set <connection> BOT_SERVICE", msg)
         self.assertIn("restart", msg)
 
     def test_a_fresh_claim_of_another_is_noted(self):

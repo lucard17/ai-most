@@ -74,7 +74,7 @@ def _leftover_lines(out) -> None:
         if (c.get("ADMIN_BOT") or "").strip():
             env = paths.config_dir() / "connections" / f"{name}.env"
             out(f"  ! {name}: ADMIN_BOT={c['ADMIN_BOT'].strip()} in {env} is unused — admin requests go through the "
-                f"asking role's own bot; remove the line: sed -i '/^ADMIN_BOT=/d' {env}")
+                f"asking role's own bot; remove the line: aimost connection unset {name} ADMIN_BOT")
 
 
 def machine_roles() -> List[str]:

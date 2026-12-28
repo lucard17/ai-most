@@ -237,7 +237,7 @@ class AdminLeftover(Machine):
         self.assertEqual(bad, 0, out)
         said = "\n".join(out)
         self.assertIn(f"ADMIN_BOT=relay in {env} is unused", said)
-        self.assertIn(f"sed -i '/^ADMIN_BOT=/d' {env}", said, "the command that removes the line")
+        self.assertIn("aimost connection unset w ADMIN_BOT", said, "the command that removes the line")
         self.assertIn("aimost bot rm relay --forget --via w", said, "and the token file it named")
 
     def test_nothing_asks_through_it(self):

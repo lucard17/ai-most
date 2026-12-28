@@ -15,6 +15,7 @@ Wiring a chat server end to end (edge, admin relay, bot lifecycle) is eight orde
 Waking a closed session of any harness — the adapter interface, the wake registry and a worked tmux example — [docs/adapters.md](docs/adapters.md).
 What the contract asks of a harness, and why — [docs/harnesses.md](docs/harnesses.md).
 How the bridge decides who may make a session act — the weight of words, the read-only peer turn, buttons before dangerous commands — [docs/authority.md](docs/authority.md).
+Reading and changing a connection without seeing its secrets — `aimost connection ls|show|set|unset` — [docs/connections.md](docs/connections.md).
 Questions to the owner — the terminal dialog mirrored as a card in chat, one registry for every question and one answer that closes it everywhere, `aimost ask` for a local panel — [docs/asks.md](docs/asks.md).
 An optional Mattermost plugin, "Waiting for you": a counter in every channel header and a right-hand panel with the open cards addressed to you, answered with their own buttons — [docs/panel.md](docs/panel.md).
 Alarms a role can rely on — reminders kept by the bridge that wake the role through its inbox, set with `aimost remind` or `/agent remind` — [docs/reminders.md](docs/reminders.md).
@@ -105,7 +106,7 @@ See `openspec/specs/health/spec.md`.
 Set `AIMOST_PLUGINS=...,alerts`, `EDGE_ALERTS_SECRET`, `EDGE_ALERTS_BOT_TOKEN` and `EDGE_ALERTS_FILE` in the edge's environment — [docs/alerts.md](docs/alerts.md).
 
 **Telegram reminders** (optional): questions that wait for the owner also reach one Telegram chat — a blocking one at once, others after `TELEGRAM_AFTER_H` (0.5 h), repeats no sooner than `TELEGRAM_REPEAT_H` (2 h), silence once answered.
-Put `TELEGRAM_TOKEN` (a `BotFather` token) and `TELEGRAM_CHAT_ID` in the connection file and add `telegram` to its `PLUGINS`.
+Set `TELEGRAM_TOKEN` (a `BotFather` token) and `TELEGRAM_CHAT_ID` with `aimost connection set <name> <KEY> --from -` in your own terminal, and add `telegram` to the connection's `PLUGINS` ([docs/connections.md](docs/connections.md)).
 The message carries the item title, the asking role and the post link; nothing else leaves the machine, and the chat keeps the whole story (the pin and reminders do not change).
 Third-party channels (any messenger) are plugins of the `notify` kind: `openspec/specs/extensions/spec.md`.
 

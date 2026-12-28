@@ -204,6 +204,19 @@ def units_check(out: Callable[[str], None] = print) -> int:
     return bad
 
 
+def restart_command() -> str:
+    """The command that restarts the link service on this machine — printed for a person, never run here."""
+    manager = service_manager()
+    if manager == "systemd":
+        return f"{systemctl()} --user restart aimost-link.service"
+    if manager == "launchd":
+        return "launchctl kickstart -k gui/$(id -u)/io.github.lucard17.aimost-link"
+    if manager == "schtasks":      # one /Run: the task's policy stops a running instance first
+        from . import winservice
+        return f"{winservice.schtasks()} /Run /TN {winservice.FOLDER}aimost-link"
+    return "stop `aimost link serve` and start it again by hand"
+
+
 def service_manager(no_services: bool = False) -> Optional[str]:
     """systemd | launchd | schtasks | None (asked not to, or neither is there)."""
     if no_services:

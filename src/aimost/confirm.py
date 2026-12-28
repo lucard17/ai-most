@@ -65,6 +65,16 @@ _VARS = ["AIMOST"] + ([names.PREFIX.upper()] if names.PREFIX != "aimost" else []
 PREFIX_RE = re.compile(r"(?:" + "|".join(_VARS) + r")_CONFIRM=([0-9a-f]{8})")
 LEADING_RE = re.compile(r"^(?:" + "|".join(_VARS) + r")_CONFIRM=([0-9a-f]{8})\b")
 
+# The parts of the `aimost connection` patterns. _GAP is what may stand between two words: white space, quotes, a line
+# continuation, a comma of a list, up to eight redirections. Every part ends where the next one cannot start, and the
+# repeats that could overlap are counted, so a match takes time linear in the command.
+_GAP = r"""[\s"'\\$,]*(?:\d*&?[<>]+[&|]?\s*[^\s;&|<>]+(?=\s)[\s"'\\$,]*){0,8}"""
+_AIMOST = r"\baimost(?:\.\w+)?\b"
+_SET = r"\b(?:un)?set(?![\w.:/-])"
+_WORD = r"""[^\s;&|<>"'\\$,]+(?![^\s;&|<>"'\\$,])"""       # a whole word: giving back its tail cannot help
+_OPTS = r"(?:--(?:from(?:=|" + _GAP + r")" + _WORD + r"|[\w-]*(?![\w-]))" + _GAP + r"){0,3}"
+_KEY = r"""(?<![^\s"'\\$,])(?-i:ASK_RELAY_ROLE_|(?=[0-9_]*[A-Z])[A-Z0-9_]{2,}(?!\w))"""   # capitals: "connection set up by" is prose
+
 DEFAULT_CONFIRM = [
     r"\bterraform\s+apply\b",
     r"\btofu\s+apply\b",
@@ -76,6 +86,10 @@ DEFAULT_CONFIRM = [
     r"\bssh\b.*\b(systemctl|service)\s+(restart|stop|start|reload)\b",
     r"\bssh\b.*\bdocker(\s+compose)?\s+(restart|stop|start|up|down|rm|kill)\b",
     r"/api/v2/silences|amtool\s+silence\s+(add|expire|update)",
+    # `aimost connection set|unset` changes whose word counts (authority spec); the second line finds it when the program
+    # has another name ($A, a path to __main__.py) by the words that follow
+    _AIMOST + _GAP + r"\bconnection" + _GAP + _SET,
+    r"\bconnection" + _GAP + _SET + _GAP + _OPTS + _WORD + _GAP + _OPTS + _KEY,
 ]
 DEFAULT_DENY = [
     r"\b(psql|mysql|mariadb|clickhouse-client|mongosh)\b.*\b(insert|update|delete|alter|drop|truncate|create|grant|revoke)\b",

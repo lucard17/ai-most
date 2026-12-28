@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import askstore, paths
+from . import askstore, connections, paths
 from .connections import Connection
 from .mattermost import HTTPError
 
@@ -104,34 +104,22 @@ def write_secret(p: Path, value: str) -> None:
 
 def admit_session(conn_file: Path, role: str) -> bool:
     """Add the role to SESSIONS of a connection file; False when it is already there."""
-    lines = conn_file.read_text(encoding="utf-8").splitlines()
-    for i, line in enumerate(lines):
-        if line.strip().startswith("SESSIONS="):
-            cur = [x.strip() for x in line.split("=", 1)[1].split(",") if x.strip()]
-            if role in cur:
-                return False
-            lines[i] = "SESSIONS=" + ",".join(cur + [role])
-            break
-    else:
-        lines.append("SESSIONS=" + role)
-    conn_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return True
+    def change(text: str) -> Optional[str]:
+        cur = _sessions(connections.parse_env(text))
+        return None if role in cur else connections.edit_key(text, "SESSIONS", ",".join(cur + [role]))
+    return connections.rewrite(conn_file, change)
 
 
 def unadmit_session(conn_file: Path, role: str) -> bool:
     """Remove the role from SESSIONS of a connection file; False when it was not there."""
-    lines = conn_file.read_text(encoding="utf-8").splitlines()
-    for i, line in enumerate(lines):
-        if line.strip().startswith("SESSIONS="):
-            cur = [x.strip() for x in line.split("=", 1)[1].split(",") if x.strip()]
-            if role not in cur:
-                return False
-            lines[i] = "SESSIONS=" + ",".join(x for x in cur if x != role)
-            break
-    else:
-        return False
-    conn_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return True
+    def change(text: str) -> Optional[str]:
+        cur = _sessions(connections.parse_env(text))
+        return connections.edit_key(text, "SESSIONS", ",".join(x for x in cur if x != role)) if role in cur else None
+    return connections.rewrite(conn_file, change)
+
+
+def _sessions(c: Connection) -> List[str]:
+    return [x.strip() for x in c.get("SESSIONS", "").split(",") if x.strip()]
 
 
 def restart_bridge() -> None:
@@ -433,13 +421,9 @@ def _local_files(conn: Connection, role: str) -> List[Tuple[str, Path]]:
 
 def _sessions_has(conn: Connection, role: str) -> bool:
     try:
-        lines = (paths.config_dir() / "connections" / f"{conn['NAME']}.env").read_text(encoding="utf-8").splitlines()
+        return role in _sessions(connections.read_env(_conn_file(conn)))
     except OSError:
         return False
-    for line in lines:
-        if line.strip().startswith("SESSIONS="):
-            return role in [x.strip() for x in line.split("=", 1)[1].split(",")]
-    return False
 
 
 # the connection file: which keys name a role, and where in an entry the role stands
@@ -497,6 +481,15 @@ def _env_rewrite(text: str, old: str, new: str, ol: str, nl: str) -> Tuple[str, 
 
 def _conn_file(conn: Connection) -> Path:
     return paths.config_dir() / "connections" / f"{conn['NAME']}.env"
+
+
+def _conn_rewrite(conn: Connection, change: Callable[[str], str]) -> bool:
+    """``connections.rewrite`` of the connection's file: the text ``change`` works on is read under the lock. False when
+    nothing changed or there is no file."""
+    try:
+        return connections.rewrite(_conn_file(conn), change)
+    except FileNotFoundError:
+        return False
 
 
 def _conn_state(conn: Connection, old: str, new: str, ol: str, nl: str):
@@ -708,10 +701,8 @@ def rename_local(conn: Connection, old: str, new: str, apply: bool = False, ol: 
     files = dict(_local_files(conn, old))
     newf = dict(_local_files(conn, new))
     res["token file"] = _move(files["token file"], newf["token file"])
-    rewritten, _ = _conn_state(conn, old, new, ol, nl or new)
-    if rewritten is not None:
-        _atomic_text(_conn_file(conn), rewritten)
-    res["connection file entries"] = "moved" if rewritten is not None else "not there"
+    rewritten = _conn_rewrite(conn, lambda text: _env_rewrite(text, old, new, ol, nl or new)[0])
+    res["connection file entries"] = "moved" if rewritten else "not there"
     res["wake registry entry"] = _wake_move(old, new)
     ib, ad, cn = paths.inbox_dir(), activity.activity_dir(), conn["NAME"]
     _inbox_moves(old, new, res)
@@ -1063,6 +1054,11 @@ def _drop_env(conn: Connection, ol: str, nl: str) -> Optional[str]:
     return out if out != text else None
 
 
+def _drop_env_write(conn: Connection, ol: str, nl: str) -> bool:
+    """Write what ``_drop_env`` plans, computed again from the file as it is under the lock. False — nothing to change."""
+    return _conn_rewrite(conn, lambda text: _env_rewrite(text, "\0", "\0", ol, nl)[0])
+
+
 def drop_residue(conn: Connection, role: str, ol: str, nl: str, here: bool, prefix: str = "", description: str = "") -> List[str]:
     """What the CLI does not change — each with its exact command."""
     pf = f" --prefix {prefix}" if prefix else ""
@@ -1124,10 +1120,7 @@ def drop_prefix(conn: Connection, api: Optional[Api], role: str, prefix: str = "
 
     def finish(head: str, check: bool) -> str:
         def work():
-            new_text = _drop_env(conn, ol, nl)
-            if new_text is not None:
-                _atomic_text(_conn_file(conn), new_text)
-            return [("connection file BOT_SERVICE", "changed" if new_text is not None else "not there")]
+            return [("connection file BOT_SERVICE", "changed" if _drop_env_write(conn, ol, nl) else "not there")]
         items, warn = _with_units(work, [])
         note = ""
         tok = _own_token(conn, role, role) if check else None
@@ -1393,16 +1386,20 @@ def _batch_local(conn: Connection, old: str, new: str, pairs: List[dict], gone: 
         lines += ["  " + x for x in _render_items(rename_local(conn, ro, rn, apply, ro, rn))]
     for role, p in staying:
         lines.append(f"role {role} (@{p['old']} → @{p['new']}): name unchanged — nothing to restart, nothing to move")
-    f = _conn_file(conn)
-    try:
-        src = f.read_text(encoding="utf-8")
-    except OSError:
-        src = ""
-    out, hit = _prefix_env(src, old, new, {p["old"]: p["new"] for p in pairs}, gone)
+    logins = {p["old"]: p["new"] for p in pairs}
+    hit = _prefix_env("", old, new, logins, gone)[1]
+
+    def change(text: str) -> str:
+        nonlocal hit
+        out, hit = _prefix_env(text, old, new, logins, gone)
+        return out
+    if apply:
+        _conn_rewrite(conn, change)
+    else:
+        with contextlib.suppress(OSError):
+            change(_conn_file(conn).read_text(encoding="utf-8"))
     for key, h in hit:
         lines.append(f"connection file {key}: " + (("moved" if apply else "will change") if h else "not there"))
-    if apply and out != src:
-        _atomic_text(f, out)
     return lines, changing, staying
 
 

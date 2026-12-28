@@ -92,6 +92,14 @@ class OwnerKeys(World):
         self.assertTrue(any(f"key issued, kid {kid}" in ln for ln in self.lines))
         self.assertNotIn("EDGE_SECRET=", self.slash(e, "UB", "bob-checker"), "the second token does not show the key")
 
+    def test_the_key_text_keeps_the_key_out_of_a_session(self):
+        kid, _, out = self.issue(self.edge(EDGE_SECRET="s3"))
+        self.assertIn("in your own terminal, not through a session", out)
+        self.assertIn(f"`aimost connection set <connection> EDGE_KEY_ID {kid}`", out)
+        self.assertIn("`aimost connection set <connection> EDGE_SECRET --from -`", out)
+        self.assertIn("Enter, Ctrl-D", out)
+        self.assertIn("`~/.config/aimost/connections/<connection>.env`", out, "a bridge older than the command")
+
     def test_key_works_only_on_its_owners_bots(self):
         e = self.edge(EDGE_SECRET="s3")
         kid, key, _ = self.issue(e)
