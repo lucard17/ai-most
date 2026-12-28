@@ -107,11 +107,12 @@ Codex has no transcript the *bridge* reads, so the *bridge*'s own `UserPromptSub
 
 - `wake` — the dispatcher's wake prompt for this role;
 - `owner` — any other prompt: you typed it, at the start of a turn or into a running one (Codex submits a typed message after the turn's next tool call, under the same `turn_id`);
+- `listed` — a text a tool typed and listed in `<state>/marks/typed-auto.jsonl`: not your prompt, and a label the turn already has (`owner`, `peer`, `chat`) stays;
 - `chat` and `peer` — a wake's turn raised by the events it was handed: your chat message, or a peer's post.
 
 A label only goes up within a turn, except that your typed prompt takes the rest of the turn for you and clears the *[peer mark](glossary.md#peer-mark)*.
 A continuation after the hook blocked `Stop` fires no `UserPromptSubmit` and keeps its `turn_id`, so it keeps its label.
-The codex *adapter* answers the guards from the label of the current `turn_id`: `owner`, `owner_chat` (from `chat`) or `peer`; for `wake`, no label, or a label of another turn it answers `unknown`, and the marks decide as for any harness.
+The codex *adapter* answers the guards from the label of the current `turn_id`: `owner`, `owner_chat` (from `chat`), `peer`, or `system` (from `listed`); for `wake`, no label, or a label of another turn it answers `unknown`, and the marks decide as for any harness.
 
 File edits reach the guards as `apply_patch`, with the patch text in `tool_input.command`.
 In a peer's turn the peer guard reads the paths of every `Add File`, `Update File`, `Delete File` and `Move to` header, resolved against the session's directory, and lets the patch through only when all of them are inside the *[scratch directories](glossary.md#scratch-directory)*; a patch whose paths it cannot read is refused.

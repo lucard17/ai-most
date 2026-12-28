@@ -236,6 +236,8 @@ class SessionMode(IsolatedTest):
         self.assertRegex(inbox.mode_line("r"), r"^chat \(since \d\d\.\d\d \d\d:\d\d")
         inbox.set_mode("r", "cli")
         self.assertRegex(inbox.mode_line("r"), r"^cli \(since ")
+        for words in ("questions in the terminal while the owner sits there, else in chat", "an answer or the owner's words beside an open question"):
+            self.assertIn(words, inbox.mode_line("r"))
 
     def test_mode_report_auto(self):
         r = self.aimost("inbox", "mode", "foo")

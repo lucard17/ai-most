@@ -4,14 +4,17 @@ A session asks the *[owner](glossary.md#owner)* in one of two places: in chat wi
 Every such question is written into the question registry, a question asked in the terminal gets a *[mirror card](glossary.md#mirror-card)* in chat, and one answer closes the question everywhere.
 The behaviour is specified in `openspec/specs/questions/spec.md` and `openspec/specs/authority/spec.md`.
 
-Example: session `ops` is in `cli` mode and opens the terminal dialog "Restart the worker?"
+Example: session `ops` is in `cli` mode, the *owner* typed into it a minute ago, and it opens the terminal dialog "Restart the worker?"
 with options "now" and "tonight".
 The dialog opens at once, and the *owner*'s direct message with the `ops` *[bot](glossary.md#bot)* holds a *card* with the same question, the buttons "now" and "tonight", and the line `asked in the terminal of session ops — a press here reaches the session when its dialog closes`.
 The *owner* picks "tonight" in the terminal; the *card* reads `⏹ Question cancelled: answered in the terminal: tonight`, and a later press on it is refused.
 
 ## Where a question goes
 
-The ask guard decides where the *owner* is asked (`docs/authority.md`): a session labelled `cli` asks in the terminal, `chat` in chat, and `auto` where the *owner* spoke last.
+The ask guard decides where the *owner* is asked (`docs/authority.md`): in the terminal only where the *owner* sits in the session, which means they typed into it less than `AIMOST_ASK_TERMINAL_S` seconds ago.
+There a session labelled `cli` asks in the terminal, one labelled `chat` in chat, and one in `auto` where the *owner* spoke last; a role without a *bot* asks in the terminal whatever its label.
+Where the *owner* does not sit, the dialog is refused, for the label `cli` too, and the refusal shows the way to ask in chat.
+The answer to such a *card* wakes an idle live session even in `cli`, and so do the *owner*'s words in the thread of the open question.
 Where the terminal is the place, the session asks with the terminal dialog and ends its turn; its own `aimost post --ask` to the *owner* is refused there, because the *[bridge](glossary.md#bridge)* posts the question's mirror itself and a second *card* would split the answers.
 A question to other people (`--to` without the *owner*) goes as a *card* as before.
 
@@ -24,7 +27,7 @@ Every part takes a free-text answer, as the dialog's "Other" does.
 A multiple-choice question lists its options in its text and takes its answer as option numbers, `1,3`, which the *bridge* maps back to the labels.
 
 The poster:
-- a role with its own *bot* posts the mirror with it, through the role's own connection;
+- a role with its own *bot* posts the mirror with it, through the connection where it has that *bot* (the role's own connection first);
 - a role without one gets its mirror from the relay *bot* of the connection that `ASK_MIRROR_VIA` names — a key read from the default connection, the default connection itself when unset — signed with the role's name; the role need not be admitted to that connection;
 - a role no connection can reach gets the registry record only (`mirror: no-connection`).
 
@@ -91,6 +94,7 @@ aimost ask ls [--open] [--role <role>]
 aimost ask show <q>
 aimost ask answer <q> (--option <n> | --text "<text>") [--part <n>] --where panel
 aimost ask cancel <q> "<why>"
+aimost ask place <role> [--transcript <path>]
 ```
 
 `new` prints `q`, `post`, `link`, `mirror` and `state`; `--local` posts nothing.
@@ -99,12 +103,26 @@ aimost ask cancel <q> "<why>"
 The command takes `--where panel` only and no answerer's login: `by` is the *owner* of the role's connection, or the operating-system user without one.
 `cancel` closes the *card* as `aimost post --cancel` does; for a question without a *card* it only writes the record.
 
+`aimost ask place` says whether the *owner* sits in the role's session and where the ask guard sends its question now:
+
+```
+{"role": "ops", "sits": true, "place": "terminal", "typed_at": 1766790000, "chat_at": 1766789000, "via": "", "thread": "", "window_s": 600}
+```
+
+`sits` rests on the time of the last typing alone, so a closed or crashed session stops "sitting" when the window ends.
+`place` is `terminal` or `chat`; for `chat`, `via` and `thread` name the connection and the thread, and an empty `thread` is the direct message.
+An empty `via` with `chat` means that no *bot* and no relay posts for the role.
+`typed_at` and `chat_at` are Unix seconds, 0 when there was none.
+Without `--transcript` it reads the Claude Code session of the role's name; without such a session, and for a Codex session, `sits` is false.
+It exits 0 with the answer and 2 for a role name that is not valid; it only reads files and makes no network call.
+A tool that finds no `aimost`, or gets another exit code, takes it as "does not sit".
+
 In a role session's shell, `aimost ask new` and `aimost ask answer` are refused, a subagent's too: the hooks and the panel call them, not the session.
 The ask guard refuses them by the command's text on Claude Code, and the command itself refuses them wherever an agent harness marks its shell (`CLAUDECODE`, the `mcode` tools' variables, Codex's `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` or `CODEX_THREAD_ID`).
 Both guard against steered text, not against a process of the same operating-system user.
 `aimost ask new` without `--tool` writes a local question (`asked: local`), even when it posts a *card*: only a dialog's question is ever closed as an orphan.
 For a role that no connection admits and that has no *bot* of its own, `aimost ask new` without `--local` is refused: a press on its card could not reach it.
-`aimost ask ls`, `aimost ask show` and `aimost ask cancel` pass.
+`aimost ask ls`, `aimost ask show`, `aimost ask cancel` and `aimost ask place` pass.
 A confirmation (`aimost confirm`) has no mirror and no answer outside its *card*.
 
 ## Settings
@@ -114,6 +132,8 @@ A confirmation (`aimost confirm`) has no mirror and no answer outside its *card*
 | `ASK_MIRROR` | A connection key | `auto` | The mirror's place for every role of that connection; a bad value reads as `auto` and is logged. |
 | `ASK_MIRROR_ROLES` | A connection key | — | `<role pattern>=<place>,…`, for example `review-*=thread,ops=channel:ops-room`; the first match wins. |
 | `ASK_MIRROR_VIA` | A key of the default connection | the default connection | The connection whose relay posts the mirrors of roles without a *bot*. |
+| `ASK_RELAY_ROLE_<role>` | A key of the role's own connection, else of the default connection | — | The mediator: the role that takes the questions of a role without a *bot* and without a relay. |
+| `AIMOST_ASK_TERMINAL_S` | The environment | 600 | Seconds after their last typing during which the *owner* sits in a session; a value that is not a positive number reads as the default. |
 | `AIMOST_MIRROR_TIMEOUT_S` | The environment | 5 | Seconds the hook gives the *card* request. |
 | `AIMOST_MIRROR_THREAD_H` | The environment | 24 | How old the role's chat thread may be and still take the mirror. |
 | `AIMOST_MIRROR_DIALOG_MAX_H` | The environment | 12 | After this many hours an open dialog with no trace of its end is closed as an orphan. |

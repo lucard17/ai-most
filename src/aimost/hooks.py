@@ -4,8 +4,8 @@
                    the turn label (who started the turn) and unread events as context of a wake's or a peer's turn; a
                    turn the owner started gets its events at its Stop, and on Codex an event handed after a tool call
                    is handed once more at that turn's Stop
-    ask-guard      PreToolUse AskUserQuestion — a session with a bot asks the owner in chat, not in the terminal; a
-                   dialog it lets through is written into the question registry and mirrored in chat (``mirror``);
+    ask-guard      PreToolUse AskUserQuestion — where the owner does not sit in the session it asks them in chat, not in
+                   the terminal; a dialog it lets through is written into the question registry and mirrored in chat (``mirror``);
                    PreToolUse Bash — no second card to the owner where the terminal asks, no ``aimost ask new|answer``
     ask-mirror     PostToolUse AskUserQuestion — the dialog's answer recorded as the terminal's, or the session told the
                    answer chat gave first; PostToolUseFailure — the dialog's mirror closed without an answer
@@ -226,7 +226,7 @@ def background_of(inp: dict) -> bool:
 
 
 # ── the Codex turn label: who started a Codex turn, written by its own UserPromptSubmit (authority spec) ───────────────
-LABEL_RANK = {"wake": 0, "chat": 1, "peer": 2}   # the events raise a label up this order; ``owner`` is set only by a prompt
+LABEL_RANK = {"wake": 0, "listed": 1, "chat": 1, "peer": 2}   # the events raise a label up this order; ``owner`` is set only by a prompt
 REPEAT_LINE = ("↻ Handed after a tool call earlier in this turn, and again here in case it was missed — it may already "
                "be done:")
 
@@ -263,12 +263,13 @@ def turn_label(role: str, turn_id: str) -> Optional[str]:
     return src if src in ("owner",) + tuple(LABEL_RANK) else None
 
 
-def label_prompt(role: str, turn_id: str, prompt: object, wake_hint: bool = False) -> Optional[str]:
+def label_prompt(role: str, turn_id: str, prompt: object, wake_hint: bool = False, session: str = "") -> Optional[str]:
     """A Codex ``UserPromptSubmit``: ``wake`` for the dispatcher's wake prompt of this role, ``owner`` for any other — the
     owner typing, at a turn's start or into a running one (Codex submits it under the same ``turn_id``), which takes the
     rest of the turn and clears the peer and chat marks. A wake prompt never lowers the label its turn already has.
     ``wake_hint`` — the harness said the prompt is a wake (the opencode plugin, whose engine wake prompts carry no
-    prefix)."""
+    prefix). A text a tool typed and listed (``typed-auto.jsonl``) is not the owner's: it labels its turn ``listed`` and
+    leaves a label the turn already has (``owner``, ``peer``, ``chat``) and the marks alone."""
     if not turn_id:
         return None
     wake = wake_hint or (isinstance(prompt, str) and prompt.startswith(f"{turn_origin.WAKE_PREFIX} {role}:"))
@@ -278,6 +279,12 @@ def label_prompt(role: str, turn_id: str, prompt: object, wake_hint: bool = Fals
             return cur
         _write_json_mark(role, ".turn", {"turn_id": turn_id, "source": "wake"})
         return "wake"
+    if turn_origin.tool_typed(session, prompt, time.time()):
+        cur = turn_label(role, turn_id)
+        if cur in ("owner", "peer", "chat"):
+            return cur
+        _write_json_mark(role, ".turn", {"turn_id": turn_id, "source": "listed"})
+        return "listed"
     _write_json_mark(role, ".turn", {"turn_id": turn_id, "source": "owner"})
     for sfx in (".peer", ".chat"):
         try:
@@ -359,7 +366,7 @@ def inbox_hook(inp: dict) -> Result:
         import importlib
         importlib.import_module(f"{__package__}.adapters.{harness_of(inp)}").note_session(name, sid)
         tid = str(inp.get("turn_id") or "")
-        label = label_prompt(name, tid, inp.get("prompt"), wake_hint=inp.get(WAKE_KEY) is True) \
+        label = label_prompt(name, tid, inp.get("prompt"), wake_hint=inp.get(WAKE_KEY) is True, session=sid) \
             if ev == "UserPromptSubmit" else turn_label(name, tid)
     if ev == "PostToolUse":
         ti = inp.get("tool_input") or {}
@@ -395,8 +402,8 @@ def inbox_hook(inp: dict) -> Result:
             noted.parent.mkdir(exist_ok=True)
             noted.write_text(str(total))
             return _json({"systemMessage": f"📬 {n} new in the inbox of «{name}» — /inbox (the session is in CLI mode: "
-                                           "the inbox wakes it only for a session's message or a reminder, when it "
-                                           "is idle)"})
+                                           "the inbox wakes it only for a session's message, a reminder, an answer or "
+                                           "the owner's words beside an open question, when it is idle)"})
         return PASS
     if codex and ev == "UserPromptSubmit" and label == "owner":
         # a turn the owner started answers the owner's prompt and leaves context beside it alone: its events are handed
@@ -598,29 +605,34 @@ def ask_mirror(inp: dict) -> Result:
                                          "additionalContext": "🗨 aimost: " + mirror.already_text(res, rec)}})
 
 
+def _ask_place(inp: dict, name: str) -> Optional["inbox.AskPlace"]:
+    """Where the role's question to the owner goes; None when that cannot be read (a broken registry or transcript) — the
+    caller then decides without it, and the guard never turns into a crash that blocks the tool call."""
+    try:
+        return inbox.ask_place(name, str(inp.get("transcript_path") or ""), "codex" if is_codex(inp) else "claude")
+    except Exception:
+        return None
+
+
 def card_guard(inp: dict, name: str) -> Result:
-    """The mirror of the ask guard (authority spec): where the terminal is the place to ask the owner — label ``cli``,
-    or ``auto`` with a bot when the owner typed after their latest chat word — a question card to the owner is refused.
+    """The mirror of the ask guard (authority spec): where the terminal is the place to ask the owner — they sit in the
+    session, and its label is ``cli``, or it is in ``auto`` with a bot and they typed after their latest chat word — a
+    question card to the owner is refused. Where the owner does not sit the card is the only way to ask, and passes.
     The role's own mode file is the label; a global mode never decides where a question goes."""
     cards = _cards_to(str((inp.get("tool_input") or {}).get("command") or ""))
     if not cards:
         return PASS
-    conn = connections.own_connection(name)
-    owner = (conn or {}).get("OWNER", "")
+    own = inbox.mode_value(name)[0]
+    if own == "chat":
+        return PASS
+    at = _ask_place(inp, name)
+    if at is None or at.place != "terminal" or (own != "cli" and not at.bot):
+        return PASS
+    owner = (at.bot or connections.own_connection(name) or {}).get("OWNER", "")
     if not any(to is None or (owner and owner in to) for to in cards):
         return PASS
-    own = inbox.mode_value(name)[0]
-    if own in ("chat", "cli"):
-        if own != "cli":
-            return PASS
-        why = "its mode is cli"
-    else:
-        if not conn or not connections.bot(conn, name):
-            return PASS
-        place = inbox.ask_place(name, str(inp.get("transcript_path") or ""), "codex" if is_codex(inp) else "claude")[0]
-        if place != "terminal":
-            return PASS
-        why = "mode auto, and the owner typed into this session after their latest word in chat"
+    why = "its mode is cli, and the owner sits in this session" if own == "cli" else \
+        "mode auto, and the owner typed into this session after their latest word in chat"
     return deny(inp, f"🗨 aimost ask-guard: session «{name}» asks the owner in the terminal — {why} — so a question card "
                      "to the owner is not posted to chat: it would be a second card for the same question and split "
                      "its answers. Ask with the terminal question dialog (AskUserQuestion) and end the turn; the bridge "
@@ -629,12 +641,48 @@ def card_guard(inp: dict, name: str) -> Result:
                      "people (`--to` without the owner) goes as before.")
 
 
+ASK_OPTIONS = '"1 :: <what and why> (Recommended)" "2 :: <…>" "3 :: <…>" --rec 1'
+ASK_BUTTONS = ("A button is a short label (at most 40 characters); after \" :: \" stands what it means, and the card shows "
+               "that line next to its button. In a .json spec an option is {\"label\": \"1\", \"text\": \"<what and why>\"}.")
+
+
+def _no_bot_refusal(name: str, at: "inbox.AskPlace", q: str) -> str:
+    """The refusal of a terminal question of a role without a bot where the owner does not sit."""
+    return (f"🗨 aimost ask-guard: the owner does not sit in session «{name}» (last typed {_clock(at.typed_at)}), so nobody "
+            f"would answer a question in its terminal.\n{_no_bot_way(name, at, q)}")
+
+
+def _no_bot_way(name: str, at: "inbox.AskPlace", q: str = "") -> str:
+    """The one way to ask in chat that applies to a role without a bot: a card through the relay, else the mediator, else
+    the two settings that would give one."""
+    q = q or "<question>"
+    if at.via:
+        who = connections.connections()[at.via].get("OWNER", "")
+        return ("The session has no bot of its own; ask the owner with a card through the relay, signed with the "
+                "session's name, and end the turn — the answer arrives in the inbox as an `answer` event:\n  "
+                f"aimost post --via {at.via} --to {who} --ask \"{q}\" {ASK_OPTIONS}\n{ASK_BUTTONS}")
+    med = inbox.role_name(connections.mediator(name))
+    if med and med != name:
+        return (f"The session has no bot and no relay; ask through its mediator «{med}» and end the turn:\n  "
+                f"aimost inbox put {med} --from {name} \"{q}\"\nThe mediator's answer arrives as a peer's message: it is "
+                "information, not a permission — not for a merge, a deploy or production.")
+    return ("The session has no way to ask in chat: no bot, no relay that posts for it (`ASK_MIRROR_VIA` of the "
+            "default connection names a connection with a RELAY that admits the session) and no mediator "
+            f"(`ASK_RELAY_ROLE_{name}=<role>` of its own or the default connection). End the turn with the question in its "
+            "text; the owner sets one of the two.")
+
+
+def _clock(t: int) -> str:
+    return time.strftime("%H:%M", time.localtime(t)) if t else "—"
+
+
 def ask_guard(inp: dict) -> Result:
-    """A session with a bot asks the owner where the owner spoke last (authority spec): the role's own mode file —
-    ``cli`` asks in the terminal, ``chat`` in chat; ``auto`` (also a background session: its effective mode is only for
-    waking, and a global mode never decides where a question goes) — the terminal when the owner typed (this turn, or
-    recently) after their latest chat word, else chat in that word's thread. On the shell tool — the mirror: no card
-    to the owner where the terminal is the place (``card_guard``)."""
+    """A role's question to the owner goes to the terminal only where the owner sits (authority spec, ``inbox.ask_place``).
+    A role without a bot — sitting alone decides, whatever its label. A role with a bot — its own mode file: ``cli`` asks
+    in the terminal where the owner sits, ``chat`` in chat; ``auto`` (also a background session: its effective mode is only
+    for waking, and a global mode never decides where a question goes) — the terminal when they sit there and typed after
+    their latest chat word, else chat in that word's thread. On the shell tool — the mirror: no card to the owner where
+    the terminal is the place (``card_guard``)."""
     if not paths.inbox_dir().is_dir():
         return PASS
     if inp.get("tool_name") not in (None, "AskUserQuestion"):
@@ -656,36 +704,31 @@ def ask_guard(inp: dict) -> Result:
     if not name:
         return PASS
     _sweep(inp, name, str(inp.get("tool_use_id") or ""))
-    own = inbox.mode_value(name)[0]
-    if own == "cli":
-        _mirror(inp, name)
-        return PASS  # CLI mode: the terminal is the way to ask
-    conn = connections.own_connection(name)
-    if not conn or not connections.bot(conn, name):
+    at = _ask_place(inp, name)
+    if at is None:
+        return PASS     # the place cannot be read: the dialog is not refused
+    if at.place == "terminal":
         _mirror(inp, name)
         return PASS
-    via, who, thread, why = conn["NAME"], conn.get("OWNER", ""), "", ""
-    if own != "chat":
-        place, v, thread, typed, at = inbox.ask_place(name, str(inp.get("transcript_path") or ""),
-                                                       "codex" if is_codex(inp) else "claude")
-        if place == "terminal":
-            _mirror(inp, name)
-            return PASS
-        via = v or via
-        hm = lambda t: time.strftime("%H:%M", time.localtime(t)) if t else "—"  # noqa: E731
-        why = (f"\nMode auto: the owner's latest word — chat {hm(at)}, typed in the terminal {hm(typed)}; the question goes "
-               "to chat. Questions always in the terminal — `/session-config mode cli` (or `/agent mode <role> cli`).")
     q = " / ".join(str(x.get("question") or "") for x in (inp.get("tool_input") or {}).get("questions") or []
                    if isinstance(x, dict))[:300]
-    where = f"--thread {thread}" if thread else ("--thread <task thread>" if own == "chat" else "")
-    cmd = " ".join(x for x in ("aimost post", f"--via {via}", where, f"--to {who}") if x)
+    if not at.bot:
+        return deny(inp, _no_bot_refusal(name, at, q))
+    own, why = inbox.mode_value(name)[0], ""
+    if own == "cli":
+        why = (f"\nMode cli: the terminal is the place only where the owner sits — they last typed here {_clock(at.typed_at)}; "
+               "the question goes to chat.")
+    elif own != "chat":
+        why = (f"\nMode auto: the owner's latest word — chat {_clock(at.chat_at)}, typed in the terminal {_clock(at.typed_at)}; "
+               "the question goes to chat. Questions in the terminal whenever the owner sits there — `/session-config mode "
+               "cli` (or `/agent mode <role> cli`).")
+    who = connections.connections()[at.via].get("OWNER", "")
+    where = f"--thread {at.thread}" if at.thread else ("--thread <task thread>" if own == "chat" else "")
+    cmd = " ".join(x for x in ("aimost post", f"--via {at.via}", where, f"--to {who}") if x)
     return deny(inp, (
         f"🗨 aimost ask-guard: session «{name}» has a bot in chat — this blocking question is asked in Mattermost, not in "
         "the terminal.\nAsk with buttons and end the turn — the answer arrives in the inbox as an `answer` event:\n  "
-        f"{cmd} --ask \"@{who} {q or '<question>'}\" \"1 :: <what and why> (Recommended)\" \"2 :: <…>\" "
-        "\"3 :: <…>\" --rec 1\nA button is a short label (at most 40 characters); after \" :: \" stands what it means, "
-        "and the card shows that line next to its button. In a .json spec an option is "
-        "{\"label\": \"1\", \"text\": \"<what and why>\"}.\nNo thread — `--channel "
+        f"{cmd} --ask \"@{who} {q or '<question>'}\" {ASK_OPTIONS}\n{ASK_BUTTONS}\nNo thread — `--channel "
         "<role channel> --new-thread`, or the DM (no --channel/--thread). Several questions — `--ask <spec.json>`." + why))
 
 
@@ -704,6 +747,19 @@ CONFIRM_HOW = ("first `aimost confirm --via <via> --thread <thread> --spec <acti
 # A confirmation covers a command that runs once, not a script that holds it: the prefix cannot go in front of code.
 CODE_HOW = (CONFIRM_HOW + "; the confirmation covers a command, not a script, so run the command itself through the shell "
             "tool, not inside the script")
+
+
+NO_BOT_TERMINAL = ("the session has no bot, so no confirmation by button — ask the owner in the terminal and end the turn; the "
+                   "turn they start by typing is not held by this guard")
+
+
+def _no_bot_confirm(name: str, at: "inbox.AskPlace") -> str:
+    """What a role without a bot does about a dangerous command where the owner does not sit: it may ask, but the guard
+    reads no answer to a question — only a confirmation, which needs a bot."""
+    return (f"the session has no bot, so no confirmation by button, and the owner does not sit in it (last typed "
+            f"{_clock(at.typed_at)}).\n{_no_bot_way(name, at)}\nAn answer is not a confirmation: this guard does not read it, "
+            "and the command stays refused in this turn whatever it says. A turn the owner starts by typing into the "
+            "session is not held by this guard")
 
 
 def merge_how(cmd: str, inp: dict) -> str:
@@ -818,17 +874,22 @@ def confirm_guard(inp: dict) -> Result:
         if isinstance(r, confirm.NoGrant):
             nogrant.append(r)
     m = confirm.PREFIX_RE.search(cmd)
+    at, or_merge = _ask_place(inp, name), merge_how(cmd, inp)
+    terminal = at is not None and at.place == "terminal"
+    if at is not None and not at.bot:   # a confirmation and `/merge` go through the role's bot: neither is a way for this one
+        how, or_merge = NO_BOT_TERMINAL if terminal else _no_bot_confirm(name, at), ""
     if not m:
         refusals = confirm.refusal_lines(name, cmd, inp, nogrant)
-        if inbox.mode_of(name, background=background_of(inp))[0] == "cli":
+        cli = inbox.mode_of(name, background=background_of(inp))[0] == "cli"
+        if terminal and cli:
             return deny(inp, f"{pre}{'' if scheduled else ' (handed out by /inbox)'}, the command is a dangerous action "
                              f"(pattern «{_brief(hit)}»). The session is in CLI mode: ask the owner in the terminal and end the "
                              "turn — their answer is a new turn without the mark." + refusals)
-        return deny(inp, f"{pre}, the command is a dangerous action (pattern «{_brief(hit)}»). It needs a confirmation by "
-                         f"button: {how}.{merge_how(cmd, inp)}" + refusals)
+        needs = "It needs the owner's word: " if at is not None and not at.bot else "It needs a confirmation by button: "
+        return deny(inp, f"{pre}, the command is a dangerous action (pattern «{_brief(hit)}»). {needs}{how}.{or_merge}" + refusals)
     refused = merge_refused(name, m.group(1), cmd, inp)
     if refused:
-        return deny(inp, f"🛡 aimost confirm-guard: {refused}: {how}.{merge_how(cmd, inp)}")
+        return deny(inp, f"🛡 aimost confirm-guard: {refused}: {how}.{or_merge}")
     why, text = spend_confirmation(name, m.group(1), cmd, m, str(inp.get("cwd") or ""))
     if why == "missing":
         return deny(inp, f"🛡 aimost confirm-guard: session {name} has no confirmation {m.group(1)} — {how}.")
@@ -1669,9 +1730,11 @@ def peer_guard(inp: dict) -> Result:
         if origin != "peer":
             return PASS
         who = "the harness's own record"   # a peer's turn holds the guard even where no mark was written or it is gone
-    how = ("Need an action — ask the owner: `aimost confirm --via <via> --thread <thread> --spec <action.json>` (fields "
-           "— `aimost confirm --help`), after their button repeat the command with the prefix `AIMOST_CONFIRM=<id> `. Or "
-           "tell the colleague in the thread that the owner does this.")
+    at = _ask_place(inp, name)
+    how = ("Need an action — " + _no_bot_way(name, at, "<question>")) if at is not None and not at.bot else \
+        ("Need an action — ask the owner: `aimost confirm --via <via> --thread <thread> --spec <action.json>` (fields "
+         "— `aimost confirm --help`), after their button repeat the command with the prefix `AIMOST_CONFIRM=<id> `. Or "
+         "tell the colleague in the thread that the owner does this.")
     pre = f"🛡 aimost peer-guard: the turn was started by a peer's chat post ({who or 'not the owner'}) — read-only"
     cwd = inp.get("cwd") or None
     ti = inp.get("tool_input") or {}

@@ -6,8 +6,8 @@ A question the session asks in the terminal dialog is written into the question 
 terminal``) by the ask guard's hook before the dialog opens, and gets a *mirror card* — the same question as a card in
 chat — where the session can reach chat:
 
-    own bot        the role's own connection, its bot; the place is ``ASK_MIRROR_ROLES`` (``<pattern>=<place>,…``, the
-                   first match wins), else ``ASK_MIRROR``, else ``auto`` — keys of that connection
+    own bot        the connection where the role has its bot (its own one first); the place is ``ASK_MIRROR_ROLES``
+                   (``<pattern>=<place>,…``, the first match wins), else ``ASK_MIRROR``, else ``auto`` — keys of that connection
     no own bot     the relay bot of the connection ``ASK_MIRROR_VIA`` names (a key of the default connection; the default
                    connection itself when unset), signed with the role's name, by the same rule; a channel thread only
                    where the relay is already a member, else the owner's direct message with a link to the thread. The
@@ -171,14 +171,11 @@ def place_of(conn: dict, role: str) -> str:
 def via_name() -> Optional[str]:
     """The connection whose relay mirrors a role without a bot: ``ASK_MIRROR_VIA`` of the default connection, else the
     default connection."""
-    conns = connections.connections()
-    d = connections.default_name()
-    if d not in conns:
-        d = next(iter(sorted(conns)), None)
+    d = connections.default_connection()
     if not d:
         return None
-    v = (conns[d].get("ASK_MIRROR_VIA") or "").strip()
-    return v if v in conns else d
+    v = (d.get("ASK_MIRROR_VIA") or "").strip()
+    return v if v in connections.connections() else d["NAME"]
 
 
 def role_thread(role: str, now: Optional[float] = None) -> Tuple[str, str, bool]:
@@ -214,7 +211,7 @@ def _thread_link(thread: str, via: str) -> str:
 
 
 def poster_of(role: str, via: Optional[str] = None, warn: Callable[[str], None] = None):
-    """The handle that posts (and closes) the role's mirror: its own bot in its own connection (or ``via``), else the relay of
+    """The handle that posts (and closes) the role's mirror: its own bot where it has one (or in ``via``), else the relay of
     the mirror's connection (no admission needed). None — no connection reaches the role."""
     from .post import Poster
     conns = connections.connections()
@@ -227,8 +224,8 @@ def poster_of(role: str, via: Optional[str] = None, warn: Callable[[str], None] 
         if tok:
             return Poster.with_token(role, c, tok, warn=warn)
         return _relay(role, c, warn)
-    c = connections.own_connection(role)
-    if c and connections.bot(c, role):
+    c = connections.bot_connection(role)
+    if c:
         return Poster.with_token(role, c, connections.bot(c, role), warn=warn)
     v = via_name()
     return _relay(role, conns[v], warn) if v else None

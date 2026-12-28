@@ -28,9 +28,12 @@ from __future__ import annotations
 
 import calendar
 import functools
+import hashlib
+import json
 import os
 import re
 import time
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 from . import claude_store, paths
@@ -122,13 +125,25 @@ def origin(path: str) -> Tuple[str, int]:
 def owner_typed_since(path: str, since: float) -> bool:
     """The owner typed into the terminal mid-turn at or after ``since``: Claude Code merges such input into the running
     turn as an ``attachment`` of type ``queued_command`` with ``origin.kind=human`` (messages of sessions are ``peer``).
-    A chat post cannot produce such a record."""
+    A chat post cannot produce such a record; a text a tool typed (``typed-auto.jsonl``) is not the owner's."""
+    auto: Optional[List[Tuple[str, float]]] = None
     for r in tail(path):
         a = r.get("attachment") or {}
         if r.get("type") == "attachment" and a.get("type") == "queued_command" \
                 and (a.get("origin") or {}).get("kind") == "human" and ts(r) >= int(since):
-            return True
+            auto = _typed_auto(Path(path).stem) if auto is None else auto
+            if not _by_tool(a.get("prompt"), ts(r), auto):
+                return True
     return False
+
+
+def tool_started(path: str) -> bool:
+    """The current turn was started by a text a tool typed into the pane (``typed-auto.jsonl``): ``origin`` calls it
+    ``human``, as the transcript does, and a guard that asks for the owner's words must not take it for them."""
+    recs = tail(path)
+    i = turn_start(recs)
+    return i is not None and _by_tool((recs[i].get("message") or {}).get("content"), ts(recs[i]),
+                                      _typed_auto(Path(path).stem))
 
 
 # Session-lifecycle commands that tools print into the pane (a restart prints /wake-up, self-compaction /compact and
@@ -176,38 +191,90 @@ def lifecycle_pattern(harness: str = "claude") -> "re.Pattern[str]":
     return re.compile(r"^\s*(?:" + "|".join(alts) + ")")
 
 
+# Free text a tool types into a pane looks like the owner's in the transcript. The tool that types it lists it, one JSON line
+# per typing: ``{"session": <id>, "at": <unix seconds>, "sha16": <first 16 hex digits of the text's sha256>}``. The bridge only
+# reads the file; its writer trims it.
+TYPED_AUTO = "typed-auto.jsonl"
+TYPED_AUTO_S = 30        # an input this near a listed typing of the same text is that typing
+
+
+def _typed_auto(session: str) -> List[Tuple[str, float]]:
+    """(text hash, time) of each text a tool typed into the session; a file or a line that cannot be read is skipped."""
+    out: List[Tuple[str, float]] = []
+    try:
+        lines = (paths.marks_dir() / TYPED_AUTO).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return out
+    for ln in lines:
+        try:
+            d = json.loads(ln)
+            if d["session"] == session:
+                out.append((str(d["sha16"]), float(d["at"])))
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            continue
+    return out
+
+
+def _sha16(content: object) -> str:
+    """The hash of a typed text as its writer makes it: the text (the text parts joined with a newline), its trailing
+    whitespace dropped. Anything that is neither a text nor a list of parts (a number, an object) is no text."""
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, (list, tuple)):
+        text = "\n".join(str(x.get("text") or "") for x in content
+                          if isinstance(x, dict) and x.get("type") == "text")
+    else:
+        text = ""
+    return hashlib.sha256(text.rstrip().encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _by_tool(content: object, at: int, auto: List[Tuple[str, float]]) -> bool:
+    """The input is one of the typings ``auto`` a tool listed: the same text, at most ``TYPED_AUTO_S`` apart."""
+    if not auto:
+        return False
+    sha = _sha16(content)
+    return any(h == sha and abs(at - t) <= TYPED_AUTO_S for h, t in auto)
+
+
+def tool_typed(session: str, text: object, at: float) -> bool:
+    """``text`` is a typing a tool listed for ``session`` in ``typed-auto.jsonl``, at most ``TYPED_AUTO_S`` from ``at``."""
+    return bool(session) and _by_tool(text, at, _typed_auto(session))
+
+
 def typed_in_turn(path: str, harness: str = "claude") -> int:
     """When the owner last typed into the session in the current turn (epoch; 0 — not in this turn): the turn start when it
     is ``human``, else the newest mid-turn ``queued_command`` of ``origin.kind=human`` after it. A wake-up or a session's
-    message starting the turn, typing in an earlier turn, and a lifecycle command a tool printed (the harness's lifecycle commands) do
-    not count."""
+    message starting the turn, typing in an earlier turn, a lifecycle command a tool printed (the harness's lifecycle commands) and a
+    text a tool typed (``typed-auto.jsonl``) do not count."""
     recs = tail(path)
     i = turn_start(recs)
-    if i is None:
-        return 0
-    at = ts(recs[i]) if classify(recs[i]) == "human" and not lifecycle_pattern(harness).match(_text(recs[i])) else 0
-    for r in recs[i + 1:]:
-        a = r.get("attachment") or {}
-        if r.get("type") == "attachment" and a.get("type") == "queued_command" \
-                and (a.get("origin") or {}).get("kind") == "human" and not lifecycle_pattern(harness).match(str(a.get("prompt") or "")):
-            at = max(at, ts(r))
-    return at
+    return 0 if i is None else _latest(recs[i:], path, harness)
 
 
-def _typed(r: dict, harness: str = "claude") -> int:
-    """The record's time when it is the owner's typing (a ``human`` turn start or mid-turn input), else 0."""
-    if _kind(r) == "human" and classify(r) == "human" and not lifecycle_pattern(harness).match(_text(r)):
-        return ts(r)
+def _typed(r: dict, harness: str, auto: List[Tuple[str, float]]) -> int:
+    """The record's time when it is the owner's typing (a ``human`` turn start or mid-turn input), else 0. ``auto`` — the
+    texts a tool typed into this session."""
     a = r.get("attachment") or {}
-    if r.get("type") == "attachment" and a.get("type") == "queued_command" \
-            and (a.get("origin") or {}).get("kind") == "human" and not lifecycle_pattern(harness).match(str(a.get("prompt") or "")):
-        return ts(r)
-    return 0
+    if _kind(r) == "human" and classify(r) == "human":
+        text, content = _text(r), (r.get("message") or {}).get("content")
+    elif r.get("type") == "attachment" and a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind") == "human":
+        text, content = str(a.get("prompt") or ""), a.get("prompt")
+    else:
+        return 0
+    if lifecycle_pattern(harness).match(text):
+        return 0
+    return 0 if _by_tool(content, ts(r), auto) else ts(r)
 
 
-def last_typed(path: str, harness: str = "claude") -> int:
-    """When the owner last typed into the session in any turn within the tail (epoch; 0 — never)."""
-    return max([_typed(r, harness) for r in tail(path)] or [0])
+def _latest(recs: List[dict], path: str, harness: str, until: Optional[float] = None) -> int:
+    auto = _typed_auto(Path(path).stem)    # a transcript is named by its session's id
+    return max([at for at in (_typed(r, harness, auto) for r in recs) if until is None or at <= until] or [0])
+
+
+def last_typed(path: str, harness: str = "claude", until: Optional[float] = None) -> int:
+    """When the owner last typed into the session in any turn within the tail (epoch; 0 — never); a time after ``until``
+    is passed over."""
+    return _latest(tail(path), path, harness, until)
 
 
 def quiet_for(path: str, now: Optional[float] = None) -> Optional[int]:

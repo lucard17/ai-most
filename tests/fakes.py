@@ -18,7 +18,7 @@ EXTRA_ENV = ("AIMOST_CLAUDE_BIN", "AIMOST_WAKE_MIN_S", "AIMOST_WAKE_VERIFY_S", "
              "AIMOST_PEER_TMP", "AIMOST_PEER_WRITABLE", "AIMOST_CONFIRM_EVERY_S", "AIMOST_WAKE_HINT",
              "AIMOST_WAKE_ALERT_N", "AIMOST_WAKE_ALERT_COOLDOWN_S", "AIMOST_ADAPTERS_DIR", "AIMOST_CODEX_BIN",
              "AIMOST_WAKE_COURIER", "AIMOST_WAKE_TIMEOUT_S", "AIMOST_WAKE_MODEL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
-             "CLAUDE_CODE_AGENT", "CLAUDE_CODE_SESSION_ATTENDED", "AIMOST_LIVE_TTL_S", "AIMOST_WAKE_SETTLE_S", "AIMOST_LAUNCH_ENV", "AIMOST_LAUNCH_ENV_DROP", "AIMOST_LAUNCH_ENV_KEEP", "AIMOST_WAKE_MEM",
+             "AIMOST_ASK_TERMINAL_S", "CLAUDE_CODE_AGENT", "CLAUDE_CODE_SESSION_ATTENDED", "AIMOST_LIVE_TTL_S", "AIMOST_WAKE_SETTLE_S", "AIMOST_LAUNCH_ENV", "AIMOST_LAUNCH_ENV_DROP", "AIMOST_LAUNCH_ENV_KEEP", "AIMOST_WAKE_MEM",
              "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy")
 
 # the fake ``claude`` of ``SessionTest.fake_claude`` for Windows (the POSIX one is a sh script)
@@ -99,9 +99,9 @@ class SessionTest(IsolatedTest):
         return rec
 
     @staticmethod
-    def queued(kind: str, offset_s: float = 0) -> dict:
+    def queued(kind: str, offset_s: float = 0, prompt: str = "do it") -> dict:
         return {"type": "attachment", "timestamp": iso(offset_s),
-                "attachment": {"type": "queued_command", "prompt": "do it", "origin": {"kind": kind}}}
+                "attachment": {"type": "queued_command", "prompt": prompt, "origin": {"kind": kind}}}
 
     def fake_claude(self, agents: list = ()) -> Path:
         """A ``claude`` that answers ``agents --json`` from agents.json and logs every other call (args @cwd) to calls."""
