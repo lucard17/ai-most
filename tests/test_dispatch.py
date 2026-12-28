@@ -1872,6 +1872,28 @@ class CliPeerWake(DispatchTest):
         self.once()
         self.assertEqual(self.n("named 'hand'"), 1, "a colleague there and the owner elsewhere wake nobody")
 
+    def test_a_broken_registry_line_does_not_stop_the_wake(self):
+        from aimost import askstore
+        d = askstore.asks_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "hand.jsonl").write_bytes(b'5\n[]\nnull\n{"q": ["a"]}\n\xff\xfe\n')
+        self.words()
+        self.live()
+        self.once()
+        self.assertEqual(self.calls(), "", "no open question can be read: the words wake nobody")
+        self.assertEqual(self.skips_of("mode-cli"), 1)
+        self.hand.put("from a peer", sender="peer-a")
+        self.once()
+        self.assertEqual(self.n("named 'hand'"), 1, "a peer's message still wakes the session")
+
+    def test_a_good_record_survives_a_broken_line(self):
+        from aimost import askstore
+        d = askstore.asks_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "hand.jsonl").write_bytes(
+            b'5\n{"q": "ask-9", "post": "c9", "via": "conn", "thread": "root9", "state": "open"}\n\xff\n')
+        self.assertEqual(list(askstore.asks("hand")), ["ask-9"])
+
     def test_words_that_wake_nobody_in_cli(self):
         self.question()
         self.question("ask-2", post="card2", thread="root2", state="answered")

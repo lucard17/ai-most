@@ -228,16 +228,17 @@ The bridge only reads the file and ignores a line it cannot read; the tool drops
 A tool's own slash commands go into `<config>/lifecycle` instead, one name per line.
 
 The peer guard reads the same list: a listed text, at the start of a turn or typed into a running one, does not clear the peer mark, so a tool that types "go on" does not lift the read-only limit of a peer's turn.
+A turn a listed text started is no more the owner's word: the guards see a turn a program put in, and a dangerous command there needs a confirmation.
 The same text typed by the owner and not listed clears it, and so does a lifecycle command, as before: a session that compacts itself in the middle of a turn goes on after `/wake-up`.
 
 The guard works both ways.
 Where the owner sits and the terminal is the place — mode `cli`, or `auto` with a bot when the owner typed last — a shell command `aimost post … --ask` addressed to the owner (no `--to`, or a `--to` that names the owner) is refused with a hint to ask in the terminal and end the turn.
 Where the owner does not sit, the card passes whatever the mode: it is the only way to ask.
+A question to other people (`--to` without the owner), `aimost confirm` and a post without `--ask` pass.
 
 The confirmation guard's hint follows the same place.
 In mode `cli` it sends the session to the terminal only where the owner sits, and elsewhere to a confirmation by button.
 A role without a bot has no confirmation: where the owner does not sit, the hint names the way to ask above and says that an answer is not a confirmation, so the command stays refused in that turn.
-A question to other people (`--to` without the owner), `aimost confirm` and a post without `--ask` pass.
 
 A card `--ask` is for people: a bot in `--to` is refused with exit code 6, and the hint says how a bot or a role is asked — mention its bot in the thread, or `aimost inbox put <role>`.
 
@@ -249,7 +250,7 @@ These rows are facts of the harness that its bundled [adapter](glossary.md#adapt
 | What | Claude Code | Codex |
 | ---- | ----------- | ----- |
 | Write tools the peer guard checks | `Bash`, `Edit`, `Write`, `NotebookEdit` | `Bash` and `apply_patch` (the paths of a patch read from its `Add File`, `Update File`, `Delete File` and `Move to` headers) |
-| How the guard learns who started the turn | Reads the Claude transcript through its adapter's `turn_origin` | Reads the [turn label](glossary.md#turn-label) the bridge's own `UserPromptSubmit` hook writes for the turn's `turn_id`: `owner`, `owner_chat` or `peer`; `unknown` for a wake not yet raised by its events, no label or a label of another turn, and the marks decide |
+| How the guard learns who started the turn | Reads the Claude transcript through its adapter's `turn_origin` | Reads the [turn label](glossary.md#turn-label) the bridge's own `UserPromptSubmit` hook writes for the turn's `turn_id`: `owner`, `owner_chat`, `peer`, or `system` for the label `listed` (a text a tool typed); `unknown` for a wake not yet raised by its events, no label or a label of another turn, and the marks decide |
 | Where the events of a turn the owner started are handed | At the end of the turn, a peer's post held back | At the turn's `Stop` too: nothing at `UserPromptSubmit`, so the model takes them as a request of their own |
 | How a hook refuses | JSON with `permissionDecision: deny` and a reason | The reason on stderr and exit code 2 |
 | How the hooks are installed | The Claude Code plugin registers them | `aimost setup --codex` writes them into `$CODEX_HOME/hooks.json`, and the owner trusts them in Codex (`/hooks`, or Settings → Hooks in the desktop app); an untrusted hook is skipped without a word |

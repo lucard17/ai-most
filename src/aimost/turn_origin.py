@@ -210,18 +210,22 @@ def _typed_auto(session: str) -> List[Tuple[str, float]]:
             d = json.loads(ln)
             if d["session"] == session:
                 out.append((str(d["sha16"]), float(d["at"])))
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
             continue
     return out
 
 
 def _sha16(content: object) -> str:
     """The hash of a typed text as its writer makes it: the text (the text parts joined with a newline), its trailing
-    whitespace dropped."""
-    if not isinstance(content, str):
-        content = "\n".join(str(x.get("text") or "") for x in content or []   # type: ignore[attr-defined]
-                            if isinstance(x, dict) and x.get("type") == "text")
-    return hashlib.sha256(content.rstrip().encode("utf-8", "replace")).hexdigest()[:16]
+    whitespace dropped. Anything that is neither a text nor a list of parts (a number, an object) is no text."""
+    if isinstance(content, str):
+        text = content
+    elif isinstance(content, (list, tuple)):
+        text = "\n".join(str(x.get("text") or "") for x in content
+                          if isinstance(x, dict) and x.get("type") == "text")
+    else:
+        text = ""
+    return hashlib.sha256(text.rstrip().encode("utf-8", "replace")).hexdigest()[:16]
 
 
 def _by_tool(content: object, at: int, auto: List[Tuple[str, float]]) -> bool:
@@ -230,6 +234,11 @@ def _by_tool(content: object, at: int, auto: List[Tuple[str, float]]) -> bool:
         return False
     sha = _sha16(content)
     return any(h == sha and abs(at - t) <= TYPED_AUTO_S for h, t in auto)
+
+
+def tool_typed(session: str, text: object, at: float) -> bool:
+    """``text`` is a typing a tool listed for ``session`` in ``typed-auto.jsonl``, at most ``TYPED_AUTO_S`` from ``at``."""
+    return bool(session) and _by_tool(text, at, _typed_auto(session))
 
 
 def typed_in_turn(path: str, harness: str = "claude") -> int:

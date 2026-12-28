@@ -226,7 +226,7 @@ def background_of(inp: dict) -> bool:
 
 
 # ── the Codex turn label: who started a Codex turn, written by its own UserPromptSubmit (authority spec) ───────────────
-LABEL_RANK = {"wake": 0, "chat": 1, "peer": 2}   # the events raise a label up this order; ``owner`` is set only by a prompt
+LABEL_RANK = {"wake": 0, "listed": 1, "chat": 1, "peer": 2}   # the events raise a label up this order; ``owner`` is set only by a prompt
 REPEAT_LINE = ("↻ Handed after a tool call earlier in this turn, and again here in case it was missed — it may already "
                "be done:")
 
@@ -263,12 +263,13 @@ def turn_label(role: str, turn_id: str) -> Optional[str]:
     return src if src in ("owner",) + tuple(LABEL_RANK) else None
 
 
-def label_prompt(role: str, turn_id: str, prompt: object, wake_hint: bool = False) -> Optional[str]:
+def label_prompt(role: str, turn_id: str, prompt: object, wake_hint: bool = False, session: str = "") -> Optional[str]:
     """A Codex ``UserPromptSubmit``: ``wake`` for the dispatcher's wake prompt of this role, ``owner`` for any other — the
     owner typing, at a turn's start or into a running one (Codex submits it under the same ``turn_id``), which takes the
     rest of the turn and clears the peer and chat marks. A wake prompt never lowers the label its turn already has.
     ``wake_hint`` — the harness said the prompt is a wake (the opencode plugin, whose engine wake prompts carry no
-    prefix)."""
+    prefix). A text a tool typed and listed (``typed-auto.jsonl``) is not the owner's: it labels its turn ``listed`` and
+    leaves a label the turn already has (``owner``, ``peer``, ``chat``) and the marks alone."""
     if not turn_id:
         return None
     wake = wake_hint or (isinstance(prompt, str) and prompt.startswith(f"{turn_origin.WAKE_PREFIX} {role}:"))
@@ -278,6 +279,12 @@ def label_prompt(role: str, turn_id: str, prompt: object, wake_hint: bool = Fals
             return cur
         _write_json_mark(role, ".turn", {"turn_id": turn_id, "source": "wake"})
         return "wake"
+    if turn_origin.tool_typed(session, prompt, time.time()):
+        cur = turn_label(role, turn_id)
+        if cur in ("owner", "peer", "chat"):
+            return cur
+        _write_json_mark(role, ".turn", {"turn_id": turn_id, "source": "listed"})
+        return "listed"
     _write_json_mark(role, ".turn", {"turn_id": turn_id, "source": "owner"})
     for sfx in (".peer", ".chat"):
         try:
@@ -359,7 +366,7 @@ def inbox_hook(inp: dict) -> Result:
         import importlib
         importlib.import_module(f"{__package__}.adapters.{harness_of(inp)}").note_session(name, sid)
         tid = str(inp.get("turn_id") or "")
-        label = label_prompt(name, tid, inp.get("prompt"), wake_hint=inp.get(WAKE_KEY) is True) \
+        label = label_prompt(name, tid, inp.get("prompt"), wake_hint=inp.get(WAKE_KEY) is True, session=sid) \
             if ev == "UserPromptSubmit" else turn_label(name, tid)
     if ev == "PostToolUse":
         ti = inp.get("tool_input") or {}
@@ -598,8 +605,13 @@ def ask_mirror(inp: dict) -> Result:
                                          "additionalContext": "🗨 aimost: " + mirror.already_text(res, rec)}})
 
 
-def _ask_place(inp: dict, name: str) -> "inbox.AskPlace":
-    return inbox.ask_place(name, str(inp.get("transcript_path") or ""), "codex" if is_codex(inp) else "claude")
+def _ask_place(inp: dict, name: str) -> Optional["inbox.AskPlace"]:
+    """Where the role's question to the owner goes; None when that cannot be read (a broken registry or transcript) — the
+    caller then decides without it, and the guard never turns into a crash that blocks the tool call."""
+    try:
+        return inbox.ask_place(name, str(inp.get("transcript_path") or ""), "codex" if is_codex(inp) else "claude")
+    except Exception:
+        return None
 
 
 def card_guard(inp: dict, name: str) -> Result:
@@ -614,7 +626,7 @@ def card_guard(inp: dict, name: str) -> Result:
     if own == "chat":
         return PASS
     at = _ask_place(inp, name)
-    if at.place != "terminal" or (own != "cli" and not at.bot):
+    if at is None or at.place != "terminal" or (own != "cli" and not at.bot):
         return PASS
     owner = (at.bot or connections.own_connection(name) or {}).get("OWNER", "")
     if not any(to is None or (owner and owner in to) for to in cards):
@@ -693,6 +705,8 @@ def ask_guard(inp: dict) -> Result:
         return PASS
     _sweep(inp, name, str(inp.get("tool_use_id") or ""))
     at = _ask_place(inp, name)
+    if at is None:
+        return PASS     # the place cannot be read: the dialog is not refused
     if at.place == "terminal":
         _mirror(inp, name)
         return PASS
@@ -861,8 +875,8 @@ def confirm_guard(inp: dict) -> Result:
             nogrant.append(r)
     m = confirm.PREFIX_RE.search(cmd)
     at, or_merge = _ask_place(inp, name), merge_how(cmd, inp)
-    terminal = at.place == "terminal"
-    if not at.bot:      # a confirmation and `/merge` go through the role's bot: neither is a way for this one
+    terminal = at is not None and at.place == "terminal"
+    if at is not None and not at.bot:   # a confirmation and `/merge` go through the role's bot: neither is a way for this one
         how, or_merge = NO_BOT_TERMINAL if terminal else _no_bot_confirm(name, at), ""
     if not m:
         refusals = confirm.refusal_lines(name, cmd, inp, nogrant)
@@ -871,7 +885,7 @@ def confirm_guard(inp: dict) -> Result:
             return deny(inp, f"{pre}{'' if scheduled else ' (handed out by /inbox)'}, the command is a dangerous action "
                              f"(pattern «{_brief(hit)}»). The session is in CLI mode: ask the owner in the terminal and end the "
                              "turn — their answer is a new turn without the mark." + refusals)
-        needs = "It needs a confirmation by button: " if at.bot else "It needs the owner's word: "
+        needs = "It needs the owner's word: " if at is not None and not at.bot else "It needs a confirmation by button: "
         return deny(inp, f"{pre}, the command is a dangerous action (pattern «{_brief(hit)}»). {needs}{how}.{or_merge}" + refusals)
     refused = merge_refused(name, m.group(1), cmd, inp)
     if refused:
@@ -1716,9 +1730,11 @@ def peer_guard(inp: dict) -> Result:
         if origin != "peer":
             return PASS
         who = "the harness's own record"   # a peer's turn holds the guard even where no mark was written or it is gone
-    how = ("Need an action — ask the owner: `aimost confirm --via <via> --thread <thread> --spec <action.json>` (fields "
-           "— `aimost confirm --help`), after their button repeat the command with the prefix `AIMOST_CONFIRM=<id> `. Or "
-           "tell the colleague in the thread that the owner does this.")
+    at = _ask_place(inp, name)
+    how = ("Need an action — " + _no_bot_way(name, at, "<question>")) if at is not None and not at.bot else \
+        ("Need an action — ask the owner: `aimost confirm --via <via> --thread <thread> --spec <action.json>` (fields "
+         "— `aimost confirm --help`), after their button repeat the command with the prefix `AIMOST_CONFIRM=<id> `. Or "
+         "tell the colleague in the thread that the owner does this.")
     pre = f"🛡 aimost peer-guard: the turn was started by a peer's chat post ({who or 'not the owner'}) — read-only"
     cwd = inp.get("cwd") or None
     ti = inp.get("tool_input") or {}

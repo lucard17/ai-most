@@ -55,17 +55,18 @@ def asks(role: str) -> Dict[str, dict]:
     """The role's questions: ask id → folded record, in the order they were asked."""
     out: Dict[str, dict] = {}
     try:
-        with open(asks_dir() / f"{role}.jsonl", encoding="utf-8") as f:
+        with open(asks_dir() / f"{role}.jsonl", encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
                     r = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
-                if r.get("q"):
-                    cur = out.setdefault(r["q"], {})
-                    if cur.get("where"):         # answered first: reconciliation never reopens or changes it
-                        r = {k: v for k, v in r.items() if k not in ANSWER_FIELDS}
-                    cur.update(r)
+                if not isinstance(r, dict) or not isinstance(r.get("q"), str) or not r["q"]:
+                    continue                     # a line that is not a record or names no question: skipped, not fatal
+                cur = out.setdefault(r["q"], {})
+                if cur.get("where"):         # answered first: reconciliation never reopens or changes it
+                    r = {k: v for k, v in r.items() if k not in ANSWER_FIELDS}
+                cur.update(r)
     except OSError:
         pass
     return out

@@ -705,6 +705,28 @@ class PeerGuard(ChatWorld, HookTest):
         self.append(self.sid, self.user("human", "go on"), self.queued("human", 0, "do X"))
         self.assertPasses("git commit -am x", transcript_path=str(self.transcript(self.sid)))
 
+    def test_a_turn_a_listed_text_started_is_no_owner_turn(self):
+        """A tool typed "go on" and the turn after the last one started with it: the guards do not take it for the
+        owner's word (a peer mark stays set, the confirmation guard asks for a button)."""
+        paths.marks_dir().mkdir(parents=True, exist_ok=True)
+        self.append(self.sid, self.user("human", "go on"))
+        self.listed("go on")
+        tp = str(self.transcript(self.sid))
+        self.peer_post()
+        os.utime(self.mark(".peer"), (time.time() + 1,) * 2)        # the mark is of the turn running now
+        self.assertDenied("git commit -am x", transcript_path=tp)
+        self.mark(".peer").unlink()
+        r = self.hook("confirm-guard", tool_name="Bash", tool_input={"command": "glab mr merge 5 --repo g/x"},
+                      transcript_path=tp)
+        self.assertTrue(self.denied(r), r)
+        out = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("a prompt the harness or a program put in", out)
+        self.listed("do X")
+        self.append(self.sid, self.user("human", "do X"))
+        self.assertEqual(self.hook("confirm-guard", tool_name="Bash",
+                                   tool_input={"command": "glab mr merge 5 --repo g/x"},
+                                   transcript_path=tp).code, 0, "the owner's own next turn is theirs")
+
     def test_a_lifecycle_command_keeps_its_effect_on_the_mark(self):
         self.peer_post()
         os.utime(self.mark(".peer"), (time.time() - 5,) * 2)
@@ -873,6 +895,14 @@ class ConfirmGuard(ChatWorld, HookTest):
         inp = dict(session_id="mvs_1", turn_id="t1", cwd=str(proj), hook_event_name="PreToolUse", tool_name=tool,
                    tool_input={field: cmd})
         return hooks.run(name, json.dumps(inp), harness="mcode")
+
+    def test_an_unreadable_place_still_refuses_with_the_button_hint(self):
+        self.owner_message()
+        with mock.patch.object(inbox, "ask_place", side_effect=OverflowError("boom")):
+            r = self.guard("glab mr merge 5 --repo g/x")
+        self.assertTrue(self.denied(r), r)
+        out = json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("confirmation by button", out)
 
     def test_mcode_lower_case_shell(self):
         proj = self.mcode_world()
@@ -1809,6 +1839,13 @@ class AskGuard(HookTest):
         return self.hook("ask-guard", session_id=sid, hook_event_name="PreToolUse", tool_name="AskUserQuestion",
                          tool_input={"questions": [{"question": "Ship at 17:45?", "options": []}]}, **kw)
 
+    def test_an_unreadable_place_lets_the_dialog_and_the_card_through(self):
+        with mock.patch.object(inbox, "ask_place", side_effect=OverflowError("boom")):
+            self.assertFalse(self.denied(self.ask(self.sid)), "the dialog is not refused when the place cannot be read")
+            inbox.set_mode(self.ROLE, "cli")
+            r = self.card(self.sid, 'aimost post --via it --ask "Merge X?" "1" "2"')
+            self.assertFalse(self.denied(r), r)
+
     def test_bot_session_refused_with_ready_command(self):
         r = self.ask(self.sid)
         self.assertTrue(self.denied(r))
@@ -2632,6 +2669,29 @@ class CodexHookTest(HookTest):
 
 
 class CodexTurnSource(CodexHookTest):
+    def listed(self, text):
+        with open(paths.marks_dir() / "typed-auto.jsonl", "a") as f:
+            f.write(json.dumps({"session": self.SID, "at": time.time(),
+                                "sha16": hashlib.sha256(text.encode()).hexdigest()[:16]}) + "\n")
+
+    def test_a_listed_prompt_is_not_the_owners(self):
+        self.peer()
+        self.wake()
+        self.assertEqual(self.label(), {"turn_id": "t1", "source": "peer"})
+        self.listed("go on")
+        self.typed("go on", turn="t1")                       # a tool's text into the running turn: same turn id
+        self.assertEqual(self.label(), {"turn_id": "t1", "source": "peer"}, "the turn keeps its label")
+        self.assertTrue(self.mark(".peer").exists(), "the peer mark stays set")
+        self.assertEqual(self.guard("peer-guard", "Bash", {"command": "git commit -am x"}).code, 2)
+        self.typed("go on", turn="t3")                       # a turn of its own, opened by the same text
+        self.assertEqual(self.label(), {"turn_id": "t3", "source": "listed"})
+        self.assertEqual(self.origin("t3"), "system", "not the owner's word for the confirmation guard")
+        r = self.guard("confirm-guard", "Bash", {"command": "glab mr merge 5 --repo g/x"}, turn="t3")
+        self.assertEqual(r.code, 2, r)
+        self.assertIn("confirmation", r.stderr)
+        self.typed("do it", turn="t4")
+        self.assertEqual(self.label(), {"turn_id": "t4", "source": "owner"})
+
     def test_owner_prompt_clears_peer_mark(self):
         self.peer_post()                                     # the last turn was a peer's: its mark is still set
         self.assertTrue(self.mark(".peer").exists())
@@ -2654,7 +2714,9 @@ class CodexTurnSource(CodexHookTest):
         self.assertEqual(self.origin(), "peer")
         r = self.guard("peer-guard", "Bash", {"command": "git push"})
         self.assertEqual(r.code, 2, r)
-        self.assertIn("aimost confirm", r.stderr)
+        self.assertIn("aimost peer-guard", r.stderr)
+        self.assertNotIn("aimost confirm", r.stderr, "a role without a bot is not sent to `aimost confirm`")
+        self.assertIn("has no way to ask in chat", r.stderr, "the hint names the way that applies to it")
 
     def test_a_wake_prompt_is_labelled_wake(self):
         self.wake()

@@ -78,8 +78,9 @@ WRITE_TOOLS = {"Bash": "shell", "apply_patch": patch_paths}
 # refused in a peer turn until the owner names it in ``<config>/peer-tools``.
 READ_TOOLS = ()
 
-# a turn label's source → the answer of ``turn_origin``; ``wake`` is not yet known, so it is ``unknown``
-LABEL_ORIGIN = {"owner": "owner", "chat": "owner_chat", "peer": "peer"}
+# a turn label's source → the answer of ``turn_origin``; ``wake`` is not yet known, so it is ``unknown``; ``listed`` — a
+# text a tool typed and listed started the turn, not the owner's word
+LABEL_ORIGIN = {"owner": "owner", "chat": "owner_chat", "peer": "peer", "listed": "system"}
 
 
 def role_of(hook_input: dict) -> Optional[str]:

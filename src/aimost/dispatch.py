@@ -1102,6 +1102,16 @@ def _hourly(p: Path) -> bool:
     return True
 
 
+def _open_roots(role: str) -> Set[Tuple[str, str]]:
+    """(connection, thread) of the role's open questions: the question's thread and the card's own post. A registry that
+    cannot be read opens none — the owner's words beside a question then wake nobody, the other waking kinds still do."""
+    try:
+        return {(str(r.get("via")), str(t)) for r in askstore.open_asks(role)
+                for t in (r.get("thread"), r.get("post")) if t}
+    except Exception:
+        return set()
+
+
 def _peer_lines(box: inbox.Inbox) -> List[int]:
     """Line numbers of the unread local peer events: kind ``message`` (or none), no ``via`` (put on this machine by
     another session — a chat event carries the connection), not held; and every ``reminder`` and ``answer``, with or
@@ -1120,8 +1130,7 @@ def _peer_lines(box: inbox.Inbox) -> List[int]:
             out.append(i)
         elif kind in ("message", "question") and e.get("role") == "owner" and via and e.get("thread"):
             if asked is None:
-                asked = {(str(r.get("via")), str(t)) for r in askstore.open_asks(box.name)
-                         for t in (r.get("thread"), r.get("post")) if t}
+                asked = _open_roots(box.name)
             if (str(via), str(e["thread"])) in asked:
                 out.append(i)
     return out

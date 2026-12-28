@@ -79,7 +79,8 @@ def turn_origin(hook_input: dict, since: float) -> str:
     ``since`` (a turn they started after the mark, or input typed mid-turn; a text a tool typed and listed is
     neither); ``scheduled`` when a scheduled prompt
     (``CronCreate``, ``/loop``) started it and the owner has not typed since; ``system`` for a prompt the harness or a
-    program put in (a cross-session delivery notice, ``claude -p``, a kind not known here), the same; ``unknown`` otherwise — including for a
+    program put in (a cross-session delivery notice, ``claude -p``, a kind not known here) or a text a tool typed and
+    listed (``typed-auto.jsonl``), the same; ``unknown`` otherwise — including for a
     chat-started turn (``owner_chat`` is never answered: the ``.chat`` mark is the source for Claude Code) and for a
     turn a session's message started (the marks decide). With ``since`` 0 nothing is read and the answer is
     ``unknown``: the peer guard asks so on every writing call of an unmarked turn, and a transcript's tail costs tens of
@@ -90,10 +91,13 @@ def turn_origin(hook_input: dict, since: float) -> str:
             return "unknown"
         from .. import turn_origin as reader
         kind, start = reader.origin(tp)
-        if (kind == "human" and start >= int(since) and not reader.tool_started(tp)) or reader.owner_typed_since(tp, since):
+        listed = kind == "human" and reader.tool_started(tp)
+        if reader.owner_typed_since(tp, since) or (kind == "human" and start >= int(since) and not listed):
             return "owner"
         if kind in ("scheduled", "system"):
             return kind
+        if listed:      # a text a tool typed and listed started the turn: not the owner's word
+            return "system"
     except Exception:
         pass
     return "unknown"

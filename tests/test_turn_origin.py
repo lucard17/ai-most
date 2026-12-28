@@ -202,6 +202,26 @@ class TypedAuto(SessionTest):
             self.mark(f"go on {off}", offset_s=off)
             self.assertFalse(self.typed(self.user("human", f"go on {off}")), off)
 
+    def test_a_huge_time_or_deep_nesting_or_no_text_is_ignored(self):
+        deep = "[" * 50000 + "]" * 50000
+        self.mark("", raw='{"session": "%s", "at": %s, "sha16": "x"}\n%s\n'
+                  % (self.sid, "9" * 400, deep))
+        self.mark("go on")
+        self.assertFalse(self.typed(self.user("human", "go on")), "the good line after them is read")
+        self.assertEqual(to._sha16(5), to._sha16(""), "a number is no text")
+        self.assertEqual(to._sha16({"a": 1}), to._sha16(""), "an object is no text")
+        self.assertFalse(to._by_tool(5, time.time(), [("x", time.time())]))
+
+    def test_a_turn_a_listed_text_started_is_no_owner_turn(self):
+        from aimost.adapters import claude
+        self.mark("go on")
+        sid = self.session("s", sid=self.sid)
+        self.append(sid, self.user("human", "go on"))
+        tp = str(self.transcript(sid))
+        self.assertEqual(claude.turn_origin({"transcript_path": tp}, time.time() - 5), "system")
+        self.append(sid, self.user("human", "do X"))
+        self.assertEqual(claude.turn_origin({"transcript_path": tp}, time.time() - 5), "owner")
+
     def test_a_broken_line_or_file_is_ignored(self):
         self.mark("", raw="{not json\n[1]\n" + json.dumps({"session": self.sid, "at": "soon", "sha16": "x"}) + "\n")
         self.assertTrue(self.typed(self.user("human", "go on")))
