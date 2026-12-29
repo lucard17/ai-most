@@ -37,12 +37,12 @@ _ARTICLE = {"the", "a", "an", "this", "that", "these", "those", "his", "her", "i
 # first-person waits (Russian and English); the tail is the words that follow, where the object stands
 _WAIT_RU = re.compile(r"(?<![\w-])(?:я\s+|мы\s+)?(?P<verb>жду|ждём|ждем|ожидаю|ожидаем|дожидаюсь|подожду|дождусь)\b", re.I)
 _OBJECT_RU = re.compile(r"(?<![\w-])(?:ответ(?:а|у|ом|е|ов|ы)?|слов(?:а|у|ом|е|о|ам|ах)?|решени\w*|подтвержден\w*"
-                        r"|одобрени\w*|выбор(?:а|у|ом|е|ов|ы)?|указани\w*|отмашк\w*|вердикт\w*|разрешени\w*|согласи\w*)"
-                        r"(?![\w-])", re.I)
+                        r"|одобрени\w*|выбор(?:а|у|ом|е|ов|ы)?|указани\w*|отмашк\w*|вердикт\w*|разрешени\w*|согласи\w*"
+                        r"|согласовани\w*)(?![\w-])", re.I)
 _WAIT_EN = re.compile(r"(?<![\w-])(?:(?P<subj>i(?:['\u2019]m|\s+am)?|we(?:['\u2019]re|\s+are)?)\s+)?"
                       r"(?P<verb>waiting|wait|await(?:ing)?)(?:\s+(?:for|on|until)\b)?", re.I)
-_OBJECT_EN = re.compile(r"(?<![\w-])(answer|word|decision|confirmation|reply|response|choice|approval|verdict|go-ahead)s?"
-                        r"(?![\w-])", re.I)
+_OBJECT_EN = re.compile(r"(?<![\w-])(answer|word|decision|confirmation|repl(?:y|ies)|response|choice|approval|verdict"
+                        r"|go-ahead)s?(?![\w-])", re.I)
 # "пока владелец не ответит", "until the owner answers"
 _UNTIL = re.compile(r"(?<![\w-])(?:пока|until)\s+(?:the\s+)?(?:владелец|l17|owner|ты|вы|you)\s+(?:не\s+)?"
                     r"(?:ответит|ответишь|скажет|скажешь|скаж[её]т|решит|решишь|подтвердит|подтвердишь|даст\s+слово|напишет"
@@ -52,7 +52,7 @@ _NOT_OWNER = re.compile(r"(?<![\w-])(?:в\s+ящик\w*|inbox|событи\w*|ev
 # a third-person subject before the English verb ("the job is waiting")
 _THIRD = {"is", "are", "was", "were", "be", "been", "being"}
 _NEG_RU = re.compile(r"(?<![\w-])не\s+$", re.I)
-_NEG_EN = re.compile(r"(?<![\w-])(?:not|n['\u2019]t)\s+$", re.I)
+_NEG_EN = re.compile(r"(?:not|n['\u2019]t)\s+$", re.I)
 _PRE_SPLIT = re.compile(r"[,;:]|\s+(?:и|and|но|but)\s+|\s+[\u2014\u2013-]\s+")
 
 MAX_QUOTE = 120
@@ -68,6 +68,12 @@ def _own_word(text: str) -> str:
 def _preceding_word(s: str, at: int) -> str:
     m = re.search(r"([\w'\u2019-]+)\s+$", s[:at])
     return m.group(1) if m else ""
+
+
+def _third_person(word: str) -> bool:
+    """A third-person subject before the English verb: "the job is waiting", "he's waiting"."""
+    w = word.lower()
+    return w in _THIRD or w.endswith(("'s", "\u2019s"))
 
 
 def _actors(scope: str) -> List[str]:
@@ -93,7 +99,7 @@ def waiting_for_owner(text: str) -> Optional[str]:
                 pre = _PRE_SPLIT.split(s[max(0, m.start() - 60):m.start()])[-1]
                 if _NEG_RU.search(pre) or _NEG_EN.search(pre):
                     continue                       # "не жду", "not waiting"
-                if pat is _WAIT_EN and not m.groupdict().get("subj") and _preceding_word(s, m.start()).lower() in _THIRD:
+                if pat is _WAIT_EN and not m.groupdict().get("subj") and _third_person(_preceding_word(s, m.start())):
                     continue                       # "the job is waiting"
                 named = _actors(pre + m.group(0) + clause)
                 if named and not any(_OWNER.fullmatch(x) for x in named):

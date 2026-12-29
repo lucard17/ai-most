@@ -30,6 +30,8 @@ class Phrases(unittest.TestCase):
                      "Waiting until the owner answers.",
                      "Awaiting approval from you.",
                      "Waiting for an answer.",
+                     "Waiting for replies.",
+                     "Жду твоего согласования.",
                      "Жду ответа от ai-plan и жду вашего решения."):
             self.assertTrue(waitguard.waiting_for_owner(text), text)
 
@@ -42,8 +44,11 @@ class Phrases(unittest.TestCase):
                      "Waiting for ai-plan's answer.",
                      "The CI job is waiting for your approval.",   # third person in English
                      "The agent is waiting for your answer.",
+                     "He's waiting for your answer.",
                      "Не жду ответа, продолжаю работу.",
                      "I'm not waiting for your answer.",
+                     "I don't wait for your answer.",
+                     "We aren't waiting for your answer.",
                      "Жду ответа в inbox.",
                      "Жду, пока ты не ответишь в inbox.",
                      "Жду ответа от ai-plan, пока владелец не ответит.",
@@ -188,6 +193,13 @@ class Guard(SessionTest):
         self.turn("Жду ответа l17.")
         self.assertEqual(self.stop().stdout, "")
         self.assertFalse(paths.inbox_dir().exists(), "the guard writes no inbox directory where the bridge is not set up")
+
+    def test_the_relay_hint_names_the_via(self):
+        at = inbox.AskPlace("chat", False, "relayconn", "", 0, 0, None)
+        how = hooks._wait_how(at)
+        self.assertIn("--via relayconn --to", how)
+        own = inbox.AskPlace("chat", False, "", "", 0, 0, {"NAME": "it"})
+        self.assertIn("ask skill", hooks._wait_how(own))
 
     def test_the_wrapper_and_the_manifest_name_wait_guard(self):
         root = Path(paths.__file__).resolve().parents[2]
