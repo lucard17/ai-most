@@ -214,16 +214,30 @@ def plugin_recorded(ctx: Ctx, asker: str, plugin: str, post_id: str, part: str, 
     (``GET /plugins/<id>/answer?post=<post id>&part=<n>`` → ``{"recorded": true, "user_id": …, "option": …, "q": …}``,
     through ``aimost api``, so the plugin must be in ``<config>/api-plugins``). A reply that carries ``q`` — the question it
     recorded the answer for, as the plugin knows it (``<plan>/Q-<n>``) — counts only when that is this question's ``ref`` in
-    the registry; a reply without ``q`` is taken as before."""
+    the registry; a reply without ``q`` is taken as before. A plugin that cannot be asked — the call is refused (not in
+    ``<config>/api-plugins``, no bot, another connection), no answer in 5 s, an HTTP status other than 200, a body that is
+    not JSON — leaves a line in the log, so that this is told apart from the plugin's own "no answer recorded"."""
     from . import cli_api
+    where = f"[{ctx.name}] {plugin}: post {post_id[:6]} part {part} cannot be checked: "
     try:
         status, raw = cli_api.call(asker, ctx.name, "GET", f"/plugins/{plugin}/answer?post={post_id}&part={part}",
                                    None, 5.0)
+    except cli_api.Refused as e:
+        log(where + f"the call is refused ({e})")
+        return {}
+    except OSError as e:
+        log(where + f"no answer ({e})")
+        return {}
+    if status != 200:
+        log(where + f"HTTP {status}")
+        return {}
+    try:
         d = json.loads(raw.decode("utf-8", "replace"))
-    except (cli_api.Refused, OSError, ValueError):
+    except ValueError:
+        log(where + "the answer is not JSON")
         return {}
-    if not (isinstance(d, dict) and status == 200 and d.get("recorded") is True and isinstance(d.get("user_id"), str)):
-        return {}
+    if not (isinstance(d, dict) and d.get("recorded") is True and isinstance(d.get("user_id"), str)):
+        return {}                                # the plugin's own word: it recorded no answer for this part
     if "q" in d and d["q"] != ref:
         log(f"[{ctx.name}] {plugin}: its answer is for {str(d['q'])[:60]!r}, not for this question — not counted")
         return {}

@@ -620,6 +620,34 @@ class Attested(ChatWorld, IsolatedTest):
                 waiting.on_post(self.conn(), self.done_claim(pid))
                 self.assertEqual(self.events(), [])
 
+    def test_a_plugin_that_cannot_be_asked_is_told_apart_in_the_log(self):
+        import contextlib
+        import io
+        for answer, needle in ((cli_api.Refused("plugin 'tracker' is not listed"), "the call is refused"),
+                               (OSError("timed out"), "no answer"),
+                               ((500, b"boom"), "HTTP 500"),
+                               ((200, b"not json"), "not JSON")):
+            with self.subTest(answer=str(answer)):
+                pid = self.sink_question()
+                self.plugin_says(answer)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    waiting.on_post(self.conn(), self.done_claim(pid))
+                self.assertEqual(self.events(), [])
+                self.assertIn(f"post {pid[:6]} part 1 cannot be checked", err.getvalue())
+                self.assertIn(needle, err.getvalue())
+
+    def test_a_plugin_that_recorded_nothing_logs_nothing(self):
+        import contextlib
+        import io
+        pid = self.sink_question()
+        self.plugin_says((200, b'{"recorded": false}'))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            waiting.on_post(self.conn(), self.done_claim(pid))
+        self.assertEqual(self.events(), [])
+        self.assertEqual(err.getvalue(), "", "the plugin answered; nothing failed to be checked")
+
     # ── the question's metadata is what the role itself asked, not what the post's properties say
     def test_the_asker_is_the_role_that_asked_not_the_props_agent(self):
         pid = self.question(props={"agent": "rogue"})
