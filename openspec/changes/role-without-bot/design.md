@@ -33,6 +33,7 @@ The plugin id must also be a line of `<config>/api-plugins`, as for any `aimost 
 The path is compared with the request path without its query: it matches when equal to the rule's path, or starting with the rule's path followed by `/`; a rule path that ends in `/` matches every path that starts with it.
 A malformed line allows nothing and is named by `aimost setup --check`; a missing file allows nothing.
 Rules give `GET` only; a write method, with or without a rule, is refused before the network.
+The ai-playbooks `GET /api/v1/health` route is objectless (the plugin's *bot* state and the site URL): the *[owner](../../../docs/glossary.md#owner)* may list it like any path, and the assertion opens nothing beyond what the route already shows.
 
 ### D4. The assertion is signed by the bridge
 The call carries `X-Aimost-Role`, `X-Aimost-Ts` and `X-Aimost-Sig`; the formula and the plugin's acceptance rules are the shared contract in the proposal.
