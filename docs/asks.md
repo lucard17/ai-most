@@ -17,6 +17,7 @@ Where the *owner* does not sit, the dialog is refused, for the label `cli` too, 
 The answer to such a *card* wakes an idle live session even in `cli`, and so do the *owner*'s words in the thread of the open question.
 Where the terminal is the place, the session asks with the terminal dialog and ends its turn; its own `aimost post --ask` to the *owner* is refused there, because the *[bridge](glossary.md#bridge)* posts the question's mirror itself and a second *card* would split the answers.
 A question to other people (`--to` without the *owner*) goes as a *card* as before.
+A session that ends its turn waiting for the *owner*'s answer without an open question card is stopped once per turn by the `wait-guard` Stop hook (`docs/authority.md`, section 5): no question, no answer — ask with a card or do not wait; where the owner sits in the terminal, or the role has no way to ask with a card, the hook is silent.
 
 ## The mirror and its place
 

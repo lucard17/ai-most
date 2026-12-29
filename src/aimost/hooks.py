@@ -10,6 +10,7 @@
     ask-mirror     PostToolUse AskUserQuestion — the dialog's answer recorded as the terminal's, or the session told the
                    answer chat gave first; PostToolUseFailure — the dialog's mirror closed without an answer
     confirm-guard  PreToolUse Bash — a dangerous command in a chat-started turn needs the owner's button
+    wait-guard     Stop — the turn does not end waiting for the owner's answer without a question card
     session-mode   UserPromptSubmit — ``/session-mode [cli|chat|auto]`` answered in the terminal, the prompt refused
     quote-guard    PreToolUse Bash — no back-tick command substitution in the text of a post or a merge request
     peer-guard     PreToolUse, every tool — a turn started by a peer's post is read-only
@@ -335,6 +336,52 @@ def _take_after_tool(box: "inbox.Inbox", role: str, turn_id: str):
         if e is not None:
             got.append((i, e))
     return got
+
+
+def _wait_how(at: "inbox.AskPlace") -> str:
+    """The way to ask with a card for the wait-guard hint: the role's own bot, or the relay for a role without a bot."""
+    if at.bot:
+        return ("the ask skill (`/ask`), or `aimost post --thread <thread> --to <owner> --ask \"<question>\" "
+                "\"<option>\" \"<option>\"`")
+    who = (connections.connections().get(at.via) or {}).get("OWNER", "")
+    return (f"`aimost post --via {at.via} --to {who} --ask \"<question>\" \"<option>\" \"<option>\"` "
+            "(a card through the relay, signed with this session's name)")
+
+
+def wait_guard(inp: dict) -> Result:
+    """Stop — a turn does not end waiting for the owner's answer without a question card (authority spec). Silent where
+    the owner sits in the terminal, where the role has no way to ask with a card (no bot, no relay), where the inbox
+    hook hands events at this Stop, for a subagent and for a session that is no role."""
+    if not (paths.marks_dir().is_dir() or paths.inbox_dir().is_dir()):
+        return PASS
+    if inp.get("agent_id") or not inp.get("session_id"):
+        return PASS
+    name = role_of(inp["session_id"], inp)
+    if not name:
+        return PASS
+    try:
+        at = _ask_place(inp, name)
+        how = ""
+        if at is not None:
+            if at.place == "terminal":
+                return PASS  # the owner sits in the terminal: the words are seen there
+            if not at.bot and not at.via:
+                return PASS  # no bot and no relay: no way to ask with a card; the ask guard asks for a setting
+            how = _wait_how(at)
+        if paths.inbox_dir().is_dir():
+            box = inbox.Inbox(name)
+            if box.count() > 0 and inbox.mode_of(name, background=background_of(inp))[0] != "cli":
+                return PASS  # the inbox hook blocks this stop and hands the events
+            try:
+                if time.time() - os.path.getmtime(box._f(".cursor")) <= 5:
+                    return PASS  # the inbox hook has just handed events at this Stop (the hooks run at once)
+            except OSError:
+                pass
+        from . import waitguard
+        why = waitguard.reminder(name, inp, how=how)
+    except Exception:
+        return PASS
+    return _json({"decision": "block", "reason": why}) if why else PASS
 
 
 def inbox_hook(inp: dict) -> Result:
@@ -1864,7 +1911,8 @@ def units_hook(inp: dict) -> Result:
 
 HOOKS: Dict[str, Callable[[dict], Result]] = {
     "inbox": inbox_hook, "ask-guard": ask_guard, "confirm-guard": confirm_guard, "peer-guard": peer_guard,
-    "quote-guard": quote_guard, "units": units_hook, "session-mode": session_mode, "ask-mirror": ask_mirror}
+    "quote-guard": quote_guard, "units": units_hook, "session-mode": session_mode, "ask-mirror": ask_mirror,
+    "wait-guard": wait_guard}
 
 
 def run(name: str, raw: str, harness: Optional[str] = None) -> Result:
