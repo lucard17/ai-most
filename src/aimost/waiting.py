@@ -218,22 +218,23 @@ def plugin_recorded(ctx: Ctx, asker: str, plugin: str, post_id: str, part: str, 
     ``<config>/api-plugins``, no bot, another connection), no answer in 5 s, an HTTP status other than 200, a body that is
     not JSON — leaves a line in the log, so that this is told apart from the plugin's own "no answer recorded"."""
     from . import cli_api
-    where = f"[{ctx.name}] {plugin}: post {post_id[:6]} part {part} cannot be checked: "
+    # the plugin's name and the part come from a done mark a bot may write: the log line is kept on one line, bounded
+    where = f"[{ctx.name}] {' '.join(str(plugin).split())[:40]}: post {post_id[:6]} part {str(part)[:12]} cannot be checked: "
     try:
         status, raw = cli_api.call(asker, ctx.name, "GET", f"/plugins/{plugin}/answer?post={post_id}&part={part}",
                                    None, 5.0)
     except cli_api.Refused as e:
-        log(where + f"the call is refused ({e})")
+        log(where + f"the call is refused ({' '.join(str(e).split())[:200]})")
         return {}
-    except OSError as e:
-        log(where + f"no answer ({e})")
+    except (OSError, ValueError) as e:
+        log(where + f"the call failed ({' '.join(str(e).split())[:200]})")
         return {}
     if status != 200:
         log(where + f"HTTP {status}")
         return {}
     try:
         d = json.loads(raw.decode("utf-8", "replace"))
-    except ValueError:
+    except (ValueError, RecursionError):
         log(where + "the answer is not JSON")
         return {}
     if not (isinstance(d, dict) and d.get("recorded") is True and isinstance(d.get("user_id"), str)):

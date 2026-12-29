@@ -624,7 +624,8 @@ class Attested(ChatWorld, IsolatedTest):
         import contextlib
         import io
         for answer, needle in ((cli_api.Refused("plugin 'tracker' is not listed"), "the call is refused"),
-                               (OSError("timed out"), "no answer"),
+                               (OSError("timed out"), "the call failed"),
+                               (ValueError("Port could not be cast to integer value as 'abc'"), "the call failed"),
                                ((500, b"boom"), "HTTP 500"),
                                ((200, b"not json"), "not JSON")):
             with self.subTest(answer=str(answer)):
@@ -636,6 +637,23 @@ class Attested(ChatWorld, IsolatedTest):
                 self.assertEqual(self.events(), [])
                 self.assertIn(f"post {pid[:6]} part 1 cannot be checked", err.getvalue())
                 self.assertIn(needle, err.getvalue())
+
+    def test_a_hostile_plugin_name_stays_on_one_bounded_line(self):
+        import contextlib
+        import io
+        pid = self.sink_question()
+        self.plugin_says(cli_api.Refused("plugin 'evil' is not listed"))
+        bad = "evil\nFAKE LOG LINE " + "x" * 5000
+        p = self.claim(pid, "aimost_answers", {"1": {"option": 1, "by": "ann", "done": bad, "user_id": self.ann,
+                                                     "at": int(time.time() * 1000)}})
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            waiting.on_post(self.conn(), p)
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, "one line, no second line a newline in the name would make")
+        self.assertTrue(lines[0].startswith("aimost link: "))
+        self.assertLess(len(lines[0]), 400, "the name and the reason are bounded")
+        self.assertIn("cannot be checked", lines[0])
 
     def test_a_plugin_that_recorded_nothing_logs_nothing(self):
         import contextlib
