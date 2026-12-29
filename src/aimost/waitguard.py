@@ -4,12 +4,13 @@ When the last assistant message of the turn says in the first person that the se
 word or decision — or that it waits until the owner answers — and the role has no open question card to the owner
 and no live confirmation card, the Stop hook blocks the stop once per turn: no question — no answer.
 
-What counts as waiting: a first-person phrase in Russian or English about an answer, word, decision, confirmation
-or choice, tied to the owner (``l17``, ``владелец``, ``owner``, ``тебя``/``твой``/``ваш``, ``you``/``your``) or naming
-nobody; a wait for another named actor (``от ai-plan``, ``from ai-plan``) is not it, and quoted or code text is not
-read. A question card is an open ask record of the role whose addressee includes the owner of its connection; a live
-confirmation is an unused, unwithdrawn confirmation mark of the role — its card still waits for the owner's press.
-Once per turn: ``<marks>/<role>.wait-asked`` holds the id of the turn's first record, like ``stale-asked``.
+What counts as waiting: a first-person phrase in Russian or English about an answer, word, decision, confirmation,
+choice or approval, tied to the owner (``l17``, ``владелец``, ``owner``, ``тебя``/``твой``/``ваш``, ``you``/``your``)
+or naming nobody; a wait for another named actor (``от ai-plan``, ``from ai-plan``, ``for ai-plan's answer``) is not
+it, a negated wait is not it, and quoted or code text is not read. A question card is an open ask record of the role
+whose addressee includes the owner of its connection; a live confirmation is an unused, unwithdrawn confirmation mark
+of the role — its card still waits for the owner's press. Once per turn: ``<marks>/<role>.wait-asked`` holds the id of
+the turn's first record, like ``stale-asked``.
 """
 
 from __future__ import annotations
@@ -34,18 +35,25 @@ _OTHER_EN = re.compile(r"(?<![\w-])(?:for|from|of)\s+(?:the\s+)?@?([A-Za-z0-9][A
 _ARTICLE = {"the", "a", "an", "this", "that", "these", "those", "his", "her", "its", "their", "them"}
 
 # first-person waits (Russian and English); the tail is the words that follow, where the object stands
-_WAIT_RU = re.compile(r"(?<![\w-])(?:я\s+|мы\s+)?(?:жду|ждём|ждем|ожидаю|ожидаем|дожидаюсь|подожду|дождусь)\b([^.!?\n]{0,140})", re.I)
-_OBJECT_RU = re.compile(r"(?<![\w-])(ответ|слов|решени|подтвержден|выбор|указани|отмашк|вердикт|разрешени|согласи)", re.I)
-_WAIT_EN = re.compile(r"(?<![\w-])(?:i(?:['’]m|\s+am)?\s+|we(?:['’]re|\s+are)?\s+)?(?:waiting|wait|await(?:ing)?)"
-                      r"(?:\s+(?:for|on|until))?\b([^.!?\n]{0,140})", re.I)
-_OBJECT_EN = re.compile(r"(?<![\w-])(answer|word|decision|confirmation|reply|response|choice|approval|verdict|go-ahead)"
+_WAIT_RU = re.compile(r"(?<![\w-])(?:я\s+|мы\s+)?(?P<verb>жду|ждём|ждем|ожидаю|ожидаем|дожидаюсь|подожду|дождусь)\b", re.I)
+_OBJECT_RU = re.compile(r"(?<![\w-])(?:ответ(?:а|у|ом|е|ов|ы)?|слов(?:а|у|ом|е|о|ам|ах)?|решени\w*|подтвержден\w*"
+                        r"|одобрени\w*|выбор(?:а|у|ом|е|ов|ы)?|указани\w*|отмашк\w*|вердикт\w*|разрешени\w*|согласи\w*)"
+                        r"(?![\w-])", re.I)
+_WAIT_EN = re.compile(r"(?<![\w-])(?:(?P<subj>i(?:['\u2019]m|\s+am)?|we(?:['\u2019]re|\s+are)?)\s+)?"
+                      r"(?P<verb>waiting|wait|await(?:ing)?)(?:\s+(?:for|on|until)\b)?", re.I)
+_OBJECT_EN = re.compile(r"(?<![\w-])(answer|word|decision|confirmation|reply|response|choice|approval|verdict|go-ahead)s?"
                         r"(?![\w-])", re.I)
 # "пока владелец не ответит", "until the owner answers"
-_UNTIL = re.compile(r"(?<![\w-])(?:пока|until)\s+(?:владелец|l17|owner|ты|вы|you)\s+(?:не\s+)?"
-                    r"(?:ответит|скажет|скаж[её]т|решит|подтвердит|даст\s+слово|напишет|отве[тч]ит"
+_UNTIL = re.compile(r"(?<![\w-])(?:пока|until)\s+(?:the\s+)?(?:владелец|l17|owner|ты|вы|you)\s+(?:не\s+)?"
+                    r"(?:ответит|ответишь|скажет|скажешь|скаж[её]т|решит|решишь|подтвердит|подтвердишь|даст\s+слово|напишет"
                     r"|answers?|replies?|decides?|confirms?)\b", re.I)
 # waiting for the inbox, not for a person: events are not a question to the owner
 _NOT_OWNER = re.compile(r"(?<![\w-])(?:в\s+ящик\w*|inbox|событи\w*|events?)(?![\w-])", re.I)
+# a third-person subject before the English verb ("the job is waiting")
+_THIRD = {"is", "are", "was", "were", "be", "been", "being"}
+_NEG_RU = re.compile(r"(?<![\w-])не\s+$", re.I)
+_NEG_EN = re.compile(r"(?<![\w-])(?:not|n['\u2019]t)\s+$", re.I)
+_PRE_SPLIT = re.compile(r"[,;:]|\s+(?:и|and|но|but)\s+|\s+[\u2014\u2013-]\s+")
 
 MAX_QUOTE = 120
 
@@ -57,6 +65,17 @@ def _own_word(text: str) -> str:
     return _QUOTED.sub(" ", t)
 
 
+def _preceding_word(s: str, at: int) -> str:
+    m = re.search(r"([\w'\u2019-]+)\s+$", s[:at])
+    return m.group(1) if m else ""
+
+
+def _actors(scope: str) -> List[str]:
+    named = [x.group(1).rstrip(".") for x in _OTHER.finditer(scope)] + \
+            [x.group(1).rstrip(".") for x in _OTHER_EN.finditer(scope)]
+    return [x for x in named if x.lower() not in _ARTICLE]
+
+
 def waiting_for_owner(text: str) -> Optional[str]:
     """The clause where the message waits for the owner's answer/word/decision, or None."""
     own = _own_word(text)
@@ -65,19 +84,29 @@ def waiting_for_owner(text: str) -> Optional[str]:
         if not s:
             continue
         for pat, obj in ((_WAIT_RU, _OBJECT_RU), (_WAIT_EN, _OBJECT_EN)):
-            m = pat.search(s)
-            if not m or not obj.search(m.group(1)):
-                continue
-            tail, span = m.group(1), s[m.start():]
-            named = [x.group(1).rstrip(".") for x in _OTHER.finditer(span)] + \
-                    [x.group(1).rstrip(".") for x in _OTHER_EN.finditer(span)]
-            named = [x for x in named if x.lower() not in _ARTICLE]
+            for m in pat.finditer(s):
+                tail = s[m.end(): m.end() + 140]
+                if not obj.search(tail):
+                    continue
+                segs = _PRE_SPLIT.split(tail)
+                clause = segs[0] if segs[0].strip() else (segs[1] if len(segs) > 1 else "")
+                pre = _PRE_SPLIT.split(s[max(0, m.start() - 60):m.start()])[-1]
+                if _NEG_RU.search(pre) or _NEG_EN.search(pre):
+                    continue                       # "не жду", "not waiting"
+                if pat is _WAIT_EN and not m.groupdict().get("subj") and _preceding_word(s, m.start()).lower() in _THIRD:
+                    continue                       # "the job is waiting"
+                named = _actors(pre + m.group(0) + clause)
+                if named and not any(_OWNER.fullmatch(x) for x in named):
+                    continue                       # another actor is named: not the owner
+                if not named and not _OWNER.search(s) and _NOT_OWNER.search(tail):
+                    continue                       # waiting for the inbox, not for a person
+                return s[:MAX_QUOTE].strip()
+        for _ in _UNTIL.finditer(s):
+            named = _actors(s)
             if named and not any(_OWNER.fullmatch(x) for x in named):
-                continue                      # another actor is named: not the owner
-            if not named and not _OWNER.search(s) and _NOT_OWNER.search(tail):
-                continue                      # waiting for the inbox, not for a person
-            return s[:MAX_QUOTE].strip()
-        if _UNTIL.search(s):
+                continue
+            if _NOT_OWNER.search(s):
+                continue
             return s[:MAX_QUOTE].strip()
     return None
 
@@ -138,16 +167,16 @@ def open_cards(role: str, now: Optional[float] = None) -> List[str]:
     return out
 
 
-def message(role: str, phrase: str) -> str:
+def message(role: str, phrase: str, how: str = "") -> str:
+    way = how or "`/ask` skill or `aimost post --ask \"<question>\" \"<option>\" \"<option>\"`"
     return ("🛑 aimost wait-guard: the turn ends waiting for the owner's answer («" + phrase + "»), but session «" + role +
             "» has no open question card to the owner — no question, no answer: until the card is asked, nobody waits for "
-            "an answer.\nAsk with a card and end the turn: the ask skill (`/ask`), or `aimost post --thread <thread> "
-            "--to <owner> --ask \"<question>\" \"<option>\" \"<option>\"` (several questions — a .json spec; without "
-            "--thread it goes to the owner's DM). Text in a thread is not a question: the owner may never see it. "
-            "This block comes once per turn; a live confirmation card counts as a card.")
+            "an answer.\nAsk with a card and end the turn: " + way + " (several questions — a .json spec). "
+            "Text in a thread is not a question: the owner may never see it. This block comes once per turn; a live "
+            "confirmation card counts as a card.")
 
 
-def reminder(role: str, inp: dict, now: Optional[float] = None) -> Optional[str]:
+def reminder(role: str, inp: dict, now: Optional[float] = None, how: str = "") -> Optional[str]:
     """The Stop-hook reason when the turn ends waiting for the owner without a card; None otherwise."""
     tp = str(inp.get("transcript_path") or "")
     recs = turn_origin.tail(tp) if tp else []
@@ -181,5 +210,6 @@ def reminder(role: str, inp: dict, now: Optional[float] = None) -> Optional[str]
         paths.private_dir(paths.marks_dir())
         mark.write_text(turn or str(int(now)), encoding="utf-8")
     except OSError:
-        pass
-    return message(role, phrase)
+        if inp.get("stop_hook_active"):
+            return None                       # the mark cannot be kept: the harness flag is all there is
+    return message(role, phrase, how)

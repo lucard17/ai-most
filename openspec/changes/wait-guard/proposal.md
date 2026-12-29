@@ -13,6 +13,7 @@ A question is a *[card](../../../docs/glossary.md#card)*: the answer can only co
 - Quoted text and code are not read; a wait for another actor (`от ai-plan`, `from ai-plan`) or for the inbox is not a wait for the *owner*.
 - An open ask record addressed to the *owner* of its connection, or an unused unwithdrawn confirmation mark within its life, counts as a *card*.
 - The Stop hook is registered for Claude Code (`hooks/hooks.json`); a harness whose input carries no text of the last message and no transcript passes silently.
+- The guard is silent where the *owner* sits in the terminal, where the role has no way to ask with a *card* (no *[bot](../../../docs/glossary.md#bot)* and no relay), for a subagent or a session that is no role, where the *bridge* is not set up, and at a Stop that hands unread inbox events or has just handed them.
 
 ## Out of scope
 

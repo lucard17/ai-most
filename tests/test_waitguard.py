@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import shutil
 import time
 import unittest
+from pathlib import Path
 
 from fakes import SessionTest
 
 from aimost import askstore, confirm, hooks, inbox, paths, waitguard
 
-CONN = "URL=http://127.0.0.1:1\nOWNER=owner1\nTEAM=t\nSESSIONS=probe\n"
+CONN = "URL=http://127.0.0.1:1\nOWNER=owner1\nTEAM=t\nSESSIONS=probe,nobot\n"
 
 
 class Phrases(unittest.TestCase):
@@ -19,20 +21,32 @@ class Phrases(unittest.TestCase):
                      "Итог: сделано. Жду твоего слова по выбору варианта.",
                      "Ждём вашего решения.",
                      "Жду подтверждения.",
+                     "Жду вашего одобрения.",
                      "Пока владелец не ответит, дальше не иду.",
                      "Жду ответа от тебя.",
                      "I'm waiting for the owner's answer.",
                      "Waiting for your decision.",
+                     "Waiting for your decisions.",
+                     "Waiting until the owner answers.",
                      "Awaiting approval from you.",
-                     "Waiting for an answer."):
+                     "Waiting for an answer.",
+                     "Жду ответа от ai-plan и жду вашего решения."):
             self.assertTrue(waitguard.waiting_for_owner(text), text)
 
     def test_not_a_wait_for_the_owner(self):
         for text in ("Готово, всё зелёное.",
                      "Ждёт ответа владельца sl-clients.",          # third person: another role waits
                      "Жду ответа от ai-plan.",
+                     "От ai-plan жду ответа.",
+                     "From ai-plan I'm waiting for an answer.",
                      "Waiting for ai-plan's answer.",
+                     "The CI job is waiting for your approval.",   # third person in English
+                     "The agent is waiting for your answer.",
+                     "Не жду ответа, продолжаю работу.",
+                     "I'm not waiting for your answer.",
                      "Жду ответа в inbox.",
+                     "Жду, пока ты не ответишь в inbox.",
+                     "Жду ответа от ai-plan, пока владелец не ответит.",
                      "«Жду ответа l17» — так было сказано в отчёте.",
                      "В логе было `жду ответа`.",
                      "Доброе утро, отчёт в треде."):
@@ -45,17 +59,21 @@ class Guard(SessionTest):
         cfg = paths.config_dir() / "connections"
         cfg.mkdir(parents=True)
         (cfg / "it.env").write_text(CONN)
+        (paths.config_dir() / "bots" / "it").mkdir(parents=True)
+        (paths.config_dir() / "bots" / "it" / "probe").write_text("tok")
         self.sid = self.session("probe")
         self.tp = str(self.transcript(self.sid))
         inbox.set_mode("probe", "chat")
 
-    def turn(self, text, uid="u1", thinking=""):
+    def turn(self, text, uid="u1", sid=None, kind="human", thinking=""):
+        sid = sid or self.sid
         rec = {"type": "assistant", "message": {"role": "assistant", "content": [
             {"type": "thinking", "thinking": thinking}, {"type": "text", "text": text}]}}
-        self.append(self.sid, self.user("human", "go", uid=uid), rec)
+        self.append(sid, self.user(kind, "go", uid=uid), rec)
 
-    def stop(self, **kw):
-        inp = {"hook_event_name": "Stop", "session_id": self.sid, "transcript_path": self.tp}
+    def stop(self, sid=None, **kw):
+        sid = sid or self.sid
+        inp = {"hook_event_name": "Stop", "session_id": sid, "transcript_path": str(self.transcript(sid))}
         inp.update(kw)
         return hooks.run("wait-guard", json.dumps(inp))
 
@@ -125,20 +143,59 @@ class Guard(SessionTest):
                                                 "last_assistant_message": "Waiting for your answer."}))
         self.assertTrue(self.blocked(r), r.stdout)
 
+    def test_stop_hook_active_without_a_turn_id(self):
+        inp = {"hook_event_name": "Stop", "session_id": self.sid, "last_assistant_message": "Жду ответа l17."}
+        self.assertTrue(self.blocked(hooks.run("wait-guard", json.dumps(inp))))
+        inp["stop_hook_active"] = True
+        self.assertEqual(hooks.run("wait-guard", json.dumps(inp)).stdout, "", "no turn id to remember: once")
+
     def test_unread_inbox_skips_the_stop(self):
         inbox.Inbox("probe").put("hello", via="it", role="peer", kind="message", sender="bob")
         self.turn("Жду ответа l17.")
         self.assertEqual(self.stop().stdout, "", "the inbox hook hands the events now; the guard judges after them")
+
+    def test_a_fresh_inbox_cursor_skips_the_stop(self):
+        """The hooks of one Stop run at once: when the inbox hook has just handed events (the cursor moved in the last
+        seconds), the guard stays silent too, instead of blocking beside it."""
+        box = inbox.Inbox("probe")
+        box.put("hello", via="it", role="peer", kind="message", sender="bob")
+        box.unread(ack=True)
+        self.turn("Жду ответа l17.")
+        self.assertEqual(self.stop().stdout, "")
+
+    def test_the_owner_sitting_in_the_terminal_is_not_blocked(self):
+        inbox.set_mode("probe", "cli")
+        self.turn("Жду ответа l17.")
+        self.assertEqual(self.stop().stdout, "", "the owner sits in the terminal: the words are seen there")
+
+    def test_a_role_without_a_card_way_is_silent(self):
+        sid2 = self.session("nobot")
+        self.turn("Жду вашего ответа.", sid=sid2, kind="peer")
+        self.assertEqual(self.stop(sid=sid2).stdout, "", "no bot and no relay: no way to ask with a card")
+
+    def test_a_subagent_is_silent(self):
+        self.turn("Жду ответа l17.")
+        self.assertEqual(self.stop(agent_id="sub").stdout, "")
 
     def test_no_role_no_guard(self):
         r = hooks.run("wait-guard", json.dumps({"hook_event_name": "Stop", "session_id": "nobody",
                                                 "last_assistant_message": "Жду ответа l17."}))
         self.assertEqual(r.stdout, "")
 
-    def test_the_hook_script_names_wait_guard(self):
-        from pathlib import Path
-        script = (Path(paths.__file__).resolve().parents[2] / "bin" / "aimost-hook").read_text(encoding="utf-8")
-        self.assertIn("wait-guard", script)
+    def test_not_installed_is_silent_and_writes_nothing(self):
+        shutil.rmtree(paths.inbox_dir(), ignore_errors=True)
+        shutil.rmtree(paths.marks_dir(), ignore_errors=True)
+        self.turn("Жду ответа l17.")
+        self.assertEqual(self.stop().stdout, "")
+        self.assertFalse(paths.inbox_dir().exists(), "the guard writes no inbox directory where the bridge is not set up")
+
+    def test_the_wrapper_and_the_manifest_name_wait_guard(self):
+        root = Path(paths.__file__).resolve().parents[2]
+        script = (root / "bin" / "aimost-hook").read_text(encoding="utf-8")
+        self.assertIn("wait-guard)", script)
+        self.assertIn("wait-guard) [ -d", script)
+        manifest = (root / "hooks" / "hooks.json").read_text(encoding="utf-8")
+        self.assertIn("wait-guard --harness claude", manifest)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@
 - [x] `src/aimost/waitguard.py`: the phrases, the last assistant text, the cards (ask records, confirmation marks), the once-per-turn mark, the message.
 - [x] `src/aimost/hooks.py`: the `wait-guard` hook, in `HOOKS`; the Stop hook is silent where the bridge is not set up, for a subagent or no role, and when unread inbox events are handed at that Stop.
 - [x] `hooks/hooks.json`: the Stop entry `wait-guard --harness claude`; `bin/aimost-hook`: the entry list and the marks-dir check.
+- [x] Review fixes: the inbox-hook race (a cursor moved in the last 5 s skips), a role with no card way (no bot and no relay) and the owner sitting in the terminal are silent, the hint names `/ask` or the relay form, negated and third-person waits and an actor before the verb are handled, no inbox directory is created where the bridge is not set up.
 - Verify: `AIMOST_IT=0 PYTHONPATH=src python3 -m unittest discover -s tests -t tests -p "test_waitguard.py"` and the same with `-p "test_hooks.py"` — green.
 
 ## 3. Documents

@@ -338,9 +338,20 @@ def _take_after_tool(box: "inbox.Inbox", role: str, turn_id: str):
     return got
 
 
+def _wait_how(at: "inbox.AskPlace") -> str:
+    """The way to ask with a card for the wait-guard hint: the role's own bot, or the relay for a role without a bot."""
+    if at.bot:
+        return ("the ask skill (`/ask`), or `aimost post --thread <thread> --to <owner> --ask \"<question>\" "
+                "\"<option>\" \"<option>\"`")
+    who = (connections.connections().get(at.via) or {}).get("OWNER", "")
+    return (f"`aimost post --via {at.via} --to {who} --ask \"<question>\" \"<option>\" \"<option>\"` "
+            "(a card through the relay, signed with this session's name)")
+
+
 def wait_guard(inp: dict) -> Result:
-    """Stop — a turn does not end waiting for the owner's answer without a question card (authority spec). The events
-    the inbox hook hands now are its own block; this guard judges the stop after them."""
+    """Stop — a turn does not end waiting for the owner's answer without a question card (authority spec). Silent where
+    the owner sits in the terminal, where the role has no way to ask with a card (no bot, no relay), where the inbox
+    hook hands events at this Stop, for a subagent and for a session that is no role."""
     if not (paths.marks_dir().is_dir() or paths.inbox_dir().is_dir()):
         return PASS
     if inp.get("agent_id") or not inp.get("session_id"):
@@ -349,13 +360,25 @@ def wait_guard(inp: dict) -> Result:
     if not name:
         return PASS
     try:
-        if inbox.Inbox(name).count() > 0 and inbox.mode_of(name, background=background_of(inp))[0] != "cli":
-            return PASS  # the inbox hook hands the events now; the stop is blocked by it
-    except Exception:
-        pass
-    try:
+        at = _ask_place(inp, name)
+        how = ""
+        if at is not None:
+            if at.place == "terminal":
+                return PASS  # the owner sits in the terminal: the words are seen there
+            if not at.bot and not at.via:
+                return PASS  # no bot and no relay: no way to ask with a card; the ask guard asks for a setting
+            how = _wait_how(at)
+        if paths.inbox_dir().is_dir():
+            box = inbox.Inbox(name)
+            if box.count() > 0 and inbox.mode_of(name, background=background_of(inp))[0] != "cli":
+                return PASS  # the inbox hook blocks this stop and hands the events
+            try:
+                if time.time() - os.path.getmtime(box._f(".cursor")) <= 5:
+                    return PASS  # the inbox hook has just handed events at this Stop (the hooks run at once)
+            except OSError:
+                pass
         from . import waitguard
-        why = waitguard.reminder(name, inp)
+        why = waitguard.reminder(name, inp, how=how)
     except Exception:
         return PASS
     return _json({"decision": "block", "reason": why}) if why else PASS
