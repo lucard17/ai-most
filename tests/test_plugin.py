@@ -41,7 +41,7 @@ class Manifest(IsolatedTest):
                     self.assertTrue(m, h["command"])
                     self.assertIn(m.group(1), set(hooks.HOOKS) | {"gitlab"})
                     got.add((event, g.get("matcher", ""), m.group(1)))
-        self.assertEqual(got, {("SessionStart", "", "units"), ("PostToolUse", "*", "inbox"), ("PostToolUse", "Bash", "gitlab"), ("Stop", "", "inbox"), ("UserPromptSubmit", "", "session-mode"),
+        self.assertEqual(got, {("SessionStart", "", "units"), ("PostToolUse", "*", "inbox"), ("PostToolUse", "Bash", "gitlab"), ("Stop", "", "inbox"), ("Stop", "", "wait-guard"), ("UserPromptSubmit", "", "session-mode"),
                                ("PreToolUse", "AskUserQuestion|Bash", "ask-guard"),
                                ("PreToolUse", "Bash", "confirm-guard"), ("PreToolUse", "Bash", "quote-guard"),
                                ("PreToolUse", ".*", "peer-guard"), ("PostToolUse", "AskUserQuestion", "ask-mirror"),
@@ -50,8 +50,8 @@ class Manifest(IsolatedTest):
     def test_every_guard_names_its_harness(self):
         reg = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
         guards = [(g.get("matcher", ""), h["command"]) for groups in reg.values() for g in groups for h in g["hooks"]
-                  if h["command"].split()[1] in ("ask-guard", "confirm-guard", "quote-guard", "peer-guard")]
-        self.assertEqual(len(guards), 4)
+                  if h["command"].split()[1] in ("ask-guard", "confirm-guard", "quote-guard", "peer-guard", "wait-guard")]
+        self.assertEqual(len(guards), 5)
         for matcher, command in guards:
             self.assertTrue(command.endswith(" --harness claude"), command)
 

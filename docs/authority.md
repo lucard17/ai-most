@@ -242,6 +242,10 @@ A role without a bot has no confirmation: where the owner does not sit, the hint
 
 A card `--ask` is for people: a bot in `--to` is refused with exit code 6, and the hint says how a bot or a role is asked — mention its bot in the thread, or `aimost inbox put <role>`.
 
+**Waiting for the owner without a card.** A turn that ends with the session waiting for the owner's answer, word or decision — in the first person: «жду ответа», «waiting for your answer», «пока владелец не ответит» — is stopped once by the `wait-guard` Stop hook when the role has no open question card addressed to the owner and no live confirmation card: no question, no answer — ask with a card (`/ask`, or `aimost post --ask …`) or do not wait.
+Quoted text and code are not read; waiting for another actor (`от ai-plan`, `from ai-plan`) or for the inbox is not waiting for the owner.
+The hook is silent where the bridge is not set up, for a session that is no role, and at a Stop that hands unread inbox events.
+
 ## 6. What is specific to a harness today
 
 The guards were written against Claude Code, and Codex runs the same hooks with the differences below.

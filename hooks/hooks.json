@@ -16,7 +16,8 @@
       {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook ask-mirror --harness claude"}]}
     ],
     "Stop": [
-      {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook inbox"}]}
+      {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook inbox"}]},
+      {"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook wait-guard --harness claude"}]}
     ],
     "PreToolUse": [
       {"matcher": "AskUserQuestion|Bash", "hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/aimost-hook ask-guard --harness claude"}]},

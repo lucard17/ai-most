@@ -10,6 +10,7 @@
     ask-mirror     PostToolUse AskUserQuestion — the dialog's answer recorded as the terminal's, or the session told the
                    answer chat gave first; PostToolUseFailure — the dialog's mirror closed without an answer
     confirm-guard  PreToolUse Bash — a dangerous command in a chat-started turn needs the owner's button
+    wait-guard     Stop — the turn does not end waiting for the owner's answer without a question card
     session-mode   UserPromptSubmit — ``/session-mode [cli|chat|auto]`` answered in the terminal, the prompt refused
     quote-guard    PreToolUse Bash — no back-tick command substitution in the text of a post or a merge request
     peer-guard     PreToolUse, every tool — a turn started by a peer's post is read-only
@@ -335,6 +336,29 @@ def _take_after_tool(box: "inbox.Inbox", role: str, turn_id: str):
         if e is not None:
             got.append((i, e))
     return got
+
+
+def wait_guard(inp: dict) -> Result:
+    """Stop — a turn does not end waiting for the owner's answer without a question card (authority spec). The events
+    the inbox hook hands now are its own block; this guard judges the stop after them."""
+    if not (paths.marks_dir().is_dir() or paths.inbox_dir().is_dir()):
+        return PASS
+    if inp.get("agent_id") or not inp.get("session_id"):
+        return PASS
+    name = role_of(inp["session_id"], inp)
+    if not name:
+        return PASS
+    try:
+        if inbox.Inbox(name).count() > 0 and inbox.mode_of(name, background=background_of(inp))[0] != "cli":
+            return PASS  # the inbox hook hands the events now; the stop is blocked by it
+    except Exception:
+        pass
+    try:
+        from . import waitguard
+        why = waitguard.reminder(name, inp)
+    except Exception:
+        return PASS
+    return _json({"decision": "block", "reason": why}) if why else PASS
 
 
 def inbox_hook(inp: dict) -> Result:
@@ -1864,7 +1888,8 @@ def units_hook(inp: dict) -> Result:
 
 HOOKS: Dict[str, Callable[[dict], Result]] = {
     "inbox": inbox_hook, "ask-guard": ask_guard, "confirm-guard": confirm_guard, "peer-guard": peer_guard,
-    "quote-guard": quote_guard, "units": units_hook, "session-mode": session_mode, "ask-mirror": ask_mirror}
+    "quote-guard": quote_guard, "units": units_hook, "session-mode": session_mode, "ask-mirror": ask_mirror,
+    "wait-guard": wait_guard}
 
 
 def run(name: str, raw: str, harness: Optional[str] = None) -> Result:
