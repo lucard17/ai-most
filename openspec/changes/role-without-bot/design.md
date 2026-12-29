@@ -63,14 +63,17 @@ Writes with the assertion, marks and run requests, an `actor_role` and `carrier`
 ## Alternatives
 
 - **A *bot* per role.** It solves the read and the write at once, but it is exactly what the proposal separates: a *bot* account per bossless role costs the *owner* admin work and gives each role the posting rights of a *bot*.
-- **Reusing the relay or the *edge* *bot*.** Their rights and their signature in chat are not the role's: the relay posts only to the *owner*'s direct message by design, the *edge*'s account is the *owner*'s own voice. Mixing a read gateway into them would blur who says what.
+- **Reusing the relay or the *edge* *bot*.** Their rights and their signature in chat are not the role's: the relay posts only to the *owner*'s direct message by design, the *edge*'s account is the *owner*'s own voice.
+  Mixing a read gateway into them would blur who says what.
 - **Copying plugin data to a local file.** It goes stale, needs a writer and doubles the places secrets live.
 - **Trusting `AIMOST_ROLE` with a shared token.** Any process under the *owner*'s user could then read as any role; the recorded-session check costs little more and keeps the audit honest.
 
 ## Risks
 
-- The check stays inside the *owner*'s user on one machine: a process that knows a live session id and can read that session's transcript could pass for it. That is the *owner*'s own trust boundary, not a defence against a hostile local user.
-- The gateway *bot* token lives in the connection's *bots* on the *owner*'s machine; a leaked token reads channels the *bot* is a member of. The *owner* keeps the *bot* out of channels it does not need.
+- The check stays inside the *owner*'s user on one machine: a process that knows a live session id and can read that session's transcript could pass for it.
+  That is the *owner*'s own trust boundary, not a defence against a hostile local user.
+- The gateway *bot* token lives in the connection's *bots* on the *owner*'s machine; a leaked token reads channels the *bot* is a member of.
+  The *owner* keeps the *bot* out of channels it does not need.
 - The installation key is shared by the *bridge* and every accepting plugin; rotating it means changing both sides and restarting the *bridge*.
 - A 60-second window assumes the chat server's clock and the *owner*'s machine stay within it; a larger skew must be fixed by time sync, not by widening the window.
 - The read rules are static strings: a plugin that moves a route breaks the rule silently (the plugin answers 404), which the audit shows.

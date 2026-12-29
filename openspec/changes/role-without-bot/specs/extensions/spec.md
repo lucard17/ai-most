@@ -32,8 +32,8 @@ Test: `tests/test_setup.py` (GuardCheck.test_an_unreadable_api_plugins_is_named)
 
 ### Requirement: A role without a bot reads an allowed plugin route through the gateway
 When the role of the calling session is admitted by the connection and has no *[bot](../../../../../docs/glossary.md#bot)* there, `aimost api GET /plugins/<id>/<path>` SHALL call the route with the connection's gateway *bot* token and the role assertion when a read rule allows the role, the plugin and the path.
-The plugin id SHALL be a line of `<config>/api-plugins`, and the method MUST be `GET`; any other method is refused before the network with exit code 3.
-The gateway *bot* SHALL be the role named by the connection key `API_GATEWAY`, with a *bot* token of the connection like any other; the installation key is the connection key `API_GATEWAY_KEY`, hidden from `aimost connection show`.
+The plugin id SHALL be a line of `<config>/api-plugins`, and the method MUST be `GET`; any other method is refused before the network with exit code 3. The gateway *bot* SHALL be the role named by the connection key `API_GATEWAY`, with a *bot* token of the connection like any other.
+The installation key is the connection key `API_GATEWAY_KEY`, hidden from `aimost connection show`.
 A connection that names no `API_GATEWAY`, has no `API_GATEWAY_KEY` or no *bot* token for that role MUST refuse a gateway call before the network with exit code 3 and a reason.
 
 A role that has its own *bot* in the connection SHALL use that *bot* as before, and MUST NOT be sent through the gateway.

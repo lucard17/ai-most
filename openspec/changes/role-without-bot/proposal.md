@@ -27,8 +27,7 @@ A gateway call to a plugin carries the connection's gateway *bot* token and thre
 | `X-Aimost-Ts` | unix time in seconds |
 | `X-Aimost-Sig` | hex HMAC-SHA256 with the installation key over the string below |
 
-The signed string is `METHOD`, `PATH`, `ROLE`, `TS` and the hex SHA-256 of the body joined by a newline:
-`METHOD + "\n" + PATH + "\n" + ROLE + "\n" + TS + "\n" + sha256hex(body)`.
+The signed string is `METHOD`, `PATH`, `ROLE`, `TS` and the hex SHA-256 of the body joined by a newline: `METHOD + "\n" + PATH + "\n" + ROLE + "\n" + TS + "\n" + sha256hex(body)`.
 `PATH` is the request path with its query as sent; `body` is the request body, empty for `GET`.
 
 A plugin accepts the assertion only when all of these hold:
@@ -58,4 +57,5 @@ Both sides keep one audit line per asserted call: the *bridge* in its gateway au
 - Affected code: `src/aimost/cli_api.py` (the gateway branch), new `src/aimost/gateway.py` (read rules, role verification, assertion, audit), `src/aimost/cli_thread.py` (gateway read of an own dialog thread), `src/aimost/connections.py` (`API_GATEWAY`, `API_GATEWAY_KEY`), `src/aimost/cli_connection.py` (the key lists), `src/aimost/firstrun.py` (`aimost setup --check` of `api-read` and the two keys).
 - Affected tests: new `tests/test_gateway.py`; `tests/test_api.py`, `tests/test_setup.py`, `tests/test_connection_command.py`.
 - Documents: new `docs/gateway.md`; `docs/authority.md`, `README.md`.
-- Deployment: a new *bridge* release; the *owner* creates or names the gateway *bot* (`API_GATEWAY`), sets `API_GATEWAY_KEY` from a private file, writes `api-read`, and plugins learn the same *bot* and key in their own settings. No setting changes by itself.
+- Deployment: a new *bridge* release; the *owner* creates or names the gateway *bot* (`API_GATEWAY`), sets `API_GATEWAY_KEY` from a private file, writes `api-read`, and plugins learn the same *bot* and key in their own settings.
+  No setting changes by itself.
