@@ -379,6 +379,31 @@ class GuardCheck(IsolatedTest):
         bad, out = self.lines()
         self.assertEqual(bad, 0, out)
 
+    def test_a_broken_api_read_is_named(self):
+        cfg = self.tmp / "config"
+        cfg.mkdir(exist_ok=True)
+        (cfg / "api-read").mkdir()
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("api-read" in x and str(cfg / "api-read") in x for x in out), out)
+        (cfg / "api-read").rmdir()
+        self.assertEqual(self.lines()[0], 0, "a missing file allows nothing")
+        (cfg / "api-read").write_text("ops ai-playbooks\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("api-read" in x and "line 1" in x for x in out), out)
+        (cfg / "api-read").write_text("ops ai-playbooks /api/v1/runs/\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 0, out)
+
+    def test_a_gateway_bot_without_a_token_is_named(self):
+        cfg = self.tmp / "config"
+        (cfg / "connections").mkdir(parents=True, exist_ok=True)
+        (cfg / "connections" / "t.env").write_text("URL=http://x\nOWNER=owner\nSESSIONS=ops\nAPI_GATEWAY=gw\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("API_GATEWAY" in x and "gw" in x and "token" in x for x in out), out)
+
 
 class EdgeAccount(ChatWorld, IsolatedTest):
     """(authority) the edge account is named by the connection, resolved to an id once and remembered; ``--check`` says

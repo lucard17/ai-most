@@ -210,6 +210,19 @@ class Show(World):
         self.assertIn("THREAD_ROUTE", connections.HIDDEN_KEYS)
         self.assertIn("ASK_RELAY_ROLE_<role>", shown)
 
+    def test_gateway_keys(self):
+        self.write("API_GATEWAY=gw\nAPI_GATEWAY_KEY=gw-secret\n")
+        out = self.run_("show", "work")
+        self.assertIn("API_GATEWAY=gw", out)
+        self.assertNotIn("gw-secret", out)
+        d = json.loads(self.run_("show", "work", "--json"))
+        self.assertIn({"key": "API_GATEWAY", "hidden": False, "set": True, "value": "gw"}, d["settings"])
+        self.assertIn({"key": "API_GATEWAY_KEY", "hidden": True, "set": True}, d["settings"])
+        self.refused("set", "work", "API_GATEWAY_KEY", "gw-secret", says="hidden")
+        out = self.run_("set", "work", "API_GATEWAY_KEY", "--from", self.secret("gw-secret\n"))
+        self.assertNotIn("gw-secret", out)
+        self.assertEqual(connections.read_env(self.file)["API_GATEWAY_KEY"], "gw-secret")
+
 
 class Set(World):
     def test_only_one_line_changes(self):

@@ -46,6 +46,7 @@ flowchart LR
   Name its account in each connection with `EDGE_ACCOUNT=<login>` and run `aimost setup`: a press or a command post from any other account is not accepted.
 - **link** — the bridge on the owner's machine: one bot per role, routing (DMs, mentions, threads, channels a role owns), receipts 📬 👀 ⚠️, the loop guard, "Waiting for you".
 - **hooks** — deliver inbox events into a running session; guards stop a turn started by a peer from changing anything and ask for ✅ before dangerous commands.
+- **gateway** — a role a connection admits without its own bot reads through the connection's gateway bot: `aimost api GET` where the owner's read rules in `<config>/api-read` allow, and `aimost thread` for its own dialogs, with a signed role assertion; [docs/gateway.md](docs/gateway.md).
 - **plugins** — GitLab merge requests (built-in), `/health` and Telegram reminders (optional), your own through entry points or `~/.config/aimost/plugins/`.
 
 ## Quick start
