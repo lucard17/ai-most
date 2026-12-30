@@ -1833,22 +1833,28 @@ def peer_guard(inp: dict) -> Result:
             if isinstance(r, confirm.NoGrant):
                 nogrant.append(r)
     m = confirm.LEADING_RE.match(cmd)
+
+    def why_not_granted() -> str:
+        # the plugins' reasons, under the same lines the confirmation guard prints (grant-refusal-reason)
+        return confirm.refusal_lines(name, cmd, inp, nogrant) if ro else ""
+
     if m:
         refused = merge_refused(name, m.group(1), cmd, inp)
         if refused:
-            return deny(inp, f"{pre}; {refused}. {how}")
+            return deny(inp, f"{pre}; {refused}. {how}" + why_not_granted())
         why, text = spend_confirmation(name, m.group(1), cmd, m, str(inp.get("cwd") or ""))
         if why in ("not covered", "already run"):
-            return deny(inp, f"{pre}; {text}. {how}")
+            return deny(inp, f"{pre}; {text}. {how}" + why_not_granted())
         if why == confirm.UNREACHABLE:
-            return deny(inp, f"{pre}; {text}.")
+            return deny(inp, f"{pre}; {text}." + why_not_granted())
         if why:
-            return deny(inp, f"{pre}; confirmation {m.group(1)} cannot be used: {why}. {how}")
+            return deny(inp, f"{pre}; confirmation {m.group(1)} cannot be used: {why}. {how}" + why_not_granted())
         return PASS
     if ro:
+        tail = how if how.endswith(".") else how + "."
         return deny(inp, f"{pre}: «{ro}» is not allowed here, so the whole command is refused. The commands of it "
                          "that only read — a reply in the thread with `aimost post`, `aimost thread`, `git log` — pass "
-                         f"when run as a command on its own. {how}" + confirm.refusal_lines(name, cmd, inp, nogrant))
+                         f"when run as a command on its own. {tail}" + why_not_granted())
     return PASS
 
 

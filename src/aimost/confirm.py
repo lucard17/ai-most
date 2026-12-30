@@ -117,7 +117,8 @@ def one_line(text: object, limit: int = 300) -> str:
 
 class NoGrant:
     """A grant's answer "I do not let it through, and here is why": false, so a check ``if fn(...)`` never passes it;
-    the confirmation guard prints ``plugin <source>: <why>`` in its refusal. ``source`` is set by the plugin registry."""
+    the confirmation guard and the peer guard print ``plugin <source>: <why>`` in their refusal. ``source`` is set by
+    the plugin registry."""
 
     def __init__(self, why: str, source: str = ""):
         self.why, self.source = one_line(why), source

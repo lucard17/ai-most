@@ -635,21 +635,32 @@ class PeerGuard(ChatWorld, HookTest):
         self.assertEqual(asked, [], "a prefixed deny-list command asks no grant either")
 
     def test_a_grant_that_does_not_grant_says_why(self):
-        """authority spec (grant-refusal-reason): a NoGrant reason is printed in a peer turn's refusal too, one
-        `plugin <name>: <why>` line per reason; without a reason the refusal reads as before."""
+        """authority spec (grant-refusal-reason): a NoGrant reason and a grant_refusal reason are printed in a peer
+        turn's refusal too, one `plugin <name>: <why>` line per reason, the confirmation-prefix refusal included;
+        without a reason the refusal reads as before."""
         self.peer_post()
         confirm.GRANTS.append(lambda role, cmd, inp: confirm.NoGrant(
-            "the command is not of step 0100 of run r1", "playbooks") if cmd.startswith("aipb ") else None)
+            "the command is not of step 0100 of run r1", "playbooks") if "aipb " in cmd else None)
         confirm.GRANTS.append(lambda role, cmd, inp: None)
+        refused = lambda role, cmd, inp: "another plugin's reason" if "aipb " in cmd else None
+        refused.aimost_source = "other"
+        confirm.GRANT_REFUSALS.append(refused)
         self.addCleanup(confirm.GRANTS.pop)
         self.addCleanup(confirm.GRANTS.pop)
+        self.addCleanup(confirm.GRANT_REFUSALS.pop)
         r = self.bash("aipb playbook start run-1 0100")
         self.assertTrue(self.denied(r))
         self.assertIn("plugin playbooks: the command is not of step 0100 of run r1", r.stdout)
+        self.assertIn("plugin other: another plugin's reason", r.stdout)
         self.assertIn("aipb", r.stdout)
+        r = self.bash("AIMOST_CONFIRM=deadbeef aipb playbook start run-1 0100")
+        self.assertTrue(self.denied(r))
+        self.assertIn("plugin playbooks: the command is not of step 0100 of run r1", r.stdout,
+                      "the confirmation-prefix refusal names the plugin's reason too")
         r = self.bash("git push origin main")
         self.assertTrue(self.denied(r))
         self.assertNotIn("plugin ", r.stdout, "no reason: the refusal reads as before")
+        self.assertNotIn("plugin ", self.bash("AIMOST_CONFIRM=deadbeef git push origin main").stdout)
 
     def test_a_grant_that_raises_is_no_grant(self):
         """authority spec: a failing grant function abstains; the guard refuses as without it and asks the next one."""
