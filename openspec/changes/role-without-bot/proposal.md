@@ -13,7 +13,7 @@ Reading is not acting: what a role may read is set by the *[owner](../../../docs
 - The role of a gateway call is that of a session the *bridge* recorded (the session id the process carries, the session's latest title and the role's entry in the session map agree); `AIMOST_ROLE` alone names no role.
 - `aimost thread` reads, through the gateway *bot*, a thread the role has an entry for in the *[dialog database](../../../docs/glossary.md#dialog-database)*; any other thread is refused.
 - Every gateway call, allowed or refused, appends one line to the gateway audit log.
-- A plugin accepts the assertion only from the gateway *bot*, with the installation key, within 60 seconds and on `GET`; which objects a role sees stays the plugin's rule (ai-playbooks: its own change `role-without-bot`).
+- A plugin accepts the assertion only from the gateway *bot*, with the installation key, within 60 seconds and on `GET`; which objects a role sees stays the plugin's rule (ai-playbooks: its own change `role-without-bot`, [ai-playbooks!119](https://github.com/lucard17/ai-playbooks/pull/119/changes)).
 
 ## The role assertion — shared contract
 
