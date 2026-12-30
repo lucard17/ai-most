@@ -183,6 +183,24 @@ def _guard_facts(out) -> int:
         out(f"  ✗ {cli_api.allow_file()} cannot be read, so `aimost api` calls no plugin — make it a readable file with "
             "one plugin id per line, or remove it")
         bad = 1
+    from . import gateway
+    _rules, problems, ok = gateway.read()
+    if not ok:
+        out(f"  ✗ {gateway.read_file()} cannot be read, so no gateway read rule applies — make it a readable file with "
+            "one <role> <plugin> <path> rule per line, or remove it")
+        bad = 1
+    for problem in problems:
+        out(f"  ✗ {gateway.read_file()}: {problem} — the line allows nothing; fix or remove it")
+        bad = 1
+    for name, c in connections.connections().items():
+        gw = (c.get("API_GATEWAY") or "").strip()
+        if gw and not (c.get("API_GATEWAY_KEY") or "").strip():
+            out(f"  ✗ {name}: API_GATEWAY is set but API_GATEWAY_KEY is not — the gateway is not set up; "
+                f"aimost connection set {name} API_GATEWAY_KEY --from <file>")
+            bad = 1
+        if gw and not connections.bot(c, gw):
+            out(f"  ✗ {name}: API_GATEWAY {gw} has no bot token ({paths.config_dir() / 'bots' / name / gw})")
+            bad = 1
     return bad
 
 

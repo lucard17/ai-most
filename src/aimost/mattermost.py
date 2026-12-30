@@ -42,13 +42,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def raw(conn: Connection, method: str, path: str, body: Optional[bytes], content_type: str, token: str,
-        timeout: float) -> Tuple[int, bytes]:
+        timeout: float, headers: Optional[dict] = None) -> Tuple[int, bytes]:
     """One request to ``<server><path>`` (not under ``/api/v4``: a plugin's routes are ``/plugins/<id>/…``); returns
-    ``(status, body)`` for any HTTP status. Raises ``URLError``/``OSError`` when there is no answer."""
-    headers = {"Authorization": "Bearer " + token}
+    ``(status, body)`` for any HTTP status. Raises ``URLError``/``OSError`` when there is no answer. ``headers`` adds
+    to the bot's own (the gateway's role assertion)."""
+    send = {"Authorization": "Bearer " + token}
     if body is not None:
-        headers["Content-Type"] = content_type
-    req = urllib.request.Request(conn["URL"].rstrip("/") + path, method=method, data=body, headers=headers)
+        send["Content-Type"] = content_type
+    if headers:
+        send.update(headers)
+    req = urllib.request.Request(conn["URL"].rstrip("/") + path, method=method, data=body, headers=send)
     try:
         with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
             return r.status, r.read()

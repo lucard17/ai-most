@@ -7,17 +7,20 @@ Exit codes: 0 2xx, 1 4xx, 2 5xx / no answer within the timeout (default 10 s) / 
 network (a path that is not under ``/plugins/<id>/``, a plugin not a line of ``<config>/api-plugins``, no role or no
 admitted bot), 64 usage. ``--data -`` sends standard input, as JSON when it parses, else as text.
 Role: ``AIMOST_ROLE`` or the Claude Code session's name. Connection: ``--via``, else the role's own.
+A role without a bot of its own in the connection reads through the read gateway: ``GET`` only, a read rule of
+``<config>/api-read``, the role of the recorded session, a signed assertion; docs/gateway.md.
 """
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from . import connections, mattermost, paths, post
+from . import connections, gateway, mattermost, paths, post
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 DEFAULT_TIMEOUT = 10.0
@@ -26,8 +29,7 @@ SEGMENT = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%-]+\Z")
 ENCODED_DANGER = re.compile(r"%(2[eEfF]|5[cC])")
 
 
-class Refused(Exception):
-    """A call refused before the network (exit 3)."""
+Refused = gateway.Refused          # a call refused before the network (exit 3); the gateway raises the same class
 
 
 def allow_file() -> Path:
@@ -68,29 +70,33 @@ def check_path(path: str) -> str:
     return parts[1]
 
 
-def call(role: Optional[str], via: Optional[str], method: str, path: str, data: Optional[str] = None,
-         timeout: float = DEFAULT_TIMEOUT) -> Tuple[int, bytes]:
-    """The one request, as the bot of ``role``: ``(status, body)``. ``Refused`` before the network; ``OSError`` (a
-    ``URLError`` included) when there is no answer. The bridge's own checks of a plugin call this too."""
-    plugin = check_path(path)
-    allowed, _ = allowed_plugins()
-    if plugin not in allowed:
-        raise Refused(f"plugin {plugin!r} is not listed in {allow_file()} (the owner lists one id per line)")
-    if not role:
-        raise Refused("no role name (not in a Claude Code session and no AIMOST_ROLE)")
+def _connection(role: str, via: Optional[str]):
     if via:
         conn = connections.connections().get(via)
         if not conn:
             raise Refused(f"no connection {via!r} in {paths.config_dir() / 'connections'}")
         if not connections.admitted(conn, role):
             raise Refused(f"session {role} is not admitted by connection {via}")
-    else:
-        conn = connections.own_connection(role)
-        if not conn:
-            raise Refused(f"session {role} is not admitted by any connection")
-    token = connections.bot(conn, role)     # the role's own bot: the relay may only post to the owner's DM
-    if not token:
-        raise Refused(f"{role} has no bot in connection {conn['NAME']}")
+        return conn
+    conn = connections.own_connection(role)
+    if not conn:
+        raise Refused(f"session {role} is not admitted by any connection")
+    return conn
+
+
+def call(role: Optional[str], via: Optional[str], method: str, path: str, data: Optional[str] = None,
+         timeout: float = DEFAULT_TIMEOUT) -> Tuple[int, bytes]:
+    """The one request, as the bot of ``role``: ``(status, body)``. A role admitted by the connection without a bot of
+    its own goes through the read gateway (``gateway.call``): GET only, the owner's read rules, a signed role
+    assertion. ``Refused`` before the network; ``OSError`` (a ``URLError`` included) when there is no answer. The
+    bridge's own checks of a plugin call this too."""
+    plugin = check_path(path)
+    allowed, _ = allowed_plugins()
+    if plugin not in allowed:
+        raise Refused(f"plugin {plugin!r} is not listed in {allow_file()} (the owner lists one id per line)")
+    if not role:
+        raise Refused("no role name (not in a Claude Code session and no AIMOST_ROLE)")
+    conn = _connection(role, via)
     body, ctype = None, "application/json"
     if data is not None:
         body = data.encode("utf-8")
@@ -98,7 +104,10 @@ def call(role: Optional[str], via: Optional[str], method: str, path: str, data: 
             json.loads(data)
         except ValueError:
             ctype = "text/plain; charset=utf-8"
-    return mattermost.raw(conn, method, path, body, ctype, token, timeout)
+    token = connections.bot(conn, role)     # the role's own bot: the relay may only post to the owner's DM
+    if token:
+        return mattermost.raw(conn, method, path, body, ctype, token, timeout)
+    return gateway.call(role, via, plugin, method, path, body, ctype, timeout)
 
 
 def main(argv: List[str]) -> int:
@@ -139,7 +148,7 @@ def main(argv: List[str]) -> int:
         status, body = call(post.role_name(), opts.get("via"), pos[0].upper(), pos[1], data, timeout)
     except Refused as e:
         return die("refused: " + str(e), 3)
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         why = getattr(e, "reason", e)
         word = "timeout" if "timed out" in str(why) else "network error"
         return die(f"{word}: {why}", 2)

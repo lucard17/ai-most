@@ -15,6 +15,13 @@ The role tries `ansible-playbook site.yml`, and the peer guard refuses it with a
 The role runs `aimost confirm`, a post with a ✅ button appears in the thread, and the owner presses it.
 The role repeats the command with the prefix `AIMOST_CONFIRM=<id>`, and it runs once.
 
+## The read gateway
+
+A role that a connection admits but gives no *[bot](glossary.md#bot)* of its own does not read plugins or threads as anyone else: `aimost api GET` goes through the connection's gateway *bot* with a signed role assertion, and only where the *owner*'s read rules allow; `aimost thread` reads with the gateway *bot* token a thread the *[dialog database](glossary.md#dialog-database)* holds for the role.
+The role is the one the *[bridge](glossary.md#bridge)* recorded for the session (`CLAUDE_CODE_SESSION_ID`, the transcript's latest title, the session map); `AIMOST_ROLE` names no role for the gateway.
+What a role may read of an object stays the plugin's rule, a thread must be one of the role's own dialogs, and every gateway call leaves one line in the audit log.
+Details — [gateway.md](gateway.md).
+
 ## 2. The weight of words
 
 The bridge labels each chat post by who wrote it, and the label travels with the event in the session's inbox.

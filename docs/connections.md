@@ -35,7 +35,7 @@ Creating a connection stays a manual step: copy `connection.env.example`, fill i
 The value of these keys is printed:
 
 - the server and people: `URL`, `TEAM`, `OWNER`, `CO_OWNERS`, `CONFIRMERS`, `CHANNEL_OWNERS`, `BOT_OWNERS`, `BOT_SERVICE`;
-- admission and routing: `SESSIONS`, `SESSIONS_CWD`, `EXCLUDE`, `BOT_SHARED`, `RELAY`, `SOURCES_OWNER`, `LOOP_FREE_CHANNELS`;
+- admission and routing: `SESSIONS`, `SESSIONS_CWD`, `EXCLUDE`, `BOT_SHARED`, `RELAY`, `API_GATEWAY`, `SOURCES_OWNER`, `LOOP_FREE_CHANNELS`;
 - the edge: `EDGE_PUBLIC`, `EDGE_ACCOUNT`, `EDGE_KEY_ID`;
 - questions and guards: `ASK_BUTTON`, `ASK_MIRROR`, `ASK_MIRROR_ROLES`, `ASK_MIRROR_VIA`, `ASK_RELAY_ROLE_<role>`, `PRIVATE_GUARD`;
 - status and time: `HOURS`, `PROGRESS`, `PROGRESS_STEPS`, `WAIT_NOTIFY_AS`, `WAITING_POST`, `WAITING_REMIND_AFTER_H`, `WAITING_REMIND_REPEAT_H`, `WAITING_DIGEST_AT`, `BACKFILL_DAYS`, `BACKFILL_SNOOZE_DAYS`;
@@ -53,7 +53,7 @@ Any other shown value is printed as it stands, with control characters escaped, 
 Every key outside the list above is hidden: `show` prints `set` or `empty`, for a plugin's key the bridge has never heard of too.
 The bridge knows these hidden keys, so they can be set for the first time:
 
-- `EDGE_SECRET`, `BOT_TOKEN`, `THREAD_ROUTE`, `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID`.
+- `EDGE_SECRET`, `BOT_TOKEN`, `THREAD_ROUTE`, `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID`, `API_GATEWAY_KEY`.
 
 Any other key that is not in the file yet is refused with the nearest known name, because it is usually a typing mistake; `--new` adds it.
 

@@ -379,6 +379,53 @@ class GuardCheck(IsolatedTest):
         bad, out = self.lines()
         self.assertEqual(bad, 0, out)
 
+    def test_a_broken_api_read_is_named(self):
+        cfg = self.tmp / "config"
+        cfg.mkdir(exist_ok=True)
+        (cfg / "api-read").mkdir()
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("api-read" in x and str(cfg / "api-read") in x for x in out), out)
+        (cfg / "api-read").rmdir()
+        self.assertEqual(self.lines()[0], 0, "a missing file allows nothing")
+        (cfg / "api-read").write_text("ops ai-playbooks\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("api-read" in x and "line 1" in x for x in out), out)
+        (cfg / "api-read").write_text("ops ai-playbooks /api/v1/runs/\n")
+        bad, out = self.lines()
+        self.assertEqual(bad, 0, out)
+
+    def guard_lines(self):
+        from aimost import firstrun
+        out = []
+        bad = firstrun._guard_facts(out.append)
+        return bad, out
+
+    def test_a_gateway_bot_without_a_token_is_named(self):
+        cfg = self.tmp / "config"
+        (cfg / "connections").mkdir(parents=True, exist_ok=True)
+        (cfg / "connections" / "t.env").write_text("URL=http://x\nOWNER=owner\nSESSIONS=ops\nAPI_GATEWAY=gw\n")
+        bad, out = self.guard_lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("API_GATEWAY_KEY" in x and "t" in x for x in out), out)
+        self.assertTrue(any("API_GATEWAY gw" in x and "token" in x for x in out), out)
+
+    def test_a_gateway_without_key_is_named(self):
+        cfg = self.tmp / "config"
+        (cfg / "connections").mkdir(parents=True, exist_ok=True)
+        (cfg / "connections" / "t.env").write_text("URL=http://x\nOWNER=owner\nSESSIONS=ops\nAPI_GATEWAY=gw\n")
+        (cfg / "bots" / "t").mkdir(parents=True)
+        (cfg / "bots" / "t" / "gw").write_text("tok\n")
+        bad, out = self.guard_lines()
+        self.assertEqual(bad, 1, out)
+        self.assertTrue(any("API_GATEWAY_KEY" in x and "t" in x for x in out), out)
+        self.assertFalse(any("token" in x for x in out), out)
+        (cfg / "connections" / "t.env").write_text(
+            "URL=http://x\nOWNER=owner\nSESSIONS=ops\nAPI_GATEWAY=gw\nAPI_GATEWAY_KEY=k\n")
+        bad, out = self.guard_lines()
+        self.assertEqual(bad, 0, out)
+
 
 class EdgeAccount(ChatWorld, IsolatedTest):
     """(authority) the edge account is named by the connection, resolved to an id once and remembered; ``--check`` says
