@@ -36,7 +36,8 @@ A plugin accepts the assertion only when all of these hold:
 - `TS` is within 60 seconds of the plugin's clock, and no earlier call with the same `ROLE`, `TS` and `SIG` was accepted;
 - the method is `GET`.
 
-A call with a missing or wrong signature, or from another account, is an ordinary call of that account: the headers grant nothing.
+A call with a missing or wrong signature, or from another account, is not a role call: the headers grant nothing.
+On a route that accepts the assertion such a call MUST answer 403; on any other route it is an ordinary call of that account.
 A plugin MUST answer 403 to any other method that carries `X-Aimost-Role`.
 The assertion names the role and nothing else: which objects a route shows to a role is the plugin's own rule, and an object the role is not a party to MUST answer 404, as if it did not exist.
 Routes that accept the assertion in ai-playbooks: `GET /api/v1/runs` and `GET /api/v1/runs/{run}` (the role's own runs and a run the role is a party to).
