@@ -10,7 +10,7 @@ A session then cannot tell what to change in the command.
 
 - A grant may answer `confirm.NoGrant(<why>)`: false, so it lets nothing through, carrying one line of reason; the plugin registry names the plugin on it.
 - A plugin may also register `reg.grant_refusal(fn)`: `fn(role, command, hook input)` answers a reason or None, asked only when no grant let the command through.
-- The confirmation guard's refusal of a dangerous command, and the peer guard's refusal of a command the read-only list does not allow, ends with one line `plugin <name>: <why>` per reason, at most 300 characters each; without a reason the text is as before.
+- The confirmation guard's refusal of a dangerous command, and the peer guard's refusal of a command the read-only list does not allow, end with one line `plugin <name>: <why>` per reason, at most 300 characters each; without a reason the text is as before.
 - Nothing else changes: a reason never lets a command through, and an error in a refusal function is skipped.
 
 ## Impact
