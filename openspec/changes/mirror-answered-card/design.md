@@ -26,7 +26,7 @@ The *[bridge](../../../docs/glossary.md#bridge)* sends the answer as `why` and d
 
 ### D4. An older edge
 An *edge* older than this change refuses `outcome: answered`: the *[bridge](../../../docs/glossary.md#bridge)* then sends the old cancelled close with the reason `answered in the <where>: <answer>`, as before this change, so the *card* never stays open with its buttons where a press would count.
-Any refused `answered` close takes that fallback — for a newer *edge* a refusal (an edited *card*, an empty answer) makes the cancelled close refused too and only logs it; a failure to reach the *edge* keeps `closed: false` and the next *[dispatcher pass](../../../docs/glossary.md#dispatcher-pass)* asks again.
+Any refused `answered` close whose refusal names the outcome takes that fallback: for a newer *edge* a refusal (an edited *card*, an empty answer) does not, and is logged with `closed: false` for the next *[dispatcher pass](../../../docs/glossary.md#dispatcher-pass)*, as before.
 
 ### D5. A panel answers a carded question too
 The *[owner](../../../docs/glossary.md#owner)* allowed a panel answer (`aimost ask answer --where panel`) to a question that has a *[card](../../../docs/glossary.md#card)* (30.12, *card* `ask-70d1e985`).

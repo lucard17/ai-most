@@ -11,7 +11,7 @@
 - Verify: `AIMOST_IT=0 PYTHONPATH=src python3 -m unittest discover -s tests -t tests -p "test_edge.py"` and `-p "test_mirror.py"` — green; the Go tests of `mattermost-plugin/server` — green.
 
 ## 3. Documents
-- [x] `docs/asks.md`: the example, the late card, the terminal bullet and the panel bullet; `docs/panel.md`: when a question leaves the panel and the local panel's answer; `docs/backlog.md`: the two implemented lines gone; `docs/glossary.md`: the mirror card entry.
+- [x] `docs/asks.md`: the example, the late card, the terminal bullet and the panel bullet; `docs/panel.md`: when a question leaves the panel and the local panel's answer; `docs/backlog.md`: the two implemented lines gone; `docs/glossary.md`: the mirror card entry; `SECURITY.md`: the two local words with a card; specs: authority (renamed panel rule and the attest requirement) and questions (panel paragraph, the `aimost ask` command).
 - Verify: `AIMOST_IT=0 python3 -m unittest tests.test_openspec_shape tests.test_glossary` — green.
 
 ## 4. The suite and the change gates

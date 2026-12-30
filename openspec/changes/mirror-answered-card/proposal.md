@@ -23,8 +23,8 @@ A *card* answered elsewhere is closed, not cancelled: it should show the answer.
 
 ## Impact
 
-- Affected specs: `questions` (three requirements modified), `edge` (one requirement added), `authority` (one requirement replaces the ask-mirror panel rule).
+- Affected specs: `questions` (three requirements modified), `edge` (one requirement added), `authority` (two ask-mirror requirements updated: the panel rule renamed to "A panel answer is the *owner*'s word", and "The *owner*'s word comes only from what the chat server attests").
 - Affected code: `src/aimost/questions.py` (`answered_patch`), `src/aimost/edge.py` (`answered_text`), `src/aimost/edgecards.py` (`_change`, `press`, `dialog`), `src/aimost/mirror.py` (`_close`, `answer`, `_adopt`, `_reclose`), `src/aimost/askstore.py` (`ask_state`); `mattermost-plugin/server/cards.go` (`cardRules.open`).
 - Affected tests: `tests/test_mirror.py`, `tests/test_edge.py`, `tests/test_questions.py`, `tests/test_askstore.py`, `tests/test_ask_cli.py`; `mattermost-plugin/server/waiting_test.go`.
-- Documents: `docs/asks.md`, `docs/panel.md`, `docs/backlog.md`, `docs/glossary.md`.
+- Documents: `docs/asks.md`, `docs/panel.md`, `docs/backlog.md`, `docs/glossary.md`, `SECURITY.md`.
 - Deployment: a new *[bridge](../../../docs/glossary.md#bridge)* release, the *[edge](../../../docs/glossary.md#edge)* and the panel plugin of that release; an older *[edge](../../../docs/glossary.md#edge)* refuses the `answered` outcome and the *[bridge](../../../docs/glossary.md#bridge)* falls back to the cancelled close with the old reason.

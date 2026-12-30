@@ -512,7 +512,7 @@ def _close(poster, card: dict, why: str, outcome: str = "cancelled", where: str 
             send({"kind": "close", "outcome": outcome, "why": why, **({"where": where} if where else {})})
             return True
         except cardreq.EdgeDown as e:
-            if outcome != "answered" or not e.refused:
+            if outcome != "answered" or not e.refused or "outcome" not in str(e).lower():
                 raise
             send({"kind": "close", "outcome": "cancelled",
                   "why": f"answered in the {where or 'terminal'}: {why}"})

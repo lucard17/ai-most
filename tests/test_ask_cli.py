@@ -332,6 +332,15 @@ class PanelWeight(AskCli):
         self.assertEqual(self.js("answer", q2, "--option", "1", "--where", "panel")["result"], "accepted")
         self.assertEqual({e["q"] for e in self.events()}, {q1, q2})
 
+    def test_a_panel_answer_after_a_press_gets_the_chat_answer(self):
+        q = self.carded()
+        card = self.chat.posts[askstore.asks(self.ROLE)[q]["post"]]
+        self.press_button(card, next(n for n in self.buttons(card) if n.endswith("now")))
+        d = self.js("answer", q, "--option", "2", "--where", "panel", code=1)
+        self.assertEqual((d["result"], d["where"]), ("already", "chat"))
+        self.assertNotIn("aimost_answered", self.chat.posts[card["id"]]["props"])
+        self.assertEqual(self.events(), [], "no panel answer event")
+
     def test_without_a_connection_by_is_the_os_user(self):
         for f in (paths.config_dir() / "connections").glob("*.env"):
             f.unlink()
