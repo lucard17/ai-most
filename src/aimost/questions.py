@@ -441,3 +441,19 @@ def cancelled_patch(post: dict, why: str, by: Optional[str] = None, at: Optional
     props["attachments"] = [{k: v for k, v in a.items() if k != "actions"} for a in props.get("attachments") or []]
     props[P("cancelled")] = {"why": why, "at": at, **({"by": by} if by else {})}
     return {"message": f"⏹ Question cancelled: {why}\n" + (post.get("message") or ""), "props": props}
+
+
+def answered_patch(post: dict, where: str, answer: str, by: Optional[str] = None, at: Optional[int] = None) -> dict:
+    """Patch body for a question answered outside chat (``where``: terminal | panel): buttons removed (items and given
+    answers stay), the message starts with "✅ Ответ дан в терминале: <answer>" (panel: "в панели"), props get
+    ``aimost_answered`` = {where, answer, by, at}. A patch replaces props whole — all are copied."""
+    if where not in ("terminal", "panel"):
+        raise ValueError(f"where {where!r}: terminal or panel")
+    if not answer:
+        raise ValueError("an answered patch takes the answer")
+    at = int(time.time() * 1000) if at is None else at
+    props = dict(post.get("props") or {})
+    props["attachments"] = [{k: v for k, v in a.items() if k != "actions"} for a in props.get("attachments") or []]
+    place = "панели" if where == "panel" else "терминале"
+    props[P("answered")] = {"where": where, "answer": answer, "at": at, **({"by": by} if by else {})}
+    return {"message": f"✅ Ответ дан в {place}: {answer}\n" + (post.get("message") or ""), "props": props}

@@ -175,6 +175,9 @@ func TestClosedStates(t *testing.T) {
 	cases := []tc{
 		{"question cancelled", q1, func(x *model.Post) { x.AddProp("aimost_cancelled", map[string]any{"why": "x"}) }, false},
 		{"question declined", q1, func(x *model.Post) { x.AddProp("aimost_declined", map[string]any{"by": "owner"}) }, false},
+		{"question answered in the terminal", q1, func(x *model.Post) {
+			x.AddProp("aimost_answered", map[string]any{"where": "terminal", "answer": "a"})
+		}, false},
 		{"question answered", q1, func(x *model.Post) {
 			x.AddProp("aimost_answers", map[string]any{"1": map[string]any{"option": 1, "by": "owner"}})
 		}, false},

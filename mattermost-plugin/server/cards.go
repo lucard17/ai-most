@@ -57,8 +57,8 @@ func (r cardRules) cardOf(post *model.Post) (card, bool) {
 
 // open: the card is open (spec: panel, "A card leaves the panel when it closes").
 //
-//	question      no <prefix>_cancelled, no <prefix>_declined, fewer <prefix>_answers than <prefix>_ask.parts (the
-//	              rule of askstore.ask_state); the choices of a question of several parts are not answers
+//	question      no <prefix>_cancelled, no <prefix>_declined, no <prefix>_answered, fewer <prefix>_answers than
+//	              <prefix>_ask.parts (the rule of askstore.ask_state); the choices of a question of several parts are not answers
 //	confirmation  no <prefix>_confirm, no <prefix>_closed, at least one button
 //	any           not deleted
 func (r cardRules) open(post *model.Post, c card) bool {
@@ -66,7 +66,7 @@ func (r cardRules) open(post *model.Post, c card) bool {
 		return false
 	}
 	if c.Kind == "ask" {
-		if truthy(r.prop(post, "cancelled")) || truthy(r.prop(post, "declined")) {
+		if truthy(r.prop(post, "cancelled")) || truthy(r.prop(post, "declined")) || truthy(r.prop(post, "answered")) {
 			return false
 		}
 		ask, _ := r.prop(post, "ask").(map[string]any)

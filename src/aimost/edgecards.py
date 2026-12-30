@@ -465,7 +465,7 @@ def _own_card(edge: "Edge", card_id, bot: dict) -> Tuple[dict, dict]:
 
 
 def _change(edge: "Edge", body: dict, bot: dict) -> str:
-    """``close`` (expired | cancelled) and ``redraw``: the edge writes its own card, nothing else is touched."""
+    """``close`` (expired | cancelled | answered) and ``redraw``: the edge writes its own card, nothing else is touched."""
     post, meta = _own_card(edge, body.get("card"), bot)
     if not unedited(edge, post):
         raise Refused("the card was edited after the edge's last write — nothing is changed")
@@ -473,9 +473,11 @@ def _change(edge: "Edge", body: dict, bot: dict) -> str:
     if body["kind"] == "close":
         why = " ".join(str(body.get("why") or "").split())[:300]
         outcome = body.get("outcome")
-        if outcome not in ("expired", "cancelled"):
-            raise Refused("close: the outcome is expired or cancelled")
+        if outcome not in ("expired", "cancelled", "answered"):
+            raise Refused("close: the outcome is expired, cancelled or answered")
         if meta.get("kind") == "confirm":
+            if outcome == "answered":
+                raise Refused("close: answered is for a question card, not a confirmation")
             if props.get(confirm.CLOSED):
                 return post["id"]                          # closed already: a second close changes nothing
             mark = {"outcome": outcome, "why": why, "by": bot.get("username") or "", "at": int(time.time() * 1000)}
@@ -490,15 +492,27 @@ def _change(edge: "Edge", body: dict, bot: dict) -> str:
             props["attachments"], props[confirm.CLOSED] = [], mark
             write(edge, post["id"], confirm.without_rule(post.get("message") or "") +
                   ("\n\n⌛ expired without an answer" if outcome == "expired" else f"\n\n⏹ cancelled: {why}"), props)
+        elif outcome == "answered":
+            where = body.get("where")
+            if where not in ("terminal", "panel"):
+                raise Refused("close: answered takes where terminal or panel")
+            if not why:
+                raise Refused("close: answered takes the answer")
+            if props.get(P("cancelled")) or props.get(P("declined")) or props.get(P("answered")):
+                return post["id"]
+            if props.get(P("answers")):
+                return post["id"]                          # chat answered a part first: the card keeps its press
+            patch = questions.answered_patch(post, where, why, by=bot.get("username"))
+            write(edge, post["id"], patch["message"], patch["props"])
         else:
-            if props.get(P("cancelled")) or props.get(P("declined")):
+            if props.get(P("cancelled")) or props.get(P("declined")) or props.get(P("answered")):
                 return post["id"]
             patch = questions.cancelled_patch(post, why or "cancelled", by=bot.get("username"))
             write(edge, post["id"], patch["message"], patch["props"])
         return post["id"]
     if meta.get("kind") != "ask":
         raise Refused("redraw: a question card")
-    if props.get(P("cancelled")) or props.get(P("declined")):
+    if props.get(P("cancelled")) or props.get(P("declined")) or props.get(P("answered")):
         raise Refused("the question is closed — no buttons are drawn again")
     spec = props.get(P("ask")) or {}
     if _load(edge)["specs"].get(post["id"]) != _spec_hash(spec):
@@ -525,7 +539,7 @@ def _choices(props: dict) -> dict:
 # ── a press on a card ────────────────────────────────────────────────────────────────────────────────────────────────────
 def press(edge: "Edge", body: dict):
     """A button of a card: only the edge's own card, whose ``edit_at`` is the edge's last write, and a button the edge signed."""
-    from .edge import RETRY, gone_text
+    from .edge import RETRY, answered_text, gone_text
     ctx = body.get("context") or {}
     post_id = body.get("post_id")
     if not post_id or not body.get("user_id"):
@@ -564,6 +578,8 @@ def press(edge: "Edge", body: dict):
                                        "Write your opinion in the thread."}
     if props.get(P("cancelled")):
         return 200, {"ephemeral_text": gone_text(props[P("cancelled")])}
+    if props.get(P("answered")):
+        return 200, {"ephemeral_text": answered_text(props[P("answered")])}
     if props.get(P("declined")):
         return 200, {"ephemeral_text": DECLINED_TEXT}
     if kind == "discuss":
@@ -778,7 +794,7 @@ def _answered(edge: "Edge", post: dict, props: dict, spec: dict, meta: dict, par
 
 def dialog(edge: "Edge", st: dict, body: dict):
     """The submission of a dialog the edge opened on a card: the typed answer of a part, or a question about the card."""
-    from .edge import NOT_RECORDED, RETRY, gone_text
+    from .edge import NOT_RECORDED, RETRY, answered_text, gone_text
     post_id = st.get("post_id")
     try:
         post = edge.api("GET", f"/posts/{post_id}") or {}
@@ -815,6 +831,8 @@ def dialog(edge: "Edge", st: dict, body: dict):
         return 200, {"errors": {"answer": f"the question is for {', '.join('@' + x for x in to)}"}}
     if props.get(P("cancelled")):
         return 200, {"errors": {"answer": gone_text(props[P("cancelled")])}}
+    if props.get(P("answered")):
+        return 200, {"errors": {"answer": answered_text(props[P("answered")])}}
     if props.get(P("declined")):
         return 200, {"errors": {"answer": DECLINED_TEXT}}
     text = (sub.get("answer") or "").strip()

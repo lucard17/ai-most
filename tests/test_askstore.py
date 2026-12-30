@@ -33,6 +33,9 @@ class Registry(IsolatedTest):
         self.assertEqual(askstore.ask_state({"props": {"aimost_ask": spec, "aimost_answers": {"0": "x", "1": "y"}}}),
                          "answered")
         self.assertEqual(askstore.ask_state({"props": {"aimost_cancelled": {"why": "w"}}}), "cancelled")
+        self.assertEqual(askstore.ask_state({"props": {"aimost_ask": spec,
+                                                        "aimost_answered": {"where": "terminal"}}}), "answered")
+        self.assertEqual(askstore.ask_state({"props": {"aimost_declined": {"by": "ann"}}}), "declined")
 
 
 class Snoozes(IsolatedTest):

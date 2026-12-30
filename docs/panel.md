@@ -17,14 +17,14 @@ The plugin takes a post as a *card* only when its author is the *edge account* n
   A *[mirror card](glossary.md#mirror-card)* of a terminal question is addressed to the *owner* and listed like any question *card*.
   The *edge* also takes a press on a question from the asking role's *owner*, *[co-owners](glossary.md#co-owner)* and *[confirmers](glossary.md#confirmer)*; the panel does not list the *card* for them, because it does not name them.
 - **Where.** In every channel and direct message the person belongs to; a *card* in a channel they left is not shown.
-- **How long.** While the *card* is open: a question until it is cancelled, declined or answered on every part — a question of several parts stays until "📨 Send answers"; a confirmation until it is confirmed, cancelled, closed or expired; any *card* until it is deleted.
+- **How long.** While the *card* is open: a question until it is cancelled, declined, answered on every part or answered outside chat (the *edge*'s `answered` close) — a question of several parts stays until "📨 Send answers"; a confirmation until it is confirmed, cancelled, closed or expired; any *card* until it is deleted.
   A *card* leaves the panel within seconds of closing, wherever it closed.
 
 ## A press in the panel
 
 A button in the panel makes the same call as the button in the thread, `POST /api/v4/posts/{card}/actions/{button}`, with the person's own session.
 The *edge* receives it with the person's id, checks it and records it as any press; a button that opens a dialog opens it the same way.
-For the *[bridge](glossary.md#bridge)* it is an answer in chat, `where: chat` — not the local panel of `aimost ask answer --where panel`, which answers only a question without a *card*.
+For the *[bridge](glossary.md#bridge)* it is an answer in chat, `where: chat` — not the local panel of `aimost ask answer --where panel`, which answers any question and closes a question's *card* as `✅ Ответ дан в панели: <answer>`.
 "→ to the *card*" opens the *card* in its thread.
 
 The plugin itself never writes, edits or deletes a post, never presses a button and holds no token.
