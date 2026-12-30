@@ -194,6 +194,10 @@ def _guard_facts(out) -> int:
         bad = 1
     for name, c in connections.connections().items():
         gw = (c.get("API_GATEWAY") or "").strip()
+        if gw and not (c.get("API_GATEWAY_KEY") or "").strip():
+            out(f"  ✗ {name}: API_GATEWAY is set but API_GATEWAY_KEY is not — the gateway is not set up; "
+                f"aimost connection set {name} API_GATEWAY_KEY --from <file>")
+            bad = 1
         if gw and not connections.bot(c, gw):
             out(f"  ✗ {name}: API_GATEWAY {gw} has no bot token ({paths.config_dir() / 'bots' / name / gw})")
             bad = 1

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -230,7 +231,15 @@ def call(claimed: Optional[str], via: Optional[str], plugin: str, method: str, p
     ev["conn"] = conn["NAME"]
     token = connections.bot(conn, role)
     if token:       # a role with a bot of its own is never sent through the gateway
-        return mattermost.raw(conn, method, path, body, content_type, token, timeout)
+        try:
+            status, resp = mattermost.raw(conn, method, path, body, content_type, token, timeout)
+        except (OSError, http.client.HTTPException) as e:
+            ev["reason"] = "network error: " + str(getattr(e, "reason", e))[:200]
+            audit(ev)
+            raise
+        ev["status"] = status
+        audit(ev)
+        return status, resp
     try:
         gw_token, key = settings(conn)
         allowed(role, plugin, subpath(plugin, path))
@@ -239,7 +248,7 @@ def call(claimed: Optional[str], via: Optional[str], plugin: str, method: str, p
     headers = assertion(key, method, path, role, body)
     try:
         status, resp = mattermost.raw(conn, method, path, body, content_type, gw_token, timeout, headers=headers)
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         ev["reason"] = "network error: " + str(getattr(e, "reason", e))[:200]
         audit(ev)
         raise
@@ -251,23 +260,25 @@ def call(claimed: Optional[str], via: Optional[str], plugin: str, method: str, p
 class ChatReader(post.Poster):
     """Reading chat with the gateway bot token; every read is one audit line."""
 
-    def __init__(self, role: str, conn, token: str, sid: str):
+    def __init__(self, role: str, conn, token: str, sid: str, claimed: Optional[str] = None):
         self.role, self.conn, self.token, self.relay = role, conn, token, None
         self.warn = lambda m: print(f"aimost thread: {m}", file=sys.stderr)
         self._me, self.deadline = None, None
         self.keep_dialogs, self.why, self._where_ch, self._card = False, "", {}, None
-        self.sid = sid
+        self.sid, self.claimed = sid, claimed
 
     def api(self, method: str, path: str, body: object = None):
         ev = {"at": now_iso(), "role": self.role, "sid": self.sid, "conn": self.conn["NAME"],
               "method": method, "path": path}
+        if self.claimed:
+            ev["claimed"] = self.claimed
         try:
             r = mattermost.api(self.conn, method, path, body, token=self.token)
         except urllib.error.HTTPError as e:
             ev["status"] = e.code
             audit(ev)
             raise
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             ev["reason"] = "network error: " + str(getattr(e, "reason", e))[:200]
             audit(ev)
             raise
@@ -310,4 +321,4 @@ def thread_reader(claimed: Optional[str], via: Optional[str], thread: str) -> po
         why = (f"thread {thread} is not a dialog of {role} in connection {conn['NAME']}" if known is False
                else f"thread {thread}: the dialog database is off or unreadable")
         refuse(why)
-    return ChatReader(role, conn, token, sid)
+    return ChatReader(role, conn, token, sid, claimed)

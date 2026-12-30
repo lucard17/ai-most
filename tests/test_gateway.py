@@ -24,6 +24,7 @@ TOKEN_GW = "tok-gw-SECRET"
 KEY = "gateway-key-SECRET"
 SID = "11111111-2222-3333-4444-555555555555"
 SID_NOBOT = "22222222-3333-4444-5555-666666666666"
+SID_NORULE = "33333333-4444-5555-6666-777777777777"
 
 
 class Fake:
@@ -73,12 +74,13 @@ class GatewayBase(SessionTest):
         c = paths.config_dir()
         (c / "connections").mkdir(parents=True)
         (c / "connections" / "t.env").write_text(
-            f"URL={self.fake.url}\nOWNER=owner\nTEAM=t\nSESSIONS=ops,nobot,review\n"
+            f"URL={self.fake.url}\nOWNER=owner\nTEAM=t\nSESSIONS=ops,nobot,review,norule\n"
             f"API_GATEWAY=gw\nAPI_GATEWAY_KEY={KEY}\n")
         (c / "bots" / "t").mkdir(parents=True)
         (c / "bots" / "t" / "gw").write_text(TOKEN_GW + "\n")
         (c / "api-plugins").write_text("ai-playbooks\n")
-        (c / "api-read").write_text("ops ai-playbooks /api/v1/runs/\n")
+        (c / "api-read").write_text("ops ai-playbooks /api/v1/runs/\nnobot ai-playbooks /api/v1/runs/\n"
+                                    "review ai-playbooks /api/v1/runs/\n")
         self.sid = self.session("ops", sid=SID)
         self.assertTrue(claude_store.note_role("ops", self.sid))
         os.environ["CLAUDE_CODE_SESSION_ID"] = self.sid
@@ -126,11 +128,12 @@ class Gateway(GatewayBase):
         (paths.config_dir() / "api-plugins").write_text("ai-playbooks\nai-plan\n")
         rc, out, err = self.run_api("GET", "/plugins/ai-plan/api/v1/x")
         self.assertEqual((rc, out), (3, ""), err)
-        sid = self.session("nobot", sid=SID_NOBOT)
-        self.assertTrue(claude_store.note_role("nobot", sid))
+        sid = self.session("norule", sid=SID_NORULE)
+        self.assertTrue(claude_store.note_role("norule", sid))
         os.environ["CLAUDE_CODE_SESSION_ID"] = sid
         rc, out, err = self.run_api("GET", "/plugins/ai-playbooks/api/v1/runs/x")
         self.assertEqual((rc, out), (3, ""), err)
+        self.assertIn("no read rule", err)
         self.assertEqual(self.fake.requests, [])
 
     def test_only_get(self):
@@ -152,6 +155,18 @@ class Gateway(GatewayBase):
         self.assertNotIn("X-Aimost-Sig", r["headers"])
         self.assertEqual(self.audit_lines(), [])
 
+    def test_a_divergent_claimed_role_audits_the_ordinary_call(self):
+        (paths.config_dir() / "bots" / "t" / "ops").write_text(TOKEN_OPS + "\n")
+        os.environ["AIMOST_ROLE"] = "nobot"     # claimed without a bot; the recorded session is ops, which has one
+        rc, out, err = self.run_api("GET", "/plugins/ai-playbooks/api/v1/runs/run-1")
+        self.assertEqual(rc, 0, err)
+        (r,) = self.fake.requests
+        self.assertEqual(r["auth"], "Bearer " + TOKEN_OPS)
+        self.assertNotIn("X-Aimost-Role", r["headers"])
+        lines = self.audit_lines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual((lines[0]["claimed"], lines[0]["role"], lines[0]["status"]), ("nobot", "ops", 200))
+
     def test_missing_gateway_settings(self):
         base = f"URL={self.fake.url}\nOWNER=owner\nTEAM=t\nSESSIONS=ops,nobot,review\n"
         for what, text in (("no gateway bot", base),
@@ -162,7 +177,9 @@ class Gateway(GatewayBase):
                 rc, out, err = self.run_api("GET", "/plugins/ai-playbooks/api/v1/runs/run-1")
                 self.assertEqual((rc, out), (3, ""), err)
                 self.assertTrue(err.strip())
+                self.assertIn("gateway", err.lower())
         self.assertEqual(self.fake.requests, [])
+        self.assertEqual(len(self.audit_lines()), 3)
 
 
 class ReadRules(IsolatedTest):
@@ -280,6 +297,17 @@ class Audit(GatewayBase):
             self.assertNotIn(s, text)
         self.assertEqual(len(self.audit_lines()), 2)
 
+    def test_http_error_and_network_error_are_audited(self):
+        self.fake.answers["/plugins/ai-playbooks/api/v1/runs/run-1"] = (404, b'{"error":"gone"}')
+        rc, out, err = self.run_api("GET", "/plugins/ai-playbooks/api/v1/runs/run-1")
+        self.assertEqual((rc, out), (1, '{"error":"gone"}'), err)
+        self.assertEqual(self.audit_lines()[-1].get("status"), 404)
+        self.fake.close()
+        rc, _, err = self.run_api("GET", "/plugins/ai-playbooks/api/v1/runs/run-1")
+        self.assertEqual(rc, 2, err)
+        self.assertIn("network error", self.audit_lines()[-1].get("reason", ""))
+        self.fake.srv = type("S", (), {"shutdown": lambda s: None, "server_close": lambda s: None})()
+
 
 class Identity(GatewayBase):
     def test_env_alone_names_no_role(self):
@@ -294,12 +322,14 @@ class Identity(GatewayBase):
         self.assertTrue(lines[0].get("reason"))
 
     def test_another_session_or_a_stale_entry(self):
-        # the transcript of the recorded session id is titled another role: that role is not recorded for this id
+        # the transcript of the recorded session id is titled another role: a read rule allows that role, yet the
+        # session map has no such session for it — refused by the identity check, not by the read rules
         self.append(self.sid, {"type": "custom-title", "customTitle": "review", "sessionId": self.sid})
         rc, out, err = self.run_api("GET", "/plugins/ai-playbooks/api/v1/runs/run-1")
         self.assertEqual((rc, out), (3, ""), err)
+        self.assertIn("recorded session", err)
         self.assertEqual(self.fake.requests, [])
-        # the session map's entry for another role holds another session id
+        # the session map's entry for another role holds another session id — refused by the identity check too
         sid = self.session("nobot", sid=SID_NOBOT)
         m = claude_store.session_map()
         m["nobot"] = {"sid": "another-session-id", "cwd": None, "at": time.time()}
@@ -309,10 +339,17 @@ class Identity(GatewayBase):
         os.environ["CLAUDE_CODE_SESSION_ID"] = sid
         rc, out, err = self.run_api("GET", "/plugins/ai-playbooks/api/v1/runs/run-1")
         self.assertEqual((rc, out), (3, ""), err)
+        self.assertIn("recorded session", err)
         self.assertEqual(self.fake.requests, [])
         lines = self.audit_lines()
         self.assertEqual(len(lines), 2)
-        self.assertTrue(all(x.get("reason") for x in lines))
+        self.assertTrue(all("recorded session" in x.get("reason", "") for x in lines))
+        # with the map entry naming this session the very same call passes (the checks above are what refused it)
+        self.assertTrue(claude_store.note_role("nobot", sid))
+        rc, out, err = self.run_api("GET", "/plugins/ai-playbooks/api/v1/runs/run-1")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(self.fake.requests), 1)
+        self.assertEqual(self.fake.requests[0]["headers"]["X-Aimost-Role"], "nobot")
 
     def test_a_recorded_session_passes(self):
         rc, out, err = self.run_api("GET", "/plugins/ai-playbooks/api/v1/runs/run-1")
@@ -347,6 +384,35 @@ class Thread(GatewayBase):
         self.assertEqual((rc, out), (3, ""), err)
         self.assertIn("not a dialog", err)
         self.assertEqual(self.fake.requests, [])
+
+    def test_gateway_not_set_up_and_dialogs_off_refuse(self):
+        own = "c" * 26
+        self.assertTrue(dialogs.record_out("ops", "t", own, "post-1", "hello", why="asked"))
+        base = "URL=%s\nOWNER=owner\nTEAM=t\nSESSIONS=ops,nobot,review,norule\n" % self.fake.url
+        self.connection(base)
+        rc, out, err = self.run_thread(own)
+        self.assertEqual((rc, out), (3, ""), err)
+        self.assertIn("gateway", err.lower())
+        self.assertEqual(self.fake.requests, [])
+        self.connection(base + f"API_GATEWAY=gw\nAPI_GATEWAY_KEY={KEY}\n")
+        os.environ["AIMOST_DIALOGS"] = "0"
+        rc, out, err = self.run_thread(own)
+        self.assertEqual((rc, out), (3, ""), err)
+        self.assertIn("dialog database", err)
+        self.assertEqual(self.fake.requests, [])
+
+    def test_role_with_own_bot_reads_with_own_token(self):
+        own = "d" * 26
+        (paths.config_dir() / "bots" / "t" / "ops").write_text(TOKEN_OPS + "\n")
+        self.assertTrue(dialogs.record_out("ops", "t", own, "post-1", "hello", why="asked"))
+        self.fake.answers[f"/api/v4/posts/{own}/thread"] = (
+            200, json.dumps({"posts": {"post-1": {"id": "post-1", "user_id": "u1", "create_at": 1000,
+                                                 "message": "hello"}}}).encode())
+        self.fake.answers["/api/v4/users/u1"] = (200, json.dumps({"username": "ops"}).encode())
+        rc, out, err = self.run_thread(own)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.fake.requests[0]["auth"], "Bearer " + TOKEN_OPS)
+        self.assertEqual(self.audit_lines(), [])
 
 
 if __name__ == "__main__":

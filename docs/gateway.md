@@ -21,6 +21,7 @@ aimost connection set work API_GATEWAY_KEY --from ~/key.txt
 
 A connection that names no `API_GATEWAY`, has no `API_GATEWAY_KEY` or no bot token for that role refuses every gateway call before the network (exit 3).
 A role that has its own *bot* in the connection uses it as before and is never sent through the gateway.
+The check above decides the role of a gateway call only; a role that resolves to its own *bot* stays an ordinary *bot* call.
 
 ## The owner's read rules
 
@@ -63,7 +64,7 @@ A gateway call carries the gateway *bot* token and three headers:
 
 The signed string is `METHOD`, `PATH`, `ROLE`, `TS` and the hex SHA-256 of the body joined by a newline.
 In a formula — `METHOD + "\n" + PATH + "\n" + ROLE + "\n" + TS + "\n" + sha256hex(body)`.
-`PATH` is the path with its query as sent; the body of a `GET` is empty.
+`PATH` is the path with its query as sent; the body is empty when none is sent (a plain `GET`).
 A plugin accepts the assertion only from the gateway *bot*, with the installation key, within 60 seconds and on `GET`, and refuses a repeated signature.
 What an object is to a role stays the plugin's rule: an object the role is not a party to answers 404.
 
@@ -81,4 +82,4 @@ It never holds a token, the installation key or the body; a failure to append do
 
 ## What stage 1 does not do
 
-Writes with the assertion, marks and run requests, delivery to a role without a *bot*, and an owner press for anyone but the owner are out of stage 1: each is a separate change.
+Writes with the assertion, marks and run requests, delivery to a role without a *bot*, and an asserted role standing for a person's press are out of stage 1: each is a separate change.
