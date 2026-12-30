@@ -21,7 +21,8 @@ accepted first stays the answer (``locked`` orders two places that answer at onc
 
 Post props of a question (written by the edge on its card, read by the edge and the bridge):
 ``aimost_question`` (ask id), ``aimost_ask`` (spec with ``parts``), ``aimost_answers`` ({part: answer}),
-``aimost_cancelled`` ({why, at, by}), ``agent`` (asking role), ``relay`` (relay bot posted it).
+``aimost_cancelled`` ({why, at, by}), ``aimost_answered`` ({where, answer, at, by}), ``aimost_declined`` ({by}),
+``agent`` (asking role), ``relay`` (relay bot posted it).
 """
 
 from __future__ import annotations
@@ -93,9 +94,10 @@ def ask_roles() -> List[str]:
 
 
 def ask_state(post: dict, answered: Optional[int] = None) -> str:
-    """State of a question post: cancelled | declined | answered (every part) | open. ``answered`` — how many parts the edge's
-    records attest (``attest``); without it the post's own claim in ``aimost_answers`` is counted, which a bot may have
-    written — the bridge passes the attested count wherever the state decides something."""
+    """State of a question post: cancelled | declined | answered | open. ``answered`` — answered on every part the
+    edge's records attest (``attest``; without it the post's own claim in ``aimost_answers`` is counted, which a bot
+    may have written — the bridge passes the attested count wherever the state decides something), or closed as
+    answered outside chat (the ``aimost_answered`` mark)."""
     props = post.get("props") or {}
     if props.get(P("answered")):
         return "answered"

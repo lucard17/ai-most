@@ -17,7 +17,7 @@ The plugin takes a post as a *card* only when its author is the *edge account* n
   A *[mirror card](glossary.md#mirror-card)* of a terminal question is addressed to the *owner* and listed like any question *card*.
   The *edge* also takes a press on a question from the asking role's *owner*, *[co-owners](glossary.md#co-owner)* and *[confirmers](glossary.md#confirmer)*; the panel does not list the *card* for them, because it does not name them.
 - **Where.** In every channel and direct message the person belongs to; a *card* in a channel they left is not shown.
-- **How long.** While the *card* is open: a question until it is cancelled, declined or answered on every part — a question of several parts stays until "📨 Send answers"; a confirmation until it is confirmed, cancelled, closed or expired; any *card* until it is deleted.
+- **How long.** While the *card* is open: a question until it is cancelled, declined, answered on every part or answered outside chat (the *edge*'s `answered` close) — a question of several parts stays until "📨 Send answers"; a confirmation until it is confirmed, cancelled, closed or expired; any *card* until it is deleted.
   A *card* leaves the panel within seconds of closing, wherever it closed.
 
 ## A press in the panel

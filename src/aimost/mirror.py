@@ -502,13 +502,21 @@ def _pending(rec: dict, ans: Dict[str, str]) -> List[str]:
 
 def _close(poster, card: dict, why: str, outcome: str = "cancelled", where: str = "") -> bool:
     """Ask the edge to close the card: ``outcome`` cancelled (with the reason ``why``) or answered (the answer ``why``,
-    answered in ``where``: terminal or panel)."""
-    body = {"kind": "close", "outcome": outcome, "why": why}
-    if where:
-        body["where"] = where
-    try:
+    answered in ``where``: terminal or panel). An edge older than ``answered`` refuses it; the card is then closed as
+    cancelled with the old reason, so it does not stay open for presses."""
+    def send(body):
         cardreq.change(poster.api, poster.conn, card, body, props=poster._props())
-        return True
+
+    try:
+        try:
+            send({"kind": "close", "outcome": outcome, "why": why, **({"where": where} if where else {})})
+            return True
+        except cardreq.EdgeDown as e:
+            if outcome != "answered" or not e.refused:
+                raise
+            send({"kind": "close", "outcome": "cancelled",
+                  "why": f"answered in the {where or 'terminal'}: {why}"})
+            return True
     except Exception as e:
         log(f"card {card.get('id')}: not closed ({type(e).__name__}: {e})")
         return False
@@ -715,10 +723,13 @@ def _adopt(role: str, q: str, r: dict) -> None:
             if cur.get("where"):
                 answer = show_answer(cur.get("answer") or {})
                 why = f"answered in the {cur['where']}: {answer}"
-                _close(poster, p, answer, outcome="answered", where=cur["where"])
+                ok = _close(poster, p, answer, outcome="answered", where=cur["where"])
             else:
                 why = cur.get("why") or ORPHAN
-                _close(poster, p, why)
+                ok = _close(poster, p, why)
+            if not ok:
+                log(f"{q} ({role}): a late card not closed — a later pass tries again")
+                return
             askstore.ask_record(role, {"q": q, "mirror": "late-closed"})
             log(f"{q} ({role}): a late card closed — {why}")
         return
@@ -730,9 +741,9 @@ def _reclose(role: str, q: str, r: dict) -> None:
         return
     card = poster.api("GET", f"/posts/{r['post']}")
     props = card.get("props") or {}
+    where = r.get("where") if r.get("where") in ("terminal", "panel") else "terminal"
     if props.get(P("cancelled")) or props.get(P("answered")) or \
-            _close(poster, card, show_answer(r.get("answer") or {}), outcome="answered",
-                   where=r.get("where") or "terminal"):
+            _close(poster, card, show_answer(r.get("answer") or {}), outcome="answered", where=where):
         askstore.ask_record(role, {"q": q, "closed": True})
 
 

@@ -447,6 +447,10 @@ def answered_patch(post: dict, where: str, answer: str, by: Optional[str] = None
     """Patch body for a question answered outside chat (``where``: terminal | panel): buttons removed (items and given
     answers stay), the message starts with "✅ Ответ дан в терминале: <answer>" (panel: "в панели"), props get
     ``aimost_answered`` = {where, answer, by, at}. A patch replaces props whole — all are copied."""
+    if where not in ("terminal", "panel"):
+        raise ValueError(f"where {where!r}: terminal or panel")
+    if not answer:
+        raise ValueError("an answered patch takes the answer")
     at = int(time.time() * 1000) if at is None else at
     props = dict(post.get("props") or {})
     props["attachments"] = [{k: v for k, v in a.items() if k != "actions"} for a in props.get("attachments") or []]

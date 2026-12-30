@@ -10,10 +10,11 @@ A *card* answered elsewhere is closed, not cancelled: it should show the answer.
 
 - The *[edge](../../../docs/glossary.md#edge)*'s `close` request takes a third outcome, `answered`, with `where` (`terminal` or `panel`) and the answer as `why`.
   A question *card* closed this way starts with `✅ Ответ дан в терминале: <answer>` (a panel's answer: `✅ Ответ дан в панели: <answer>`), loses its buttons and gets `aimost_answered` = {`where`, `answer`, `by`, `at`}.
-- `questions.answered_patch` builds that patch beside `cancelled_patch`; the *[edge](../../../docs/glossary.md#edge)* refuses `answered` on a confirmation *card* and without `where`, and a redraw or a second close of an answered *card* changes nothing.
+- `questions.answered_patch` builds that patch beside `cancelled_patch`; the *[edge](../../../docs/glossary.md#edge)* refuses `answered` on a confirmation *[card](../../../docs/glossary.md#card)*, without `where` or without an answer, leaves a *[card](../../../docs/glossary.md#card)* that already shows a pressed answer as it is, and a redraw or a second close of an answered *[card](../../../docs/glossary.md#card)* changes nothing.
 - The *[bridge](../../../docs/glossary.md#bridge)* closes an answered *card* — the terminal answer, a panel's answer, a late *card* found after the timeout, a *card* whose close failed — with the `answered` outcome; `--cancel` and orphans stay `cancelled`.
+  An *edge* older than this change refuses `answered`; the *bridge* then sends the cancelled close with the old reason, so the *card* closes as it did before.
 - A press or dialog submission on an answered *card* is refused as on a closed *card*: `⏹ This question is closed: answered in the <where>: <answer> — the press is not taken`.
-- `askstore.ask_state` reads an `aimost_answered` mark as `answered`.
+- `askstore.ask_state` reads an `aimost_answered` mark as `answered`; the "Waiting for you" panel plugin counts the mark as closed too.
 
 ## Out of scope
 
@@ -22,7 +23,7 @@ A *card* answered elsewhere is closed, not cancelled: it should show the answer.
 ## Impact
 
 - Affected specs: `questions` (two requirements modified), `edge` (one requirement added).
-- Affected code: `src/aimost/questions.py` (`answered_patch`), `src/aimost/edge.py` (`answered_text`), `src/aimost/edgecards.py` (`_change`, `press`, `dialog`), `src/aimost/mirror.py` (`_close`, `answer`, `_adopt`, `_reclose`), `src/aimost/askstore.py` (`ask_state`).
-- Affected tests: `tests/test_mirror.py`, `tests/test_edge.py`, `tests/test_questions.py`, `tests/test_askstore.py`.
-- Documents: `docs/asks.md`.
-- Deployment: a new *[bridge](../../../docs/glossary.md#bridge)* release and the *[edge](../../../docs/glossary.md#edge)* of that release together; an older *[edge](../../../docs/glossary.md#edge)* refuses the `answered` outcome and the *[bridge](../../../docs/glossary.md#bridge)* asks again on its next pass.
+- Affected code: `src/aimost/questions.py` (`answered_patch`), `src/aimost/edge.py` (`answered_text`), `src/aimost/edgecards.py` (`_change`, `press`, `dialog`), `src/aimost/mirror.py` (`_close`, `answer`, `_adopt`, `_reclose`), `src/aimost/askstore.py` (`ask_state`); `mattermost-plugin/server/cards.go` (`cardRules.open`).
+- Affected tests: `tests/test_mirror.py`, `tests/test_edge.py`, `tests/test_questions.py`, `tests/test_askstore.py`; `mattermost-plugin/server/waiting_test.go`.
+- Documents: `docs/asks.md`, `docs/panel.md`, `docs/backlog.md`.
+- Deployment: a new *[bridge](../../../docs/glossary.md#bridge)* release, the *[edge](../../../docs/glossary.md#edge)* and the panel plugin of that release; an older *[edge](../../../docs/glossary.md#edge)* refuses the `answered` outcome and the *[bridge](../../../docs/glossary.md#bridge)* falls back to the cancelled close with the old reason.

@@ -413,6 +413,9 @@ class Misc(unittest.TestCase):
         panel = q.answered_patch(post, "panel", "later", at=6)
         self.assertEqual(panel["message"], "✅ Ответ дан в панели: later\n❓ Q")
         self.assertEqual(panel["props"]["aimost_answered"], {"where": "panel", "answer": "later", "at": 6})
+        for where, answer in (("chat", "x"), ("terminal", "")):
+            with self.assertRaises(ValueError):
+                q.answered_patch(post, where, answer)
 
 
 class SinkButtons(unittest.TestCase):

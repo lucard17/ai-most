@@ -496,8 +496,12 @@ def _change(edge: "Edge", body: dict, bot: dict) -> str:
             where = body.get("where")
             if where not in ("terminal", "panel"):
                 raise Refused("close: answered takes where terminal or panel")
+            if not why:
+                raise Refused("close: answered takes the answer")
             if props.get(P("cancelled")) or props.get(P("declined")) or props.get(P("answered")):
                 return post["id"]
+            if props.get(P("answers")):
+                return post["id"]                          # chat answered a part first: the card keeps its press
             patch = questions.answered_patch(post, where, why, by=bot.get("username"))
             write(edge, post["id"], patch["message"], patch["props"])
         else:
