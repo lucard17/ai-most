@@ -3,6 +3,13 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.40 — 2026-12-30
+
+- A question answered in the terminal or from a panel no longer closes its mirror card as cancelled (#333): the edge takes a third `close` outcome `answered` with `where` (`terminal` or `panel`) and the answer, draws the card with its buttons gone and the line `✅ Ответ дан в терминале: <answer>` (a panel's answer: `✅ Ответ дан в панели: <answer>`), and marks it `aimost_answered`; a press, a dialog submission or a redraw after that is refused as closed, and `--cancel` and orphans stay cancelled. A card that already shows a pressed answer is left as it is; an older edge that refuses the outcome gets the cancelled close with the old reason. See `docs/asks.md`, `openspec/changes/mirror-answered-card`.
+- A panel answer (`aimost ask answer --where panel`) is accepted for a question with or without a card: on a question with a card it closes the card as answered in the panel and puts the `answer` event with the owner's weight; a press the edge recorded first still wins as chat's answer. See `SECURITY.md`, `docs/asks.md`, `docs/authority.md`.
+- The "Waiting for you" panel plugin counts a card with `aimost_answered` as closed, so a card answered outside chat leaves the panel too (`mattermost-plugin/server/cards.go`, `docs/panel.md`).
+- Bridge, edge and the panel plugin of this release together; an older edge keeps the old cancelled line through the bridge's fallback.
+
 ## 0.2.39 — 2026-12-30
 
 - The refusal of the peer guard names why a grant did not grant the command (#330): each `NoGrant` reason of the plugins (`plugin <name>: <why>`) is printed under the refusal and on the confirmation-prefix path, as the confirmation guard already does; the guard's own rule is unchanged. See `docs/authority.md`, `openspec/changes/grant-refusal-reason`.
