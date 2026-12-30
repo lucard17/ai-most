@@ -1,5 +1,5 @@
 """``aimost ask`` — the question registry for hooks and a local panel (questions spec, "The `aimost ask` command";
-authority: "A panel answer is the owner's word only without a card"; extensions: the command-line contract).
+authority: "A panel answer is the owner's word"; extensions: the command-line contract).
 
 The command runs in-process (``cli_ask.main``) against the fake chat with a real edge (``test_mirror.MirrorWorld``)."""
 
@@ -123,16 +123,17 @@ class Command(AskCli):
         self.assertEqual((rec["state"], rec.get("where")), ("open", None))
         self.assertEqual(json.dumps(self.chat.posts[rec["post"]], sort_keys=True), before, "the card is unchanged")
 
-    def test_a_panel_tries_a_carded_question(self):
+    def test_a_panel_answers_a_carded_question(self):
         q = self.carded()
         rec = askstore.asks(self.ROLE)[q]
-        before = json.dumps(self.chat.posts[rec["post"]], sort_keys=True)
-        d = self.js("answer", q, "--option", "1", "--where", "panel", code=2)
-        self.assertEqual(d["result"], "refused")
-        self.assertIn(f"/t/pl/{rec['post']}", d["link"])
-        self.assertEqual(json.dumps(self.chat.posts[rec["post"]], sort_keys=True), before)
-        self.assertEqual(askstore.asks(self.ROLE)[q]["state"], "open")
-        self.assertEqual(self.events(), [])
+        d = self.js("answer", q, "--option", "1", "--where", "panel")
+        self.assertEqual((d["result"], d["where"]), ("accepted", "panel"))
+        card = self.chat.posts[rec["post"]]
+        self.assertTrue(card["message"].startswith("✅ Ответ дан в панели: now"), card["message"])
+        self.assertEqual(self.buttons(card), {})
+        self.assertEqual(askstore.asks(self.ROLE)[q]["where"], "panel")
+        (e,) = self.events()
+        self.assertEqual(e["kind"], "answer")
 
     def test_already(self):
         q = self.local()
@@ -298,7 +299,7 @@ class Place(AskCli):
 
 
 class PanelWeight(AskCli):
-    """authority: a panel answer weighs as the owner's word only for a question without a card."""
+    """authority: a panel answer weighs as the owner's word for a question with or without a card."""
 
     def test_a_question_without_a_card(self):
         q = self.local()
@@ -309,18 +310,27 @@ class PanelWeight(AskCli):
 
     def test_a_question_with_a_card(self):
         q = self.carded()
-        d = self.js("answer", q, "--option", "1", "--where", "panel", code=2)
-        self.assertEqual(d["result"], "refused")
-        self.assertTrue(d["link"])
-        self.assertEqual(self.events(), [], "no event is put")
+        card = self.chat.posts[askstore.asks(self.ROLE)[q]["post"]]
+        stale = next(iter(self.buttons(card).values()))
+        d = self.js("answer", q, "--option", "1", "--where", "panel")
+        self.assertEqual((d["result"], d["where"]), ("accepted", "panel"))
+        got = self.chat.posts[card["id"]]
+        self.assertTrue(got["message"].startswith("✅ Ответ дан в панели: now"), got["message"])
+        self.assertEqual(self.buttons(got), {}, "no button is left")
+        self.assertEqual(got["props"]["aimost_answered"]["where"], "panel")
+        (e,) = self.events()
+        self.assertEqual((e["kind"], e["role"], e["q"]), ("answer", "owner", q))
+        code, res = self.edge_obj.handle_action({"user_id": self.ann, "post_id": card["id"], "trigger_id": "T",
+                                                 "context": stale})
+        self.assertIn("the press is not taken", res["ephemeral_text"])
+        self.assertEqual(self.rec()["where"], "panel")
 
     def test_a_local_panel_answers(self):
         """The spec's scenario: a question without a card, then another whose mirror card is open."""
         q1, q2 = self.local(), self.carded()
         self.assertEqual(self.js("answer", q1, "--option", "1", "--where", "panel")["result"], "accepted")
-        self.assertEqual(self.js("answer", q2, "--option", "1", "--where", "panel", code=2)["result"], "refused")
-        (e,) = self.events()
-        self.assertEqual((e["role"], e["q"]), ("owner", q1))
+        self.assertEqual(self.js("answer", q2, "--option", "1", "--where", "panel")["result"], "accepted")
+        self.assertEqual({e["q"] for e in self.events()}, {q1, q2})
 
     def test_without_a_connection_by_is_the_os_user(self):
         for f in (paths.config_dir() / "connections").glob("*.env"):

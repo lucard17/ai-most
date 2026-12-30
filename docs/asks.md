@@ -77,8 +77,8 @@ An answer outside chat first reads the *card* and counts the presses the *edge* 
 - **Chat.** A press on the mirror is recorded as on any *card* and reaches the role as an `answer` event that names the dialog (`mirror: <tool-use id>`).
   While the dialog is open, the dispatcher types no wake and no *[nudge](glossary.md#nudge)* into the session's pane: typed text would land in the dialog's "Other".
   Once the dialog has returned, its event is dropped unread for the parts the dialog's hook already told the session.
-- **A panel.** `aimost ask answer --where panel` is accepted only for a question without a *card*.
-  It puts an `answer` event with the *owner*'s weight into the role's inbox; for a question with a *card* it is refused with the *card*'s link.
+- **A panel.** `aimost ask answer --where panel` is accepted for a question with or without a *card*.
+  For a question with a *card* it closes the *card* as answered in the panel (`✅ Ответ дан в панели: <answer>`, buttons gone, a later press refused) and puts an `answer` event with the *owner*'s weight into the role's inbox.
 
 A dialog that ends without an answer — the *owner* interrupts it, another hook denies it, or its session dies — leaves an orphan.
 The session's next own hook (a new prompt, the end of the turn, a failed dialog, the next tool call of the main agent) cancels it with "the terminal question was closed without an answer"; a subagent's hook never does.

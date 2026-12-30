@@ -15,15 +15,16 @@ A *card* answered elsewhere is closed, not cancelled: it should show the answer.
   An *edge* older than this change refuses `answered`; the *bridge* then sends the cancelled close with the old reason, so the *card* closes as it did before.
 - A press or dialog submission on an answered *card* is refused as on a closed *card*: `⏹ This question is closed: answered in the <where>: <answer> — the press is not taken`.
 - `askstore.ask_state` reads an `aimost_answered` mark as `answered`; the "Waiting for you" panel plugin counts the mark as closed too.
+- The *owner* allowed a panel answer (`aimost ask answer --where panel`) to a question that has a *card* (*card* ask-70d1e985): it is accepted, closes the *card* as answered in the panel (`✅ Ответ дан в панели: <answer>`) and puts the `answer` event with the *owner*'s weight; an attested press read first still makes chat the *owner*.
 
 ## Out of scope
 
-- A panel answer to a question that has a *[card](../../../docs/glossary.md#card)*: it is refused with the *[card](../../../docs/glossary.md#card)*'s link as before; the `panel` wording is in place for the day that rule changes.
+- A panel answer to a confirmation: a confirmation has no mirror and is pressed only on its *card*, as before.
 
 ## Impact
 
-- Affected specs: `questions` (two requirements modified), `edge` (one requirement added).
+- Affected specs: `questions` (three requirements modified), `edge` (one requirement added), `authority` (one requirement replaces the ask-mirror panel rule).
 - Affected code: `src/aimost/questions.py` (`answered_patch`), `src/aimost/edge.py` (`answered_text`), `src/aimost/edgecards.py` (`_change`, `press`, `dialog`), `src/aimost/mirror.py` (`_close`, `answer`, `_adopt`, `_reclose`), `src/aimost/askstore.py` (`ask_state`); `mattermost-plugin/server/cards.go` (`cardRules.open`).
-- Affected tests: `tests/test_mirror.py`, `tests/test_edge.py`, `tests/test_questions.py`, `tests/test_askstore.py`; `mattermost-plugin/server/waiting_test.go`.
-- Documents: `docs/asks.md`, `docs/panel.md`, `docs/backlog.md`.
+- Affected tests: `tests/test_mirror.py`, `tests/test_edge.py`, `tests/test_questions.py`, `tests/test_askstore.py`, `tests/test_ask_cli.py`; `mattermost-plugin/server/waiting_test.go`.
+- Documents: `docs/asks.md`, `docs/panel.md`, `docs/backlog.md`, `docs/glossary.md`.
 - Deployment: a new *[bridge](../../../docs/glossary.md#bridge)* release, the *[edge](../../../docs/glossary.md#edge)* and the panel plugin of that release; an older *[edge](../../../docs/glossary.md#edge)* refuses the `answered` outcome and the *[bridge](../../../docs/glossary.md#bridge)* falls back to the cancelled close with the old reason.

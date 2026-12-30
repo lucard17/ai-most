@@ -1,6 +1,6 @@
 """Mirror cards of terminal questions and the one answer of every question (questions spec: "A question asked in the
-terminal gets a mirror card", "One answer closes the question everywhere"; authority: "A panel answer is the owner's word
-only without a card").
+terminal gets a mirror card", "One answer closes the question everywhere"; authority: "A panel answer is the owner's
+word").
 
 A question the session asks in the terminal dialog is written into the question registry (``askstore``, ``asked:
 terminal``) by the ask guard's hook before the dialog opens, and gets a *mirror card* — the same question as a card in
@@ -24,8 +24,8 @@ reason in ``mirror`` (``edge-down``, ``refused: <why>``). A card the edge draws 
 the dispatcher's pass (``pass_once``): an open record adopts it, an answered or cancelled one has it closed.
 
 ``answer`` is the one road of an answer given outside chat (D4): under the registry's lock the first recorded answer wins;
-a question with a card first reads the card's attested presses (chat came first and owns the question); a panel may not
-answer a question that has a card; the card of an accepted answer is closed with the edge's answered request.
+a question with a card first reads the card's attested presses (chat came first and owns the question); a panel answers
+a question with or without a card; the card of an accepted answer is closed with the edge's answered request.
 """
 
 from __future__ import annotations
@@ -561,11 +561,6 @@ def answer(role: str, q: str, parts: Dict[str, str], where: str, tool: str = "",
                     got, who, declined, card = {}, "", False, None
                 if got or declined:
                     return _chat_first(role, q, rec, got, who, declined)
-        if rec.get("post") and where == "panel":
-            link = _link(rec)
-            return {"result": "refused", "where": None, "by": None, "answer": {}, "link": link,
-                    "why": "the question has a card in chat — it is answered only on the card" +
-                           (f": {link}" if link else "")}
         by = by_of(role)
         closed = None
         if card is not None:

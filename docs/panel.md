@@ -24,7 +24,7 @@ The plugin takes a post as a *card* only when its author is the *edge account* n
 
 A button in the panel makes the same call as the button in the thread, `POST /api/v4/posts/{card}/actions/{button}`, with the person's own session.
 The *edge* receives it with the person's id, checks it and records it as any press; a button that opens a dialog opens it the same way.
-For the *[bridge](glossary.md#bridge)* it is an answer in chat, `where: chat` — not the local panel of `aimost ask answer --where panel`, which answers only a question without a *card*.
+For the *[bridge](glossary.md#bridge)* it is an answer in chat, `where: chat` — not the local panel of `aimost ask answer --where panel`, which answers any question and closes a question's *card* as `✅ Ответ дан в панели: <answer>`.
 "→ to the *card*" opens the *card* in its thread.
 
 The plugin itself never writes, edits or deletes a post, never presses a button and holds no token.

@@ -17,7 +17,7 @@ The outcome names what happened: the question was answered, only elsewhere than 
 `questions.answered_patch(post, where, answer, by, at)` builds the patch beside `cancelled_patch`: buttons removed, items and given answers kept, the message starting `✅ Ответ дан в терминале: <answer>` (or `✅ Ответ дан в панели: <answer>`), the properties mark `aimost_answered` = {`where`, `answer`, `by`, `at`}.
 The *[owner](../../../docs/glossary.md#owner)* asked for exactly this wording; the refusal text of a press stays English as the other ephemeral texts.
 `askstore.ask_state` reads that mark as `answered`; a second close, a redraw and any press or dialog submission treat the *card* as closed.
-A *card* that already shows a pressed answer (`aimost_answers`) is left as it is: chat answered a part first, and the *[bridge](../../../docs/glossary.md#bridge)*'s second read takes chat as the *owner* — the race noted in the backlog is closed by this.
+A *card* that already shows a pressed answer (`aimost_answers`) is left as it is: chat answered a part first, and the *[bridge](../../../docs/glossary.md#bridge)*'s second read takes chat as the *owner* — the race noted in the backlog is closed for a press already on the *card*; the moment between the *[edge](../../../docs/glossary.md#edge)*'s press record and its `aimost_answers` write stays as narrow as before.
 The "Waiting for you" panel plugin reads `aimost_answered` as closed too (`cardRules.open`), so the *card* leaves the panel wherever it was answered.
 
 ### D3. What the bridge does
@@ -26,7 +26,11 @@ The *[bridge](../../../docs/glossary.md#bridge)* sends the answer as `why` and d
 
 ### D4. An older edge
 An *edge* older than this change refuses `outcome: answered`: the *[bridge](../../../docs/glossary.md#bridge)* then sends the old cancelled close with the reason `answered in the <where>: <answer>`, as before this change, so the *card* never stays open with its buttons where a press would count.
-A refused close is the *edge* saying it does not know the outcome; a failure to reach the *edge* keeps `closed: false` and the next *[dispatcher pass](../../../docs/glossary.md#dispatcher-pass)* asks again.
+Any refused `answered` close takes that fallback — for a newer *edge* a refusal (an edited *card*, an empty answer) makes the cancelled close refused too and only logs it; a failure to reach the *edge* keeps `closed: false` and the next *[dispatcher pass](../../../docs/glossary.md#dispatcher-pass)* asks again.
+
+### D5. A panel answers a carded question too
+The *[owner](../../../docs/glossary.md#owner)* allowed a panel answer (`aimost ask answer --where panel`) to a question that has a *[card](../../../docs/glossary.md#card)* (30.12, *card* `ask-70d1e985`).
+It closes the *card* as answered with `where: panel` (`✅ Ответ дан в панели: <answer>`) and puts the `answer` event with the *owner*'s weight, as it did for a question without a *card*; a press the *[edge](../../../docs/glossary.md#edge)* recorded before the close still makes chat the *owner*.
 
 ## Alternatives
 
