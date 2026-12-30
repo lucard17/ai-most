@@ -7,7 +7,7 @@ The behaviour is specified in `openspec/specs/questions/spec.md` and `openspec/s
 Example: session `ops` is in `cli` mode, the *owner* typed into it a minute ago, and it opens the terminal dialog "Restart the worker?"
 with options "now" and "tonight".
 The dialog opens at once, and the *owner*'s direct message with the `ops` *[bot](glossary.md#bot)* holds a *card* with the same question, the buttons "now" and "tonight", and the line `asked in the terminal of session ops — a press here reaches the session when its dialog closes`.
-The *owner* picks "tonight" in the terminal; the *card* reads `⏹ Question cancelled: answered in the terminal: tonight`, and a later press on it is refused.
+The *owner* picks "tonight" in the terminal; the *card* reads `✅ Ответ дан в терминале: tonight`, and a later press on it is refused as on a closed *card*.
 
 ## Where a question goes
 
@@ -50,7 +50,7 @@ Every other relay post keeps the old rule: only the *owner*'s direct message.
 
 The *card* request gets at most `AIMOST_MIRROR_TIMEOUT_S` seconds.
 A failure never stops the dialog: the record keeps the reason in `mirror` (`edge-down`, `refused: <why>`).
-A *card* the *[edge](glossary.md#edge)* draws after the timeout is found by its ask id on the next *[dispatcher pass](glossary.md#dispatcher-pass)*: an open question adopts it, an answered or cancelled one has it closed.
+A *card* the *[edge](glossary.md#edge)* draws after the timeout is found by its ask id on the next *[dispatcher pass](glossary.md#dispatcher-pass)*: an open question adopts it, an answered one has it closed as answered, a cancelled one as cancelled.
 
 ## The registry
 
@@ -72,7 +72,7 @@ Reconciliation with the server never changes a record that has `where`: the answ
 An answer is accepted under a lock on the role's registry, and the first recorded answer wins; a later one gets `already` with the first one's place, author and text.
 An answer outside chat first reads the *card* and counts the presses the *edge* attests: an attested press of any part means chat came first and owns the whole question, and its parts not pressed yet wait on the *card*.
 
-- **The terminal.** The hook after the dialog records the answer as `where: terminal` and closes the *card* with the *edge*'s cancel request; no `answer` event is put, because the session already holds it.
+- **The terminal.** The hook after the dialog records the answer as `where: terminal` and closes the *card* with the *edge*'s answered request: the *card* reads `✅ Ответ дан в терминале: <answer>` (a panel's answer reads `в панели`), its buttons are gone, and a later press or dialog submission is refused as on a closed *card*; no `answer` event is put, because the session already holds it.
   When chat answered first, the hook tells the session `answered first in chat: <answer> — act on that answer, not on the dialog's`, and names the parts still waiting on the *card*.
 - **Chat.** A press on the mirror is recorded as on any *card* and reaches the role as an `answer` event that names the dialog (`mirror: <tool-use id>`).
   While the dialog is open, the dispatcher types no wake and no *[nudge](glossary.md#nudge)* into the session's pane: typed text would land in the dialog's "Other".

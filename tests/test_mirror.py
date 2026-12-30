@@ -122,7 +122,7 @@ class Registry(MirrorWorld):
         self.dialog()
         self.answered({"Restart the worker?": "tonight"})
         card = self.card()
-        self.assertTrue(card["message"].startswith("⏹ Question cancelled"), card["message"])
+        self.assertTrue(card["message"].startswith("✅ Ответ дан в терминале: tonight"), card["message"])
         postmod.open_asks(self.ROLE)                                   # the session's reconciliation with the server
         waiting.expire_asks(waiting.context(self.conn()), now_ms=time.time() * 1000 + 10 ** 9)
         askstore.ask_record(self.ROLE, {"q": self.rec()["q"], "state": "cancelled"})   # any later fold
@@ -189,8 +189,8 @@ class Post(MirrorWorld):
         from aimost import edgecards
         edgecards.remember_edit(self.edge_obj, late, 0, self.chat.posts[late])
         mirror.pass_once(lambda role: "busy")
-        self.assertTrue(self.chat.posts[late]["message"].startswith("⏹ Question cancelled: answered in the terminal: "
-                                                                    "now"), self.chat.posts[late]["message"])
+        self.assertTrue(self.chat.posts[late]["message"].startswith("✅ Ответ дан в терминале: now"),
+                        self.chat.posts[late]["message"])
         self.assertIsNone(self.rec()["post"], "the answered record is not given a card")
 
     def test_the_timeout_bounds_the_card_request(self):
@@ -321,15 +321,23 @@ class Answer(MirrorWorld):
 
     def test_the_terminal_answers_first(self):
         self.dialog()
+        stale = next(iter(self.buttons(self.card()).values()))   # a client that still shows the buttons
         r = self.answered({"Restart the worker?": "tonight"})
         self.assertEqual(r.stdout, "", "the session holds its own answer: nothing to add")
         rec = self.rec()
         self.assertEqual((rec["state"], rec["where"], rec["by"]), ("answered", "terminal", "ann"))
         card = self.card()
-        self.assertTrue(card["message"].startswith("⏹ Question cancelled: answered in the terminal: tonight"),
-                        card["message"])
+        self.assertTrue(card["message"].startswith("✅ Ответ дан в терминале: tonight"), card["message"])
+        self.assertEqual((card["props"]["aimost_answered"]["where"], card["props"]["aimost_answered"]["answer"]),
+                         ("terminal", "tonight"))
         self.assertEqual(self.buttons(card), {}, "no button is left")
         self.assertEqual(self.events(), [], "no answer event")
+        code, res = self.edge_obj.handle_action({"user_id": self.ann, "post_id": card["id"], "trigger_id": "T",
+                                                 "context": stale})
+        self.assertEqual(code, 200)
+        self.assertIn("the press is not taken", res["ephemeral_text"])
+        self.assertIn("answered in the terminal: tonight", res["ephemeral_text"])
+        self.assertEqual(self.chat.posts[card["id"]]["message"], card["message"], "the card is unchanged")
 
     def test_chat_answers_first(self):
         self.dialog()
@@ -381,7 +389,7 @@ class Answer(MirrorWorld):
         hooks.run("ask-mirror", json.dumps(inp), harness="claude")
         rec = self.rec()
         self.assertEqual((rec["state"], rec["where"], rec["told"]), ("answered", "terminal", []))
-        self.assertIn("answered in the terminal: the owner said: restart it after lunch", self.card()["message"])
+        self.assertIn("Ответ дан в терминале: the owner said: restart it after lunch", self.card()["message"])
         self.assertNotIn(mirror.ORPHAN, self.card()["message"])
 
     def test_a_second_answer_gets_the_first(self):

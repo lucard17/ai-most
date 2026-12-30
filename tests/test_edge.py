@@ -809,6 +809,45 @@ class EdgeCards(World):
         self.assertTrue(got["message"].startswith("⏹ Question cancelled: moot"), got["message"])
         self.assertEqual(got["props"]["aimost_cancelled"]["why"], "moot")
 
+    def test_a_question_card_is_closed_as_answered(self):
+        e = self.edge()
+        card = self.card(e, self.ask_payload())
+        stale = next(iter(self.buttons(card).values()))
+        self.request({"kind": "close", "card": card["id"], "outcome": "answered", "where": "terminal",
+                      "why": "tonight"}, rid="R2")
+        self.assertEqual(self.serve(e, "R2"), "card " + card["id"])
+        got = self.mm.posts[card["id"]]
+        self.assertTrue(got["message"].startswith("✅ Ответ дан в терминале: tonight"), got["message"])
+        self.assertEqual(self.buttons(got), {}, "no button is left")
+        mark = got["props"]["aimost_answered"]
+        self.assertEqual((mark["where"], mark["answer"], mark["by"]), ("terminal", "tonight", "alice-deployer"))
+        self.assertIsInstance(mark["at"], int)
+        code, r = e.handle_action({"user_id": "UB", "post_id": card["id"], "trigger_id": "T", "context": stale})
+        self.assertEqual(code, 200, r)
+        self.assertIn("the press is not taken", r["ephemeral_text"])
+        self.assertIn("answered in the terminal: tonight", r["ephemeral_text"])
+        self.assertEqual(self.records(), [], "no press is recorded on an answered card")
+        self.request({"kind": "close", "card": card["id"], "outcome": "cancelled", "why": "moot"}, rid="R3")
+        self.assertEqual(self.serve(e, "R3"), "card " + card["id"])
+        self.assertEqual(self.mm.posts[card["id"]]["message"], got["message"], "closed once")
+        self.request({"kind": "redraw", "card": card["id"]}, rid="R4")
+        self.refused(self.serve(e, "R4"), "closed")
+
+    def test_a_question_card_answered_in_the_panel_and_a_bad_answered_close(self):
+        e = self.edge()
+        card = self.card(e, self.ask_payload())
+        self.request({"kind": "close", "card": card["id"], "outcome": "answered", "why": "later"}, rid="R2")
+        self.refused(self.serve(e, "R2"), "where")
+        self.request({"kind": "close", "card": card["id"], "outcome": "answered", "where": "panel",
+                      "why": "later"}, rid="R3")
+        self.assertEqual(self.serve(e, "R3"), "card " + card["id"])
+        self.assertTrue(self.mm.posts[card["id"]]["message"].startswith("✅ Ответ дан в панели: later"),
+                        self.mm.posts[card["id"]]["message"])
+        ccard = self.card(e, self.confirm_payload(), rid="R4")
+        self.request({"kind": "close", "card": ccard["id"], "outcome": "answered", "where": "terminal",
+                      "why": "x"}, rid="R5")
+        self.refused(self.serve(e, "R5"), "question card")
+
     def test_two_parts_are_redrawn_by_the_edge(self):
         e = self.edge()
         spec = json.loads(json.dumps(SPEC2))

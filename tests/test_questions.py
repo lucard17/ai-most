@@ -400,6 +400,20 @@ class Misc(unittest.TestCase):
         self.assertEqual((p["props"]["agent"], p["props"]["aimost_question"]), ("r", "ask-1"))
         self.assertIn("actions", post["props"]["attachments"][0])
 
+    def test_answered_patch_keeps_props(self):
+        post = {"message": "❓ Q", "props": {"agent": "r", "aimost_question": "ask-1", "attachments": [
+            {"title": "1. Q", "text": "t", "actions": [{"id": "x"}]}]}}
+        p = q.answered_patch(post, "terminal", "tonight", by="r", at=5)
+        self.assertEqual(p["message"], "✅ Ответ дан в терминале: tonight\n❓ Q")
+        self.assertEqual(p["props"]["attachments"], [{"title": "1. Q", "text": "t"}])
+        self.assertEqual(p["props"]["aimost_answered"],
+                         {"where": "terminal", "answer": "tonight", "at": 5, "by": "r"})
+        self.assertEqual((p["props"]["agent"], p["props"]["aimost_question"]), ("r", "ask-1"))
+        self.assertIn("actions", post["props"]["attachments"][0])
+        panel = q.answered_patch(post, "panel", "later", at=6)
+        self.assertEqual(panel["message"], "✅ Ответ дан в панели: later\n❓ Q")
+        self.assertEqual(panel["props"]["aimost_answered"], {"where": "panel", "answer": "later", "at": 6})
+
 
 class SinkButtons(unittest.TestCase):
     def test_a_part_with_the_sinks_buttons_shows_them_instead_of_the_edges(self):

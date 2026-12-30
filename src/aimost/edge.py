@@ -89,6 +89,12 @@ def gone_text(c: dict) -> str:
            "write in the thread."
 
 
+def answered_text(a: dict) -> str:
+    """The answer to a press on a question card answered outside chat (terminal or panel): the press is not taken."""
+    place = "panel" if a.get("where") == "panel" else "terminal"
+    return f"⏹ This question is closed: answered in the {place}: {a.get('answer') or ''} — the press is not taken"
+
+
 def _now_ms() -> int:
     return int(time.time() * 1000)
 

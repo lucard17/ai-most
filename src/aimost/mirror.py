@@ -25,7 +25,7 @@ the dispatcher's pass (``pass_once``): an open record adopts it, an answered or 
 
 ``answer`` is the one road of an answer given outside chat (D4): under the registry's lock the first recorded answer wins;
 a question with a card first reads the card's attested presses (chat came first and owns the question); a panel may not
-answer a question that has a card; the card of an accepted answer is closed with the edge's cancel request.
+answer a question that has a card; the card of an accepted answer is closed with the edge's answered request.
 """
 
 from __future__ import annotations
@@ -500,10 +500,14 @@ def _pending(rec: dict, ans: Dict[str, str]) -> List[str]:
     return [str(i) for i in range(1, n + 1) if str(i) not in ans]
 
 
-def _close(poster, card: dict, why: str) -> bool:
+def _close(poster, card: dict, why: str, outcome: str = "cancelled", where: str = "") -> bool:
+    """Ask the edge to close the card: ``outcome`` cancelled (with the reason ``why``) or answered (the answer ``why``,
+    answered in ``where``: terminal or panel)."""
+    body = {"kind": "close", "outcome": outcome, "why": why}
+    if where:
+        body["where"] = where
     try:
-        cardreq.change(poster.api, poster.conn, card, {"kind": "close", "outcome": "cancelled", "why": why},
-                       props=poster._props())
+        cardreq.change(poster.api, poster.conn, card, body, props=poster._props())
         return True
     except Exception as e:
         log(f"card {card.get('id')}: not closed ({type(e).__name__}: {e})")
@@ -557,7 +561,7 @@ def answer(role: str, q: str, parts: Dict[str, str], where: str, tool: str = "",
         by = by_of(role)
         closed = None
         if card is not None:
-            closed = _close(poster, card, f"answered in the {where}: {show_answer(parts)}")
+            closed = _close(poster, card, show_answer(parts), outcome="answered", where=where)
             try:                               # a press the edge recorded a moment before the close: chat was first
                 got, who, declined = _attested(poster, poster.api("GET", f"/posts/{card['id']}"), edge, rec)
             except Exception:
@@ -708,9 +712,13 @@ def _adopt(role: str, q: str, r: dict) -> None:
                                            "hash": attest.text_hash(p.get("message") or "")})
                 log(f"{q} ({role}): a late card adopted")
                 return
-            why = f"answered in the {cur['where']}: {show_answer(cur.get('answer') or {})}" if cur.get("where") \
-                else cur.get("why") or ORPHAN
-            _close(poster, p, why)
+            if cur.get("where"):
+                answer = show_answer(cur.get("answer") or {})
+                why = f"answered in the {cur['where']}: {answer}"
+                _close(poster, p, answer, outcome="answered", where=cur["where"])
+            else:
+                why = cur.get("why") or ORPHAN
+                _close(poster, p, why)
             askstore.ask_record(role, {"q": q, "mirror": "late-closed"})
             log(f"{q} ({role}): a late card closed — {why}")
         return
@@ -721,8 +729,10 @@ def _reclose(role: str, q: str, r: dict) -> None:
     if poster is None:
         return
     card = poster.api("GET", f"/posts/{r['post']}")
-    if (card.get("props") or {}).get(P("cancelled")) or \
-            _close(poster, card, f"answered in the {r['where']}: {show_answer(r.get('answer') or {})}"):
+    props = card.get("props") or {}
+    if props.get(P("cancelled")) or props.get(P("answered")) or \
+            _close(poster, card, show_answer(r.get("answer") or {}), outcome="answered",
+                   where=r.get("where") or "terminal"):
         askstore.ask_record(role, {"q": q, "closed": True})
 
 

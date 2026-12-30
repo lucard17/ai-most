@@ -97,6 +97,8 @@ def ask_state(post: dict, answered: Optional[int] = None) -> str:
     records attest (``attest``); without it the post's own claim in ``aimost_answers`` is counted, which a bot may have
     written — the bridge passes the attested count wherever the state decides something."""
     props = post.get("props") or {}
+    if props.get(P("answered")):
+        return "answered"
     if props.get(P("cancelled")):
         return "cancelled"
     if props.get(P("declined")):
