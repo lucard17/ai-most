@@ -1818,15 +1818,20 @@ def peer_guard(inp: dict) -> Result:
                          "owner's word in the session itself — write to the owner in the thread what is needed and why."
                          + (f" Hint: {hint}" if hint else ""))
     ro = read_only_reason(cmd, cwd)
+    nogrant: List[confirm.NoGrant] = []
     if ro:
         # a plugin's grant (e.g. a step of an agreed run) passes its own command without a confirmation card; the
         # confirmation guard asks the same list. A read-only command asks nobody, and a deny pattern was checked first
         for fn in confirm.GRANTS:
+            r = None
             try:
-                if fn(name, cmd, inp):
+                r = fn(name, cmd, inp)
+                if r:
                     return PASS
             except Exception:
                 continue
+            if isinstance(r, confirm.NoGrant):
+                nogrant.append(r)
     m = confirm.LEADING_RE.match(cmd)
     if m:
         refused = merge_refused(name, m.group(1), cmd, inp)
@@ -1843,7 +1848,7 @@ def peer_guard(inp: dict) -> Result:
     if ro:
         return deny(inp, f"{pre}: «{ro}» is not allowed here, so the whole command is refused. The commands of it "
                          "that only read — a reply in the thread with `aimost post`, `aimost thread`, `git log` — pass "
-                         f"when run as a command on its own. {how}")
+                         f"when run as a command on its own. {how}" + confirm.refusal_lines(name, cmd, inp, nogrant))
     return PASS
 
 
