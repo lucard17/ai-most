@@ -13,6 +13,7 @@ A role without a bot of its own in the connection reads through the read gateway
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import sys
@@ -147,7 +148,7 @@ def main(argv: List[str]) -> int:
         status, body = call(post.role_name(), opts.get("via"), pos[0].upper(), pos[1], data, timeout)
     except Refused as e:
         return die("refused: " + str(e), 3)
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         why = getattr(e, "reason", e)
         word = "timeout" if "timed out" in str(why) else "network error"
         return die(f"{word}: {why}", 2)

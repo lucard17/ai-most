@@ -310,8 +310,8 @@ def thread_reader(claimed: Optional[str], via: Optional[str], thread: str) -> po
         refuse(str(e))
     ev["conn"] = conn["NAME"]
     own = connections.bot(conn, role)
-    if own:         # a role with its own bot reads with it, as before
-        return post.Poster(role, via or None)
+    if own:         # a role with its own bot reads with it, as before; the reads are audited like any gateway call
+        return ChatReader(role, conn, own, sid, claimed)
     try:
         token, _key = settings(conn)
     except Refused as e:

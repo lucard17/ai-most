@@ -21,7 +21,7 @@ aimost connection set work API_GATEWAY_KEY --from ~/key.txt
 
 A connection that names no `API_GATEWAY`, has no `API_GATEWAY_KEY` or no bot token for that role refuses every gateway call before the network (exit 3).
 A role that has its own *bot* in the connection uses it as before and is never sent through the gateway.
-The check above decides the role of a gateway call only; a role that resolves to its own *bot* stays an ordinary *bot* call.
+An ordinary *bot* call still resolves the role as before (`AIMOST_ROLE` first, then the session's title); the recorded-session rule below decides the role of a gateway call only.
 
 ## The owner's read rules
 

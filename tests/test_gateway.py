@@ -414,6 +414,22 @@ class Thread(GatewayBase):
         self.assertEqual(self.fake.requests[0]["auth"], "Bearer " + TOKEN_OPS)
         self.assertEqual(self.audit_lines(), [])
 
+    def test_a_divergent_claimed_role_audits_the_ordinary_read(self):
+        own = "e" * 26
+        (paths.config_dir() / "bots" / "t" / "ops").write_text(TOKEN_OPS + "\n")
+        self.assertTrue(dialogs.record_out("ops", "t", own, "post-1", "hello", why="asked"))
+        self.fake.answers[f"/api/v4/posts/{own}/thread"] = (
+            200, json.dumps({"posts": {"post-1": {"id": "post-1", "user_id": "u1", "create_at": 1000,
+                                                 "message": "hello"}}}).encode())
+        self.fake.answers["/api/v4/users/u1"] = (200, json.dumps({"username": "ops"}).encode())
+        os.environ["AIMOST_ROLE"] = "nobot"     # claimed without a bot; the recorded session is ops, which has one
+        rc, out, err = self.run_thread(own)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.fake.requests[0]["auth"], "Bearer " + TOKEN_OPS)
+        lines = self.audit_lines()
+        self.assertTrue(lines)
+        self.assertEqual((lines[0]["claimed"], lines[0]["role"], lines[0]["status"]), ("nobot", "ops", 200))
+
 
 if __name__ == "__main__":
     unittest.main()
