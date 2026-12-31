@@ -133,6 +133,10 @@ Defined in: [`openspec/specs/commands/spec.md`](../openspec/specs/commands/spec.
 What a bot says its post is when it writes it — a status line, a merge request announcement, a report or a discussion (`status`, `mr`, `report`, `discussion`; none is a discussion); a channel's rule names how long its bots' posts of each kind live.
 Defined in: [`openspec/specs/text/spec.md`](../openspec/specs/text/spec.md).
 
+### quiet window
+The time while a session compacts itself through the engine `aia`: a fresh marker of the role in the engine's state directory (`<aia state>/quiet/<session id>.json`, naming the session's title) keeps the bridge from handing the role messages — the inbox hook passes without acking and the dispatcher does not wake it — until the engine closes the marker or an hour passes.
+Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.md).
+
 ### relaunch
 The policy of one wake registry entry for a role whose session is closed: `on` resumes it, `off` leaves its events waiting in silence, `warn` (the default) launches nothing and tells the owner that nobody is awake.
 Defined in: [`openspec/specs/delivery/spec.md`](../openspec/specs/delivery/spec.md).
