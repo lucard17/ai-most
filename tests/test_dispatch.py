@@ -3069,6 +3069,14 @@ class Quiet(DispatchTest):
         self.once()
         self.assertIn("aimost dispatch → steward: 1 new in inbox — /inbox", self.calls())
 
+    def test_the_skip_is_recorded_once_per_batch(self):
+        self.mark_quiet()
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
+        self.once()
+        self.once()
+        skips = [r for r in trace.read_all() if r["code"] == "wake-skipped" and r["data"].get("reason") == "quiet"]
+        self.assertEqual(len(skips), 1, "one record per charge of the same unread batch")
+
 
 class CommandArgv(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX quoting")

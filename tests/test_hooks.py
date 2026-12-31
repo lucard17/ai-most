@@ -3263,6 +3263,32 @@ class QuietWindow(HookTest):
         self.assertEqual(self.ev("Stop").stdout, "")
         self.assertEqual(self.box.count(), 1)
 
+    def test_a_prompt_under_quiet_is_handed_nothing(self):
+        self.box.put("yes", sender="owner1", kind="answer", via="it", role="owner")
+        self.mark_quiet()
+        self.assertEqual(self.ev("UserPromptSubmit").stdout, "")
+        self.assertEqual(self.box.count(), 1, "unread stays unread")
+
+    def test_the_stop_under_quiet_still_ends_the_turn(self):
+        """The turn's marks and the chat progress are closed as at any Stop: a mark left behind would judge the turn
+        after the window by the turn before it, and the progress post would hang into the wake-up."""
+        from aimost import activity
+        os.environ["AIMOST_ACTIVITY_SYNC"] = "1"
+        self.addCleanup(os.environ.pop, "AIMOST_ACTIVITY_SYNC", None)
+        paths.private_dir(paths.marks_dir())
+        self.mark(".chat").write_text("1")
+        self.mark(".peer").write_text("1")
+        paths.private_dir(activity.activity_dir())
+        (activity.activity_dir() / f"{self.ROLE}.json").write_text("{}")
+        self.mark_quiet()
+        self.box.put("yes", kind="answer")
+        with mock.patch.object(activity, "end") as end:
+            self.assertEqual(self.ev("Stop").stdout, "")
+            end.assert_called_once_with(self.ROLE)
+        self.assertFalse(self.mark(".chat").exists())
+        self.assertFalse(self.mark(".peer").exists())
+        self.assertEqual(self.box.count(), 1)
+
     def test_another_roles_marker_does_not_mute(self):
         self.box.put("yes", kind="answer")
         self.mark_quiet(role="someone-else")
@@ -3272,6 +3298,14 @@ class QuietWindow(HookTest):
     def test_an_expired_marker_does_not_mute(self):
         self.box.put("yes", kind="answer")
         self.mark_quiet(at=time.time() - 4000)
+        out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("yes", out)
+
+    def test_the_ttl_setting_extends_the_window(self):
+        self.box.put("yes", kind="answer")
+        self.mark_quiet(at=time.time() - 4000)
+        with mock.patch.dict(os.environ, {"AIMOST_QUIET_TTL_S": "100000"}):
+            self.assertEqual(self.ev("PostToolUse").stdout, "")
         out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
         self.assertIn("yes", out)
 

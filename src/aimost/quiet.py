@@ -12,6 +12,7 @@ a safety net in case the engine died between the two.
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -62,8 +63,10 @@ def is_quiet(role: str, now: Optional[float] = None) -> bool:
             if not isinstance(m, dict) or str(m.get("title") or "") != role:
                 continue
             at = float(m.get("at"))
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, OverflowError):
             continue
+        if not math.isfinite(at) or at > now + 60:
+            continue  # a broken marker: the engine writes this same machine's clock
         if now - at < term:
             return True
     return False

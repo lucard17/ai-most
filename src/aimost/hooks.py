@@ -359,6 +359,8 @@ def wait_guard(inp: dict) -> Result:
     name = role_of(inp["session_id"], inp)
     if not name:
         return PASS
+    if quiet.is_quiet(name):
+        return PASS  # the session compacts itself: a block here would keep its turn open through the compaction
     try:
         at = _ask_place(inp, name)
         how = ""
@@ -422,7 +424,12 @@ def inbox_hook(inp: dict) -> Result:
             desc = "edit " + os.path.basename(str(ti.get("file_path") or ""))
         _activity("step", name, desc)
     if quiet.is_quiet(name):
-        return PASS  # the session compacts itself: nothing is handed over and nothing is acked — it waits for the next turn
+        # the session compacts itself: nothing is handed over and nothing is acked — it waits for the next turn.
+        # The turn's end is still accounted for: a mark it leaves would poison the first turn after the window.
+        if ev == "Stop":
+            clear_turn_marks(name)
+            _activity("end", name)
+        return PASS
     box = inbox.Inbox(name)
     tp = inp.get("transcript_path") or ""
     repeat = _take_after_tool(box, name, tid) if codex and ev == "Stop" else []

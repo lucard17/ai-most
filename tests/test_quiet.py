@@ -43,6 +43,16 @@ class Path(IsolatedTest):
         (d / "y.json").write_text(json.dumps(["a list"]))
         self.assertFalse(quiet.is_quiet("ops"))
 
+    def test_a_marker_with_an_impossible_time_is_not_quiet(self):
+        d = quiet.quiet_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "overflow.json").write_text('{"title": "ops", "at": 1' + "0" * 400 + "}")
+        (d / "huge.json").write_text('{"title": "ops", "at": 1e300}')
+        (d / "inf.json").write_text('{"title": "ops", "at": Infinity}')
+        (d / "nan.json").write_text('{"title": "ops", "at": NaN}')
+        (d / "ahead.json").write_text(json.dumps({"title": "ops", "at": time.time() + 4000}))
+        self.assertFalse(quiet.is_quiet("ops"))
+
     def test_the_path_mirrors_the_engine(self):
         saved = {k: os.environ.get(k) for k in ("AIA_STATE_DIR", "XDG_RUNTIME_DIR", "XDG_STATE_HOME")}
         try:
