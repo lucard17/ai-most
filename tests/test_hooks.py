@@ -21,7 +21,7 @@ from attested import ChatWorld
 from fakes import SessionTest
 from helpers import SRC
 
-from aimost import claude_store, confirm, hooks, inbox, paths, trace
+from aimost import claude_store, confirm, hooks, inbox, paths, quiet, trace
 
 
 class HookTest(SessionTest):
@@ -3227,6 +3227,53 @@ class OpenCodeHookTest(HookTest):
         d = json.loads(r.stdout)
         self.assertEqual(d["decision"], "block")
         self.assertIn("chat", d["reason"])
+
+
+class QuietWindow(HookTest):
+    """delivery spec, "A quiet session is not handed messages while it compacts itself": while the engine's quiet
+    marker of the role is fresh the inbox hook passes without handing anything over or acking; the next turn after
+    the window delivers as before."""
+
+    def ev(self, name, **kw):
+        return self.hook("inbox", hook_event_name=name, **kw)
+
+    def mark_quiet(self, role=None, at=None):
+        d = quiet.quiet_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / "sid-q.json"
+        rec = {"sid": "sid-q", "title": role or self.ROLE, "at": time.time() if at is None else at, "action": "compact"}
+        p.write_text(json.dumps(rec))
+        return p
+
+    def test_a_quiet_session_is_handed_nothing_and_nothing_is_acked(self):
+        self.box.put("yes", sender="owner1", kind="answer", via="it", role="owner")
+        p = self.mark_quiet()
+        self.assertEqual(self.ev("PostToolUse").stdout, "")
+        self.assertEqual(self.ev("Stop").stdout, "", "no decision block at the end of the turn — the turn must end to compact")
+        self.assertEqual(self.box.count(), 1, "unread stays unread")
+        p.unlink()
+        out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("yes", out)
+        self.assertEqual(self.box.count(), 0)
+
+    def test_in_cli_mode_the_stop_line_is_silent_too(self):
+        inbox.set_mode(self.ROLE, "cli")
+        self.box.put("x", sender="x")
+        self.mark_quiet()
+        self.assertEqual(self.ev("Stop").stdout, "")
+        self.assertEqual(self.box.count(), 1)
+
+    def test_another_roles_marker_does_not_mute(self):
+        self.box.put("yes", kind="answer")
+        self.mark_quiet(role="someone-else")
+        out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("yes", out)
+
+    def test_an_expired_marker_does_not_mute(self):
+        self.box.put("yes", kind="answer")
+        self.mark_quiet(at=time.time() - 4000)
+        out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("yes", out)
 
 
 if __name__ == "__main__":

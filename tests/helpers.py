@@ -27,6 +27,7 @@ ENV_KEYS = ("HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "AIMOST_
             "AIMOST_TRACE_MAX_BYTES", "AIMOST_TRACE_PREVIEW", "AIMOST_ADAPTERS_DIR", "CODEX_HOME", "AIMOST_CODEX_BIN",
             "AIMOST_LOGIN_SHELL", "AIMOST_CWD_CACHE", "AIMOST_TITLE_INDEX_DIR",
             "AIMOST_SESSION_MAP_DIR", "AIMOST_SESSION_MAP_SLACK_S", "AIMOST_ACTIVITY_SYNC", "APPDATA",
+            "AIA_STATE_DIR", "AIMOST_QUIET_TTL_S",
             "AIMOST_MCODE_BIN", "AIMOST_MCODE_TMUX_SESSION", "AIMOST_MCODE_ACP_PERMISSION",
             "AIMOST_MCODE_ACP_PERM_TIMEOUT_S", "AIMOST_MCODE_ACP_POLL_S", "AIMOST_CLAUDE_CONFIG_DIRS",
             "AIMOST_OPENCODE_BIN", "AIMOST_OPENCODE_STATE_DIR", "AIMOST_OPENCODE_HOME", "AIMOST_DIALOGS")
@@ -45,6 +46,7 @@ class IsolatedTest(unittest.TestCase):
             os.environ["APPDATA"] = str(self.tmp / "home" / "AppData" / "Roaming")   # the user config dir on Windows
         os.environ["AIMOST_STATE_DIR"] = str(self.tmp / "state")
         os.environ["AIMOST_CONFIG_DIR"] = str(self.tmp / "config")
+        os.environ["AIA_STATE_DIR"] = str(self.tmp / "aia-state")   # the engine's runtime state (quiet markers)
         os.environ["AIMOST_CODEX_BIN"] = str(self.tmp / "no-codex")   # the machine's own Codex is not this test's
         os.environ["AIMOST_OPENCODE_BIN"] = str(self.tmp / "no-opencode")   # nor the machine's own OpenCode
         os.environ["AIMOST_CWD_CACHE"] = str(self.tmp / "cwd-cache.json")   # not the machine's own, in the runtime dir

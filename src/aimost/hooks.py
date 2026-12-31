@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import activity, claude_store, confirm, connections, inbox, paths, stale_asks, trace, turn_origin
+from . import activity, claude_store, confirm, connections, inbox, paths, quiet, stale_asks, trace, turn_origin
 
 
 
@@ -421,6 +421,8 @@ def inbox_hook(inp: dict) -> Result:
         if not desc and inp.get("tool_name") in ("Edit", "Write") and isinstance(ti, dict):
             desc = "edit " + os.path.basename(str(ti.get("file_path") or ""))
         _activity("step", name, desc)
+    if quiet.is_quiet(name):
+        return PASS  # the session compacts itself: nothing is handed over and nothing is acked — it waits for the next turn
     box = inbox.Inbox(name)
     tp = inp.get("transcript_path") or ""
     repeat = _take_after_tool(box, name, tid) if codex and ev == "Stop" else []
