@@ -6,7 +6,7 @@ The inbox hook SHALL pass on every event without delivering, acking or a Stop de
 A *[dispatcher pass](../../../../../docs/glossary.md#dispatcher-pass)* SHALL not nudge, resume or wake the role, and SHALL record `wake-skipped` with the reason `quiet` once per unread batch.
 
 The *quiet window* is a fresh marker `<aia state>/quiet/<session id>.json` in the engine's state directory, whose `title` is the role's name.
-The state directory is `$AIA_STATE_DIR`, else `$XDG_RUNTIME_DIR/ai-most-agents` when the runtime directory exists, else `$XDG_STATE_HOME/ai-most-agents`.
+The state directory is `$AIA_STATE_DIR`, else `$XDG_RUNTIME_DIR/ai-most-agents` when the runtime directory exists, else `$XDG_STATE_HOME/ai-most-agents`, else `~/.local/state/ai-most-agents`.
 The engine opens the marker and closes it itself; a marker older than `AIMOST_QUIET_TTL_S` (3600 s by default) SHALL be ignored.
 A marker of another role, a marker that cannot be read or a state directory that does not exist MUST silence nothing.
 

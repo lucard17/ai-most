@@ -25,4 +25,4 @@ The person asked that a session compacting itself receive no messages until the 
 ## Out of scope
 
 - People's posts still reach the inbox with their receipts; the marker only stops the *bridge* from handing them to the session.
-- A compaction started by hand outside the engine's request (`aia compact`, `aia clear`) has no window.
+- A compaction a person starts by hand — typing `/compact` or `/clear` in the terminal without an engine request — has no window.
