@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.42 — 2027-01-01
+
+- A chat post of a bot of the connection or of a bot the owner named in `<config>/peer-bots` no longer makes the turn it starts read-only (#339): the post is still a peer's for delivery and waits for a turn of its own, but it writes no `.peer` mark and raises no `peer` turn label; colleagues' and other bots' posts set the mark as before, a mixed batch stays read-only, and a forwarded event keeps the flag. See `docs/authority.md`.
+- The "Waiting for you" panel header icon is the bare compass icon and a plain count (`99+` capped) instead of a `<span>` the App Bar paints as its own white circle with a ring (#338).
+
 ## 0.2.41 — 2027-01-01
 
 - A session that compacts itself is handed no messages while it compacts (`quiet-during-compact`, #336): the engine `aia` opens a quiet marker `<aia state>/quiet/<session id>.json` naming the role while it carries out a self-compaction or self-clear, and until the engine closes it the inbox hook passes without delivering or acking and the dispatcher does not wake, nudge or resume the role, recording `wake-skipped` with the reason `quiet` once per unread batch. A `Stop` under the marker still clears the turn marks and ends the chat activity, the wait guard stays silent; another role's marker, an unreadable, impossible or hour-old one (`AIMOST_QUIET_TTL_S`, 3600 s by default) silences nothing, and after the window the events deliver as before. See `docs/glossary.md`, `openspec/changes/quiet-during-compact`.
