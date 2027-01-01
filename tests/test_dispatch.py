@@ -3025,6 +3025,59 @@ class SessionMap(DispatchTest):
         self.assertEqual(max(asked.values()), 1, f"lookups among all transcripts per role: {dict(asked)}")
 
 
+class Quiet(DispatchTest):
+    """delivery spec, "A quiet session is not handed messages while it compacts itself": a fresh quiet marker of the
+    role stops the pass — no nudge, no resume, no owner notice; the pass after the window wakes as before."""
+
+    def mark_quiet(self, role="steward", at=None, name="SID-Q"):
+        from aimost import quiet
+        d = quiet.quiet_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / f"{name}.json"
+        p.write_text(json.dumps({"sid": name, "title": role, "at": time.time() if at is None else at,
+                                 "action": "compact"}))
+        return p
+
+    def test_a_quiet_role_is_not_nudged_nor_resumed(self):
+        p = self.mark_quiet()
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
+        self.once()
+        self.assertEqual(self.calls(), "")
+        self.assertEqual(self.box.count(), 1, "the unread event stays in the inbox")
+        reasons = [r["data"]["reason"] for r in trace.read_all() if r["code"] == "wake-skipped"]
+        self.assertIn("quiet", reasons)
+        p.unlink()
+        self.once()
+        self.assertIn("aimost dispatch → steward: 1 new in inbox — /inbox", self.calls())
+
+    def test_a_closed_quiet_role_is_not_resumed_and_the_owner_is_not_told(self):
+        self.mark_quiet()
+        self.set_agents([])
+        self.once()
+        self.assertEqual(self.calls(), "")
+        self.assertEqual(self.nrecs.recs, {}, "nobody-to-wake notices wait for the end of the window")
+
+    def test_another_roles_marker_does_not_silence_the_role(self):
+        self.mark_quiet(role="someone-else")
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
+        self.once()
+        self.assertIn("aimost dispatch → steward: 1 new in inbox — /inbox", self.calls())
+
+    def test_an_expired_marker_does_not_silence_the_role(self):
+        self.mark_quiet(at=time.time() - 4000)
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
+        self.once()
+        self.assertIn("aimost dispatch → steward: 1 new in inbox — /inbox", self.calls())
+
+    def test_the_skip_is_recorded_once_per_batch(self):
+        self.mark_quiet()
+        self.set_agents([{"name": "steward", "sessionId": "SID-1", "status": "idle"}])
+        self.once()
+        self.once()
+        skips = [r for r in trace.read_all() if r["code"] == "wake-skipped" and r["data"].get("reason") == "quiet"]
+        self.assertEqual(len(skips), 1, "one record per charge of the same unread batch")
+
+
 class CommandArgv(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX quoting")
     def test_a_setting_is_split_in_shell_words_on_posix_even_when_it_names_a_file(self):

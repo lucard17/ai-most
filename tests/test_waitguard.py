@@ -182,6 +182,14 @@ class Guard(SessionTest):
         self.turn("Жду ответа l17.")
         self.assertEqual(self.stop(agent_id="sub").stdout, "")
 
+    def test_a_quiet_session_is_not_blocked(self):
+        from aimost import quiet
+        self.turn("Жду ответа l17.")
+        d = quiet.quiet_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "q.json").write_text(json.dumps({"sid": "q", "title": "probe", "at": time.time(), "action": "compact"}))
+        self.assertEqual(self.stop().stdout, "", "the session compacts itself: the guard does not hold its turn open")
+
     def test_no_role_no_guard(self):
         r = hooks.run("wait-guard", json.dumps({"hook_event_name": "Stop", "session_id": "nobody",
                                                 "last_assistant_message": "Жду ответа l17."}))

@@ -21,7 +21,7 @@ from attested import ChatWorld
 from fakes import SessionTest
 from helpers import SRC
 
-from aimost import claude_store, confirm, hooks, inbox, paths, trace
+from aimost import claude_store, confirm, hooks, inbox, paths, quiet, trace
 
 
 class HookTest(SessionTest):
@@ -3227,6 +3227,87 @@ class OpenCodeHookTest(HookTest):
         d = json.loads(r.stdout)
         self.assertEqual(d["decision"], "block")
         self.assertIn("chat", d["reason"])
+
+
+class QuietWindow(HookTest):
+    """delivery spec, "A quiet session is not handed messages while it compacts itself": while the engine's quiet
+    marker of the role is fresh the inbox hook passes without handing anything over or acking; the next turn after
+    the window delivers as before."""
+
+    def ev(self, name, **kw):
+        return self.hook("inbox", hook_event_name=name, **kw)
+
+    def mark_quiet(self, role=None, at=None):
+        d = quiet.quiet_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / "sid-q.json"
+        rec = {"sid": "sid-q", "title": role or self.ROLE, "at": time.time() if at is None else at, "action": "compact"}
+        p.write_text(json.dumps(rec))
+        return p
+
+    def test_a_quiet_session_is_handed_nothing_and_nothing_is_acked(self):
+        self.box.put("yes", sender="owner1", kind="answer", via="it", role="owner")
+        p = self.mark_quiet()
+        self.assertEqual(self.ev("PostToolUse").stdout, "")
+        self.assertEqual(self.ev("Stop").stdout, "", "no decision block at the end of the turn — the turn must end to compact")
+        self.assertEqual(self.box.count(), 1, "unread stays unread")
+        p.unlink()
+        out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("yes", out)
+        self.assertEqual(self.box.count(), 0)
+
+    def test_in_cli_mode_the_stop_line_is_silent_too(self):
+        inbox.set_mode(self.ROLE, "cli")
+        self.box.put("x", sender="x")
+        self.mark_quiet()
+        self.assertEqual(self.ev("Stop").stdout, "")
+        self.assertEqual(self.box.count(), 1)
+
+    def test_a_prompt_under_quiet_is_handed_nothing(self):
+        self.box.put("yes", sender="owner1", kind="answer", via="it", role="owner")
+        self.mark_quiet()
+        self.assertEqual(self.ev("UserPromptSubmit").stdout, "")
+        self.assertEqual(self.box.count(), 1, "unread stays unread")
+
+    def test_the_stop_under_quiet_still_ends_the_turn(self):
+        """The turn's marks and the chat progress are closed as at any Stop: a mark left behind would judge the turn
+        after the window by the turn before it, and the progress post would hang into the wake-up."""
+        from aimost import activity
+        os.environ["AIMOST_ACTIVITY_SYNC"] = "1"
+        self.addCleanup(os.environ.pop, "AIMOST_ACTIVITY_SYNC", None)
+        paths.private_dir(paths.marks_dir())
+        self.mark(".chat").write_text("1")
+        self.mark(".peer").write_text("1")
+        paths.private_dir(activity.activity_dir())
+        (activity.activity_dir() / f"{self.ROLE}.json").write_text("{}")
+        self.mark_quiet()
+        self.box.put("yes", kind="answer")
+        with mock.patch.object(activity, "end") as end:
+            self.assertEqual(self.ev("Stop").stdout, "")
+            end.assert_called_once_with(self.ROLE)
+        self.assertFalse(self.mark(".chat").exists())
+        self.assertFalse(self.mark(".peer").exists())
+        self.assertEqual(self.box.count(), 1)
+
+    def test_another_roles_marker_does_not_mute(self):
+        self.box.put("yes", kind="answer")
+        self.mark_quiet(role="someone-else")
+        out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("yes", out)
+
+    def test_an_expired_marker_does_not_mute(self):
+        self.box.put("yes", kind="answer")
+        self.mark_quiet(at=time.time() - 4000)
+        out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("yes", out)
+
+    def test_the_ttl_setting_extends_the_window(self):
+        self.box.put("yes", kind="answer")
+        self.mark_quiet(at=time.time() - 4000)
+        with mock.patch.dict(os.environ, {"AIMOST_QUIET_TTL_S": "100000"}):
+            self.assertEqual(self.ev("PostToolUse").stdout, "")
+        out = json.loads(self.ev("PostToolUse").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("yes", out)
 
 
 if __name__ == "__main__":

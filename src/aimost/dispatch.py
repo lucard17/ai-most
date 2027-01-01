@@ -68,7 +68,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from . import activity, adapters, askstore, claude_store, connections, inbox, notices, paths, trace, turn_origin
+from . import activity, adapters, askstore, claude_store, connections, inbox, notices, paths, quiet, trace, turn_origin
 
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
 
@@ -1179,6 +1179,9 @@ def _cli_peer_wake(box: inbox.Inbox, peers: List[int], ask, source: str = "") ->
 
 def _one(box: inbox.Inbox, n: int, rows: Optional[list], entry: dict) -> None:
     name = box.name
+    if quiet.is_quiet(name):
+        _skip(box, "quiet")
+        return  # the session compacts itself: no nudge, no resume — its messages wait for the next pass after it
     # A live role or background session in auto is chat while it is so: an idle one never runs its hook, so the
     # adapter's rows give the fact. Nothing is written — the owner's mode file is the owner's.
     mode, mode_source = inbox.mode_of(name, background=is_background(name, rows or []))   # once per pass: each call reads the registry
