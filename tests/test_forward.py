@@ -119,6 +119,17 @@ class Forwarding(ForwardCase):
         self.assertEqual(len(lines), 1)
         self.assertEqual(self.calls(), 0)
 
+    def test_put_json_keeps_the_trusted_bot_flag(self):
+        e = json.dumps({"text": "ping", "from": "playbooks-bot", "role": "peer", "via": "mp", "trusted_bot": True,
+                        "id": "d" * 16})
+        self.assertEqual(self.aimost("inbox", "put-json", "builder", input=e).returncode, 0)
+        line = json.loads((paths.inbox_dir() / "builder.jsonl").read_text().splitlines()[0])
+        self.assertIs(line.get("trusted_bot"), True, "a trusted bot's post keeps its flag on the far side")
+        e2 = json.dumps({"text": "ping", "trusted_bot": "yes", "id": "e" * 16})
+        self.assertEqual(self.aimost("inbox", "put-json", "builder", input=e2).returncode, 0)
+        line2 = json.loads((paths.inbox_dir() / "builder.jsonl").read_text().splitlines()[1])
+        self.assertNotIn("trusted_bot", line2, "only a true boolean, like held and declined")
+
     def test_a_failed_write_does_not_leave_the_id_taken(self):
         e = {"text": "hi", "from": "alice", "id": "b" * 16}
         box = inbox.Inbox("builder")

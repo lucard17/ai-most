@@ -35,7 +35,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import claude_store, connections, dialogs, forward, hours, paths, trace
 
@@ -72,10 +72,32 @@ def role_name(title: Optional[str]) -> Optional[str]:
 
 
 def is_peer(e: Event) -> bool:
-    """A chat post from someone who is not the owner (the peer guard's trigger), or a reminder set in a peer's turn."""
+    """A chat post from someone who is not the owner, or a reminder set in a peer's turn."""
     if e.get("kind") == "reminder":
         return e.get("role") == "peer"
     return e.get("role") in ("peer", "person") and bool(e.get("via"))
+
+
+def is_peer_trigger(e: Event) -> bool:
+    """A peer post that makes the turn it starts read-only (peer guard): every peer post but one of a trusted bot —
+    a bot of the connection itself, or a bot the owner named in ``<config>/peer-bots`` (the link marks such an event
+    ``trusted_bot``). The post is still a peer's for delivery: it waits for a turn of its own in the owner's turn."""
+    return is_peer(e) and not e.get("trusted_bot")
+
+
+def trusted_bots() -> Set[str]:
+    """Logins (lower case, without ``@``) the owner listed in ``<config>/peer-bots``: per line, blank lines and
+    ``#`` comments ignored. A file that cannot be read names none (the connection's own bots stay trusted)."""
+    try:
+        text = (paths.config_dir() / "peer-bots").read_text(encoding="utf-8")
+    except (OSError, ValueError):      # an unreadable or not-UTF-8 file names no bot
+        return set()
+    out: Set[str] = set()
+    for line in text.splitlines():
+        name = line.split("#", 1)[0].strip().lstrip("@").lower()
+        if name:
+            out.add(name)
+    return out
 
 
 def is_owner_chat(e: Event) -> bool:
@@ -429,7 +451,7 @@ def write_turn_marks(role: str, acked: List[Event]) -> None:
     <role>.owner-at    "<epoch> <via> <thread>" — the owner's latest chat word handed out (a message, an answer, a reaction):
                        where an unlabelled session asks the owner (``ask_place``)."""
     owner = [e for e in acked if e.get("role") == "owner" and e.get("via")]
-    peers = sorted({str(e.get("peers") or e.get("from") or "") for e in acked if is_peer(e)})
+    peers = sorted({str(e.get("peers") or e.get("from") or "") for e in acked if is_peer_trigger(e)})
     md = None
 
     def mark(suffix: str, content: str) -> None:

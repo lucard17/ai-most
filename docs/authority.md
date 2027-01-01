@@ -31,7 +31,7 @@ The bridge labels each chat post by who wrote it, and the label travels with the
 | The connection's owner | `owner` | By the routing rules, always at once | Everything the session may do; a dangerous command from a chat message needs a button |
 | A co-owner of the role (`CO_OWNERS=<role>:<login>`) | `owner`, for that role only | The same, for that role | The same; outside that role the person is a colleague |
 | A colleague, any other chat account | `person` | By the routing rules, and outside working hours it waits | Read-only |
-| Another agent, a bot of this bridge or of another person | `peer` | Only when it mentions the role's bot directly | Read-only |
+| Another agent, a bot of this bridge or of another person | `peer` | Only when it mentions the role's bot directly | Read-only, except a bot of the connection or in `peer-bots` (§3) |
 
 A confirmer (`CONFIRMERS=<role>:<login>`) may press that role's ✅ and answer its questions, and has no other weight.
 
@@ -42,7 +42,7 @@ A command post is run only when the edge account wrote it; one written by any bo
 
 Two more things follow from the label.
 A peer's or colleague's post is not handed into a turn the owner started; the session gets one line saying that N posts wait, and the post is handled in a turn of its own.
-In a turn the owner did not start (a wake, another session's message) the line says instead that the posts come at the end of this turn, and that the turn which reads them is read-only, yet a reply in the thread passes.
+In a turn the owner did not start (a wake, another session's message) the line says instead that the posts come at the end of this turn, and that the turn which reads them is read-only (unless the post is a trusted bot's), yet a reply in the thread passes.
 A post of another session on the same machine carries no chat connection, so it does not set the peer mark described below.
 
 ## 3. A peer-started turn
@@ -50,6 +50,9 @@ A post of another session on the same machine carries no chat connection, so it 
 When the hook hands a session an event from a colleague or a peer agent, the bridge writes a mark `<role>.peer` into its marks directory, naming the senders.
 The mark is set even when the same batch holds a message of the owner, because the owner's message in some other thread must not clear it.
 While the mark exists, the peer guard sees every tool call, and a tool nobody listed is refused.
+A post of a bot does not set the mark when the bot is one of the connection's own bots or a bot whose login the owner listed in `<config>/peer-bots` (one login per line, a leading `@` allowed, blank lines and `#` comments ignored).
+Such a post is still a peer's for delivery — it waits for a turn of its own in the owner's turn — but the turn it starts is not read-only.
+A post of a colleague, of another person and of any other bot sets the mark as before; a file that cannot be read adds no bot, and the connection's own bots stay trusted.
 
 - **Bash** passes only when every command of the chain is on the read-only list or matches a template of `<config>/peer-state`, and every redirect lands in a scratch directory.
   The list holds reading tools such as `cat`, `grep`, `ls`, `jq`, the reading subcommands of `git`, `glab` and `gh`, and `aimost post`, `aimost confirm` and `aimost inbox`.
@@ -281,7 +284,7 @@ The guards are hooks, not a sandbox; the threat model in short is in `SECURITY.m
   The hooks, the confirmations and the sender weights guard against its mistakes and against injected text, such as a peer's post or a page it read; they do not guard against a session that sets out to defeat its own machine.
   It runs as the bridge's operating-system user, so it can read the bridge's configuration, write the state directory (the ledger of what has run included), skip a hook by changing its own settings and write its own inbox.
   What the rule closes is acting as the owner through the chat without the owner's account or the edge's token.
-- Files of the owner that the session can write are trusted as they stand: `peer-tools`, `peer-readonly`, `peer-state`, `confirm-patterns`, `confirm-deny` and the marks `.chat` and `.peer`; a removed `.chat` switches the confirmation guard off.
+- Files of the owner that the session can write are trusted as they stand: `peer-tools`, `peer-bots`, `peer-readonly`, `peer-state`, `confirm-patterns`, `confirm-deny` and the marks `.chat` and `.peer`; a removed `.chat` switches the confirmation guard off.
   A command the guard's patterns do not recognise, such as a direct call of the code host's merge API with `curl`, is not stopped.
   Neither is protected while the session and the bridge share an operating-system user; the remedy is OS-level isolation.
 - Where the chat server or the edge runs on the same machine under reach of the session's user (for instance the user is in the `docker` group), a session can read the edge's token and forge a press; that is a consciously accepted risk, and the recommendation is to run agents in a sandbox or inside a container.

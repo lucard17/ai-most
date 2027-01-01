@@ -809,6 +809,38 @@ class Trace(IsolatedTest):
         self.assertEqual((r["role"], r["data"]["to"]), ("deployer", "reviewer"))
         self.assertEqual(self.recs("event-written")[0]["role"], "reviewer")
 
+    def test_a_bot_of_the_connection_is_marked_trusted(self):
+        x = self.world()
+        x.ids["alpha"], x.bots["alpha"], x.handle["alpha"] = "PBO", "tok2", "me-alpha"
+        x.users["PBO"] = {"is_bot": True, "username": "playbooks-bot"}
+        self.post(x, f"@{x.handle['deployer']} step 0820 started", user="PBO", ch=self.CH_RND, pid="b" * 26)
+        (_, ev), = inbox.Inbox("deployer").unread()
+        self.assertEqual((ev["role"], ev.get("trusted_bot")), ("peer", True))
+
+    def test_a_released_held_post_keeps_the_trusted_flag(self):
+        x = self.world()
+        x.ids["alpha"], x.bots["alpha"], x.handle["alpha"] = "PBO", "tok2", "me-alpha"
+        x.users["PBO"] = {"is_bot": True, "username": "playbooks-bot"}
+        post = {"id": "p" * 26, "user_id": "PBO", "message": "@me-deployer ping", "root_id": "", "channel_id": "C"}
+        x.api = lambda method, path, body=None, who=None: post if method == "GET" else {}
+        x.release_held({"who": "deployer", "post": "p" * 26, "role": "peer", "channel": "random"})
+        (_, ev) = inbox.Inbox("deployer").unread()[-1]
+        self.assertEqual((ev["role"], ev.get("trusted_bot")), ("peer", True))
+
+    def test_a_foreign_bot_in_peer_bots_is_trusted_and_another_is_not(self):
+        cfg = paths.config_dir()
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "peer-bots").write_text("@ci-bot\n", encoding="utf-8")
+        x = self.world()
+        x.users["B9"] = {"is_bot": True, "username": "ci-bot"}
+        x.users["B8"] = {"is_bot": True, "username": "stranger-bot"}
+        self.post(x, "@me-deployer build is green", user="B9", ch=self.CH_RND, pid="c" * 26)
+        (_, ev) = inbox.Inbox("deployer").unread()[-1]
+        self.assertEqual((ev["role"], ev.get("trusted_bot")), ("peer", True))
+        self.post(x, "@me-deployer build failed", user="B8", ch=self.CH_RND, pid="d" * 26)
+        (_, ev) = inbox.Inbox("deployer").unread()[-1]
+        self.assertEqual((ev["role"], ev.get("trusted_bot")), ("peer", None))
+
     def test_people_talk_leaves_nothing(self):
         x = self.world(threads={"a" * 26: [{"id": "a" * 26, "user_id": "H1", "message": "lunch", "create_at": 1}]})
         self.post(x, "lunch anyone?", user="H1", ch=self.CH_RND, pid="a" * 26)                       # top level, no owner

@@ -303,7 +303,7 @@ def raise_label(role: str, turn_id: str, events) -> None:
     if cur is None or cur == "owner":
         return
     es = [e for _, e in events]
-    new = "peer" if any(inbox.is_peer(e) for e in es) else \
+    new = "peer" if any(inbox.is_peer_trigger(e) for e in es) else \
         "chat" if any(inbox.is_owner_chat(e) for e in es) else None
     if new and LABEL_RANK[new] > LABEL_RANK[cur]:
         _write_json_mark(role, ".turn", {"turn_id": turn_id, "source": new})
@@ -492,8 +492,8 @@ def inbox_hook(inp: dict) -> Result:
                 started = "owner" if o == "human" else ("other" if o in ("wake", "peer", "scheduled", "system") else "")
             head_ = f"📭 {pp[0]} more from peers ({', '.join(pp[1])}) — in the inbox"
             if ev == "PostToolUse" and started == "other":
-                note = (f"{head_}; their text comes at the end of this turn, and the turn that reads it is read-only, yet "
-                        "a reply in the thread passes (peer guard).")
+                note = (f"{head_}; their text comes at the end of this turn, and the turn that reads it is read-only "
+                        "unless the post is a trusted bot's, yet a reply in the thread passes (peer guard).")
             else:
                 note = (f"{head_}, handled in a turn of their own after this one; their text is not given in this turn "
                         "(peer guard).")
