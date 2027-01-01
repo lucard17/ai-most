@@ -161,18 +161,18 @@
                     : s.list.map((e) => h(Entry, {key: e.post_id, entry: e, sent: s.sent[e.post_id]})));
     }
 
-    // the counter: in the channel header, or in the App Bar where Mattermost 10+ puts header buttons (a small white
-    // round slot) — so the colours are explicit and a non-zero count replaces the bell
+    // the counter: in the channel header, or in the App Bar where Mattermost 10+ puts header buttons (checked on 12.1.0). The icon is an
+    // <i> of the compass set, as the header icons of other plugins are: the App Bar paints a <span> it is given as its
+    // own 24 px white circle (ringed when active), which is what made our bell stand out. A non-zero count replaces the
+    // bell with a <b> text for the same reason.
     function HeaderIcon() {
         const s = useWaiting();
         const n = s.list.length;
-        const box = {display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 20, height: 20,
-            color: "var(--button-bg, #1c58d9)"};
-        return h("span", {style: box, "data-testid": "aimost-counter", title: `Waiting for you: ${n}`},
-            n > 0 ? h("span", {style: {fontSize: 12, fontWeight: 700, lineHeight: "20px", padding: "0 5px", borderRadius: 10,
-                background: "var(--mention-bg, #ffffff)", color: "var(--mention-color, #145dbf)",
-                border: "1px solid currentColor"}}, n > 99 ? "99+" : String(n))
-                : h("i", {className: "icon icon-bell-outline", style: {color: "inherit", fontSize: 18}}));
+        const title = `Waiting for you: ${n}`;
+        return n > 0
+            ? h("b", {"data-testid": "aimost-counter", title, style: {fontSize: 14, fontWeight: 600}},
+                n > 99 ? "99+" : String(n))
+            : h("i", {className: "icon icon-bell-outline", "data-testid": "aimost-counter", title, style: {fontSize: 18}});
     }
 
     class Plugin {
