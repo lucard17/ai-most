@@ -3,6 +3,11 @@
 What changed in each release of ai-most, newest first.
 A release is a tag `vX.Y.Z` on `main`; its GitHub release carries the same notes: https://github.com/lucard17/ai-most/releases
 
+## 0.2.41 — 2027-01-01
+
+- A session that compacts itself is handed no messages while it compacts (`quiet-during-compact`, #336): the engine `aia` opens a quiet marker `<aia state>/quiet/<session id>.json` naming the role while it carries out a self-compaction or self-clear, and until the engine closes it the inbox hook passes without delivering or acking and the dispatcher does not wake, nudge or resume the role, recording `wake-skipped` with the reason `quiet` once per unread batch. A `Stop` under the marker still clears the turn marks and ends the chat activity, the wait guard stays silent; another role's marker, an unreadable, impossible or hour-old one (`AIMOST_QUIET_TTL_S`, 3600 s by default) silences nothing, and after the window the events deliver as before. See `docs/glossary.md`, `openspec/changes/quiet-during-compact`.
+- The bridge side only: the engine half is the separate `ai-most-agents` repository; no configuration.
+
 ## 0.2.40 — 2026-12-30
 
 - A question answered in the terminal or from a panel no longer closes its mirror card as cancelled (#333): the edge takes a third `close` outcome `answered` with `where` (`terminal` or `panel`) and the answer, draws the card with its buttons gone and the line `✅ Ответ дан в терминале: <answer>` (a panel's answer: `✅ Ответ дан в панели: <answer>`), and marks it `aimost_answered`; a press, a dialog submission or a redraw after that is refused as closed, and `--cancel` and orphans stay cancelled. A card that already shows a pressed answer is left as it is; an older edge that refuses the outcome gets the cancelled close with the old reason. See `docs/asks.md`, `openspec/changes/mirror-answered-card`.
