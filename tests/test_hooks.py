@@ -319,6 +319,16 @@ class PeerGuard(ChatWorld, HookTest):
         self.peer_post()
         self.assertDenied("git commit -am x", transcript_path=tp)
 
+    def test_a_trusted_bots_post_does_not_make_the_turn_read_only(self):
+        self.box.put("@flags step 0820 started", sender="playbooks-bot", role="peer", via="it", kind="message",
+                     extra={"trusted_bot": True})
+        self.box.unread(ack=True)
+        self.assertFalse(self.mark(".peer").exists(), "a trusted bot's post is not a peer trigger")
+        self.assertPasses("git push origin main")
+        self.peer_post()
+        self.assertIn("ivanov", self.mark(".peer").read_text(), "a colleague's post still sets the mark")
+        self.assertDenied("git push origin main")
+
     def test_who_sets_the_mark(self):
         self.box.put("@flags look", via="it", role="owner", kind="message")
         self.box.unread(ack=True)

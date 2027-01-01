@@ -132,6 +132,44 @@ class PeerTurn(IsolatedTest):
         self.assertIsNone(box.peer_pending())
 
 
+class PeerBots(IsolatedTest):
+    """A trusted bot's chat post is still a peer's for delivery, but it does not set the peer mark
+    (authority spec: a post of a bot of the connection, or of a bot in `<config>/peer-bots`)."""
+
+    def test_a_trusted_bot_post_does_not_set_the_peer_mark(self):
+        box = inbox.Inbox("r")
+        box.put("@r ping", sender="playbooks-bot", role="peer", via="mp", extra={"trusted_bot": True})
+        self.assertTrue(inbox.is_peer(box._visible()[0][1]), "still a peer's post for delivery")
+        self.assertFalse(inbox.is_peer_trigger(box._visible()[0][1]))
+        box.unread(ack=True)
+        self.assertFalse((paths.marks_dir() / "r.peer").exists())
+
+    def test_a_trusted_bot_post_waits_for_its_own_turn(self):
+        box = inbox.Inbox("r")
+        box.put("@r ping", sender="playbooks-bot", role="peer", via="mp", extra={"trusted_bot": True})
+        self.assertEqual(box.peer_pending(), (1, ["playbooks-bot"]))
+
+    def test_a_real_peer_in_the_same_batch_keeps_the_mark(self):
+        box = inbox.Inbox("r")
+        box.put("ping", sender="playbooks-bot", role="peer", via="mp", extra={"trusted_bot": True})
+        box.put("deploy it", sender="ivanov", role="person", via="mp")
+        box.unread(ack=True)
+        self.assertEqual((paths.marks_dir() / "r.peer").read_text().strip(), "ivanov")
+
+    def test_a_non_utf8_peer_bots_file_names_no_bot(self):
+        d = paths.config_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "peer-bots").write_bytes(b"\xff\xfe\nci-bot\n")
+        self.assertEqual(inbox.trusted_bots(), set(), "unreadable — no bot trusted, not a crash")
+
+    def test_trusted_bots_file(self):
+        d = paths.config_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        self.assertEqual(inbox.trusted_bots(), set(), "no file — no bot named")
+        (d / "peer-bots").write_text("# our bots\n@playbooks-bot\nINFRA-BOT  # comments\n\n", encoding="utf-8")
+        self.assertEqual(inbox.trusted_bots(), {"playbooks-bot", "infra-bot"})
+
+
 class TurnMarks(IsolatedTest):
     def test_button_answer_is_not_owner_words(self):
         inbox.Inbox("r").put("✅ yes", sender="o", role="owner", via="w", kind="answer")

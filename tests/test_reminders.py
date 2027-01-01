@@ -317,6 +317,10 @@ class Weight(ChatWorld, HookTest):
         reminders.add(self.ROLE, "+5m", "y", self.ROLE, now=time.time() - 600)
         hooks.raise_label(self.ROLE, "T1", self.fire_and_read())
         self.assertEqual(hooks.turn_label(self.ROLE, "T1"), "peer")
+        hooks._write_json_mark(self.ROLE, ".turn", {"turn_id": "T2", "source": "wake"})
+        hooks.raise_label(self.ROLE, "T2", [(1, {"role": "peer", "via": "t", "kind": "message", "text": "ping",
+                                                  "trusted_bot": True})])
+        self.assertEqual(hooks.turn_label(self.ROLE, "T2"), "wake", "a trusted bot's post raises nothing")
 
     def test_the_event_written_record_has_no_preview(self):
         reminders.add(self.ROLE, "+5m", "secret plan", self.ROLE, now=time.time() - 600)

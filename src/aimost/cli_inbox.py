@@ -159,7 +159,7 @@ def _put_json(box: "inbox.Inbox") -> int:
             if not isinstance(v, str):
                 raise ValueError(f"{k} is not a string")
             e[k] = v
-        for k in ("held", "declined"):
+        for k in ("held", "declined", "trusted_bot"):
             if d.get(k) is True:
                 e[k] = True
         e.setdefault("kind", "message")

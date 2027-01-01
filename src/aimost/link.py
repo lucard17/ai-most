@@ -300,6 +300,14 @@ class Link:
             return "peer"
         return "bot" if self.user(uid).get("is_bot") else "person"
 
+    def trusted_bot(self, uid: str) -> bool:
+        """A bot whose chat posts are still peers but do not make the turn they start read-only: a bot of this
+        connection, or a bot whose login the owner listed in ``<config>/peer-bots`` (authority spec)."""
+        u = self.user(uid) or {}
+        if not u.get("is_bot"):
+            return False
+        return uid in self.ids.values() or str(u.get("username") or "").lower() in inbox.trusted_bots()
+
     def thread(self, root: str, who: str) -> List[dict]:
         if root not in self.threads:
             r = self.api("GET", f"/posts/{root}/thread", who=who)
@@ -945,7 +953,8 @@ class Link:
             if role == "peer" and getattr(self, "loop_tail", 0) == LOOP_LIMIT else ""
         self.put(to, (p.get("message") or "") + mattermost.describe(p, lambda m, q: self.api(m, q, who=who)) + warn,
                  sender=self.user(p["user_id"])["username"], kind="message", role=role, channel=chn,
-                 thread=p.get("root_id") or p["id"], post=p["id"])
+                 thread=p.get("root_id") or p["id"], post=p["id"],
+                 extra={"trusted_bot": True} if self.trusted_bot(p["user_id"]) else None)
         self.trace_post("routed", p, who, why, role, ch, to=to, why=f"rule {why} matched for {who}")
         self.react(p["id"], receipt(to), who)
         got.append(p["id"])
@@ -962,7 +971,8 @@ class Link:
         to = connections.thread_route(self.c, who, p.get("root_id") or "") or who
         self.put(to, (p.get("message") or "") + mattermost.describe(p, lambda m, q: self.api(m, q, who=who)),
                  sender=self.user(p["user_id"])["username"], kind="message", role=h.get("role") or "peer",
-                 channel=h.get("channel") or "", thread=p.get("root_id") or p["id"], post=p["id"])
+                 channel=h.get("channel") or "", thread=p.get("root_id") or p["id"], post=p["id"],
+                 extra={"trusted_bot": True} if self.trusted_bot(p["user_id"]) else None)
         self.react(p["id"], receipt(to), who)
 
     def trace_not_routed(self, p: dict, who: str, role: str, ch: dict) -> None:
